@@ -6,6 +6,7 @@ workers_dev = true
 
 [triggers]
 crons = [
+  "* * * * *",
   "0 */6 * * *",
   "5 0 * * *",
   "0 2 * * *",

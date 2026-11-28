@@ -30,40 +30,37 @@ export async function GET(req: NextRequest) {
     const mode = (req.nextUrl.searchParams.get('mode') || '').trim();
     if (mode === 'due') {
       const nowIso = new Date().toISOString();
-      const snap = await adminDb
-        .collectionGroup('mailScheduledMessages')
-        .where('status', '==', 'scheduled')
-        .where('sendAt', '<=', nowIso)
-        .limit(25)
-        .get();
-
-      const claimed: any[] = [];
-      for (const doc of snap.docs) {
-        try {
-          const item = await adminDb.runTransaction(async (tx) => {
-            const fresh = await tx.get(doc.ref);
-            if (!fresh.exists) return null;
-            const d = fresh.data() || {};
-            if (d.status !== 'scheduled' || String(d.sendAt || '') > nowIso) return null;
-            tx.update(doc.ref, {
-              status: 'dispatching',
-              dispatchStartedAt: nowIso,
-              updatedAt: nowIso,
-            });
-            return { id: fresh.id, ...d, status: 'dispatching' };
-          });
-          if (item) claimed.push(item);
-        } catch {
-          // Concurrent worker claimed this job
-        }
-      }
+      const queue = adminDb.collectionGroup('mailScheduledMessages');
+      const [ready, expired] = await Promise.all([
+        queue.where('status', '==', 'scheduled').where('sendAt', '<=', nowIso).limit(8).get(),
+        queue.where('status', '==', 'dispatching').where('sendAt', '<=', nowIso).limit(8).get(),
+      ]);
+      const candidates = [...expired.docs, ...ready.docs].slice(0, 8);
+      const claimed = (await Promise.all(candidates.map(({ ref }) => adminDb.runTransaction(async (tx) => {
+        const fresh = await tx.get(ref);
+        const d = fresh.data();
+        if (!d || !['scheduled', 'dispatching'].includes(d.status) || d.sendAt > nowIso) return null;
+        const claimId = crypto.randomUUID();
+        const requestedSendAt = d.requestedSendAt || d.sendAt;
+        const attempts = Number(d.attempts || 0) + 1;
+        tx.update(ref, {
+          status: 'dispatching',
+          claimId,
+          attempts,
+          requestedSendAt,
+          sendAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+          updatedAt: nowIso,
+        });
+        return { ...d, id: fresh.id, status: 'dispatching', claimId, attempts };
+      })))).filter(Boolean);
       return NextResponse.json({ ok: true, jobs: claimed });
     }
 
     const orgId = (req.nextUrl.searchParams.get('orgId') || '').trim();
     const ownerEmail = (req.nextUrl.searchParams.get('ownerEmail') || '').toLowerCase().trim();
-    if (!orgId || !ownerEmail) {
-      return NextResponse.json({ ok: false, error: 'orgId and ownerEmail are required.' }, { status: 400 });
+    const actorUid = (req.nextUrl.searchParams.get('actorUid') || '').trim();
+    if (!orgId || !ownerEmail || !actorUid) {
+      return NextResponse.json({ ok: false, error: 'Missing mailbox identity.' }, { status: 400 });
     }
 
     const snap = await adminDb
@@ -71,12 +68,17 @@ export async function GET(req: NextRequest) {
       .doc(orgId)
       .collection('mailScheduledMessages')
       .where('ownerEmail', '==', ownerEmail)
+      .where('actorUid', '==', actorUid)
+      .where('status', 'in', ['scheduled', 'dispatching', 'failed'])
+      .orderBy('sendAt')
       .limit(100)
       .get();
 
     const items = snap.docs
-      .map((d) => ({ id: d.id, ...(d.data() || {}) }))
-      .filter((item: any) => item.status === 'scheduled' || item.status === 'dispatching' || item.status === 'failed')
+      .map((doc) => {
+        const item = doc.data();
+        return { ...item, id: doc.id, sendAt: item.requestedSendAt || item.sendAt };
+      })
       .sort((a: any, b: any) => String(a.sendAt || '').localeCompare(String(b.sendAt || '')));
 
     return NextResponse.json({ ok: true, scheduled: items });
@@ -97,17 +99,25 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const orgId = String(body.orgId || '').trim();
     const ownerEmail = String(body.ownerEmail || '').toLowerCase().trim();
-    const id = String(body.id || '').trim() || `sched-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+    const submissionId = typeof body.submissionId === 'string' && /^[\w-]{1,128}$/.test(body.submissionId)
+      ? body.submissionId
+      : crypto.randomUUID();
+    const actorUid = String(body.actorUid || '').trim();
+    const id = crypto.createHash('sha256').update(JSON.stringify([ownerEmail, actorUid, submissionId])).digest('hex');
 
-    if (!orgId || !ownerEmail) {
+    if (!orgId || !ownerEmail || !actorUid) {
       return NextResponse.json({ ok: false, error: 'orgId and ownerEmail are required.' }, { status: 400 });
     }
 
     const nowIso = new Date().toISOString();
+    const sendAt = new Date(typeof body.sendAt === 'string' ? body.sendAt : '');
+    if (!Number.isFinite(sendAt.getTime()) || sendAt.getTime() <= Date.now()) {
+      return NextResponse.json({ ok: false, error: 'Choose a time in the future.' }, { status: 400 });
+    }
     const record = {
       id,
       orgId,
-      actorUid: String(body.actorUid || ownerEmail),
+      actorUid,
       ownerEmail,
       fromEmail: String(body.fromEmail || ownerEmail).toLowerCase().trim(),
       fromName: String(body.fromName || ownerEmail),
@@ -120,9 +130,9 @@ export async function POST(req: NextRequest) {
       inReplyTo: Array.isArray(body.inReplyTo) ? body.inReplyTo.filter((v: unknown) => typeof v === 'string').slice(0, 40) : [],
       references: Array.isArray(body.references) ? body.references.filter((v: unknown) => typeof v === 'string').slice(0, 80) : [],
       attachments: Array.isArray(body.attachments) ? body.attachments : [],
-      sendAt: String(body.sendAt || nowIso),
+      sendAt: sendAt.toISOString(),
       timeZone: typeof body.timeZone === 'string' ? body.timeZone.slice(0, 64) : 'UTC',
-      submissionId: String(body.submissionId || id),
+      submissionId,
       draftId: typeof body.draftId === 'string' && body.draftId.trim() ? body.draftId.trim() : null,
       status: 'scheduled',
       createdAt: nowIso,
@@ -130,14 +140,14 @@ export async function POST(req: NextRequest) {
       timestamp: FieldValue.serverTimestamp(),
     };
 
-    await adminDb
-      .collection('organizations')
-      .doc(orgId)
-      .collection('mailScheduledMessages')
-      .doc(id)
-      .set(record);
-
-    return NextResponse.json({ ok: true, scheduled: record });
+    const ref = adminDb.collection('organizations').doc(orgId).collection('mailScheduledMessages').doc(id);
+    const saved = await adminDb.runTransaction(async (tx) => {
+      const existing = await tx.get(ref);
+      if (existing.exists) return existing.data();
+      tx.set(ref, record);
+      return record;
+    });
+    return NextResponse.json({ ok: true, scheduled: { id: saved?.id || id } });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'Failed to persist scheduled message.' },
@@ -173,50 +183,73 @@ export async function PATCH(req: NextRequest) {
       if (!['scheduled', 'sent', 'failed'].includes(nextStatus)) {
         return NextResponse.json({ ok: false, error: 'Invalid status transition.' }, { status: 400 });
       }
-      await docRef.update({
-        status: nextStatus,
-        ...(typeof body.error === 'string' ? { error: body.error.slice(0, 1000) } : {}),
-        ...(nextStatus === 'sent' ? { sentAt: nowIso, error: FieldValue.delete() } : {}),
-        ...(body.deliveryState ? { deliveryState: String(body.deliveryState) } : {}),
-        updatedAt: nowIso,
+      const accepted = await adminDb.runTransaction(async (tx) => {
+        const snap = await tx.get(docRef);
+        const d = snap.data();
+        if (!d || d.status !== 'dispatching' || !body.claimId || d.claimId !== body.claimId) return false;
+        tx.update(docRef, {
+          status: nextStatus,
+          claimId: FieldValue.delete(),
+          sendAt: nextStatus === 'scheduled'
+            ? new Date(Date.now() + Math.min(15, 2 ** Math.min(Number(d.attempts || 1), 4)) * 60_000).toISOString()
+            : d.requestedSendAt || d.sendAt,
+          error: typeof body.error === 'string' ? body.error.slice(0, 1000) : FieldValue.delete(),
+          deliveryState: typeof body.deliveryState === 'string' ? body.deliveryState : FieldValue.delete(),
+          ...(nextStatus === 'sent' ? {
+            sentAt: nowIso,
+            subject: FieldValue.delete(),
+            bodyText: FieldValue.delete(),
+            bodyHtml: FieldValue.delete(),
+            to: FieldValue.delete(),
+            cc: FieldValue.delete(),
+            bcc: FieldValue.delete(),
+            attachments: FieldValue.delete(),
+            inReplyTo: FieldValue.delete(),
+            references: FieldValue.delete(),
+          } : {}),
+          updatedAt: nowIso,
+        });
+        return true;
       });
-      return NextResponse.json({ ok: true });
+      return NextResponse.json({ ok: accepted }, { status: accepted ? 200 : 409 });
     }
 
-    // User edit — permitted ONLY while job is still pending ('scheduled' or 'failed')
     const ownerEmail = String(body.ownerEmail || '').toLowerCase().trim();
+    const actorUid = String(body.actorUid || '').trim();
+    const sendAt = new Date(typeof body.sendAt === 'string' ? body.sendAt : '');
+    if (!actorUid || !ownerEmail || !Number.isFinite(sendAt.getTime()) || sendAt.getTime() <= Date.now()) {
+      return NextResponse.json({ ok: false, error: 'Choose a time in the future.' }, { status: 400 });
+    }
     const updated = await adminDb.runTransaction(async (tx) => {
       const snap = await tx.get(docRef);
       if (!snap.exists) return { status: 404 as const, error: 'Scheduled message not found.' };
       const d = snap.data() || {};
-      if (ownerEmail && d.ownerEmail !== ownerEmail) {
+      if (d.ownerEmail !== ownerEmail || d.actorUid !== actorUid) {
         return { status: 403 as const, error: 'Forbidden' };
       }
       if (d.status !== 'scheduled' && d.status !== 'failed') {
         return { status: 409 as const, error: 'Message is already dispatching or sent and cannot be edited.' };
       }
-      const patch: Record<string, any> = {
+      if (d.deliveryState === 'unknown') {
+        return { status: 409 as const, error: 'Send status is uncertain. Check Sent.' };
+      }
+      tx.update(docRef, {
         status: 'scheduled',
+        sendAt: sendAt.toISOString(),
+        requestedSendAt: sendAt.toISOString(),
+        attempts: 0,
+        deliveryState: FieldValue.delete(),
         error: FieldValue.delete(),
         updatedAt: nowIso,
-      };
-      if (typeof body.sendAt === 'string' && !Number.isNaN(new Date(body.sendAt).getTime())) {
-        patch.sendAt = new Date(body.sendAt).toISOString();
-      }
-      if (typeof body.subject === 'string') patch.subject = body.subject.slice(0, 500);
-      if (typeof body.bodyText === 'string') patch.bodyText = body.bodyText;
-      if (typeof body.bodyHtml === 'string') patch.bodyHtml = body.bodyHtml;
-      if (Array.isArray(body.to)) patch.to = body.to;
-      if (Array.isArray(body.cc)) patch.cc = body.cc;
-      if (Array.isArray(body.bcc)) patch.bcc = body.bcc;
-      tx.update(docRef, patch);
-      return { status: 200 as const, data: { id, ...d, ...patch } };
+      });
+      return { status: 200 as const };
+
     });
 
     if (updated.status !== 200) {
       return NextResponse.json({ ok: false, error: updated.error }, { status: updated.status });
     }
-    return NextResponse.json({ ok: true, scheduled: updated.data });
+    return NextResponse.json({ ok: true });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'Failed to update scheduled message.' },
@@ -234,7 +267,8 @@ export async function DELETE(req: NextRequest) {
     const orgId = (req.nextUrl.searchParams.get('orgId') || '').trim();
     const id = (req.nextUrl.searchParams.get('id') || '').trim();
     const ownerEmail = (req.nextUrl.searchParams.get('ownerEmail') || '').toLowerCase().trim();
-    if (!orgId || !id || !ownerEmail) {
+    const actorUid = (req.nextUrl.searchParams.get('actorUid') || '').trim();
+    if (!orgId || !id || !ownerEmail || !actorUid) {
       return NextResponse.json({ ok: false, error: 'orgId, id, and ownerEmail are required.' }, { status: 400 });
     }
 
@@ -248,13 +282,13 @@ export async function DELETE(req: NextRequest) {
       const snap = await tx.get(docRef);
       if (!snap.exists) return { status: 404 as const, error: 'Scheduled message not found.' };
       const d = snap.data() || {};
-      if (d.ownerEmail !== ownerEmail) {
+      if (d.ownerEmail !== ownerEmail || d.actorUid !== actorUid) {
         return { status: 403 as const, error: 'Forbidden' };
       }
-      if (d.status !== 'scheduled' && d.status !== 'failed') {
+      if ((d.status !== 'scheduled' && d.status !== 'failed') || (d.status === 'scheduled' && d.deliveryState === 'unknown')) {
         return {
           status: 409 as const,
-          error: 'This message is already dispatching or sent and can no longer be cancelled.',
+          error: 'Check Sent for this message.',
         };
       }
       tx.delete(docRef);

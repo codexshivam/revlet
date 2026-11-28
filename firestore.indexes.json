@@ -34,6 +34,16 @@
     },
     {
       "collectionGroup": "mailScheduledMessages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerEmail", "order": "ASCENDING" },
+        { "fieldPath": "actorUid", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "sendAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "mailScheduledMessages",
       "queryScope": "COLLECTION_GROUP",
       "fields": [
         { "fieldPath": "status", "order": "ASCENDING" },
@@ -42,6 +52,12 @@
     }
   ],
   "fieldOverrides": [
+    {
+      "collectionGroup": "mailSnoozes",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
     {
       "collectionGroup": "mfaChallenges",
       "fieldPath": "expireAt",

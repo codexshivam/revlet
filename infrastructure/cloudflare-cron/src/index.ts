@@ -151,7 +151,14 @@ export default {
     console.log(`[Cron Triggered] schedule=${cron} at=${new Date().toISOString()}`);
 
     try {
-      if (cron === '0 */6 * * *') {
+      if (cron === '* * * * *') {
+        const res = await fetch(`${env.WEBMAIL_URL}/api/cron/dispatch-scheduled`, {
+          method: 'POST',
+          headers: authHeader,
+          signal: AbortSignal.timeout(55_000),
+        });
+        if (!res.ok) throw new Error(`Scheduled mail run failed with HTTP ${res.status}`);
+      } else if (cron === '0 */6 * * *') {
         const res = await fetch(`${env.APP_URL}/api/cron/schedule-run`, {
           method: 'POST',
           headers: authHeader,
@@ -313,6 +320,7 @@ export default {
         timestamp: new Date().toISOString(),
         endpoints: ['/health', '/run', '/backup/upload', '/backup/list'],
         schedules: [
+          { cron: '* * * * *', target: '/api/cron/dispatch-scheduled' },
           { cron: '0 */6 * * *', target: '/api/cron/schedule-run' },
           { cron: '5 0 * * *', target: '/api/mail/v1/quota/reset' },
           { cron: '0 2 * * *', target: '/api/mail/v1/purge-expired' },

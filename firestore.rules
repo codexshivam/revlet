@@ -135,6 +135,10 @@ service cloud.firestore {
       }
     }
 
+    match /mailSnoozes/{jobId} {
+      allow read, write: if false;
+    }
+
     match /system/{docId} {
       allow read, write: if false;
     }

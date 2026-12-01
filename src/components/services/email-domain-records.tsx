@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Check, ChevronDown, Copy } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -21,6 +21,11 @@ export function EmailDomainRecords({
     key?: string
     message: string
   } | null>(null)
+  useEffect(() => {
+    if (!copyFeedback) return
+    const timer = setTimeout(() => setCopyFeedback(null), 2000)
+    return () => clearTimeout(timer)
+  }, [copyFeedback])
   if (records.length === 0) return null
 
   return (

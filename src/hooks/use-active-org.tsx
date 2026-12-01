@@ -70,16 +70,28 @@ interface OrgContextType {
 const OrgContext = createContext<OrgContextType | null>(null)
 
 function getTabStorageKey(uid: string | null | undefined): string {
-  return uid ? `revlet_active_org:${uid}` : "selectedOrgId"
+  return uid ? `revlet_active_org:${uid}` : ""
 }
 
 function readTabActiveOrgId(uid: string | null | undefined): string {
-  if (typeof window === "undefined") return ""
-  if (uid) {
-    const perTab = sessionStorage.getItem(getTabStorageKey(uid))
-    if (perTab) return perTab
+  if (typeof window === "undefined" || !uid) return ""
+  try {
+    return sessionStorage.getItem(getTabStorageKey(uid)) || ""
+  } catch {
+    return ""
   }
-  return localStorage.getItem("selectedOrgId") || ""
+}
+
+function clearStoredOrgSelection(uid?: string | null) {
+  if (typeof window === "undefined") return
+  try {
+    if (uid) {
+      sessionStorage.removeItem(getTabStorageKey(uid))
+    }
+    localStorage.removeItem("selectedOrgId")
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 // Each branch must satisfy the organization read rule on its own.
@@ -96,12 +108,15 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const router = useRouter()
   const [loadedOrgs, setOrgs] = useState<Organization[]>([])
-  const [activeOrgId, setActiveOrgId] = useState<string>(() => readTabActiveOrgId(null))
+  const [activeOrgId, setActiveOrgId] = useState<string>("")
   const [isLoading, setLoading] = useState(true)
   const [orgsError, setOrgsError] = useState<string | null>(null)
   const currentUid = userLoading ? undefined : user?.uid
   const uidRef = useRef(currentUid)
+  const prevUidRef = useRef<string | undefined>(undefined)
+  const activeOrgIdRef = useRef(activeOrgId)
   uidRef.current = currentUid
+  activeOrgIdRef.current = activeOrgId
   const [resolvedUid, setResolvedUid] = useState<string>()
 
   const applyOrganizations = useCallback((uid: string, snap: QuerySnapshot) => {
@@ -113,10 +128,25 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
 
     setOrgs(fetched)
     setOrgsError(null)
+    const currentInMemory = activeOrgIdRef.current
     const storedId = readTabActiveOrgId(uid)
-    const nextId = fetched.find((org) => org.id === storedId)?.id ?? fetched[0]?.id ?? ""
+    const nextId =
+      fetched.find((org) => org.id === currentInMemory)?.id ??
+      fetched.find((org) => org.id === storedId)?.id ??
+      fetched[0]?.id ??
+      ""
     setActiveOrgId(nextId)
-    if (nextId) sessionStorage.setItem(getTabStorageKey(uid), nextId)
+    if (typeof window !== "undefined") {
+      try {
+        if (nextId) {
+          sessionStorage.setItem(getTabStorageKey(uid), nextId)
+        } else {
+          clearStoredOrgSelection(uid)
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
     setResolvedUid(uid)
     setLoading(false)
   }, [])
@@ -144,7 +174,13 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (userLoading) return
+    if (prevUidRef.current && prevUidRef.current !== currentUid) {
+      clearStoredOrgSelection(prevUidRef.current)
+    }
+    prevUidRef.current = currentUid
+
     if (!currentUid) {
+      clearStoredOrgSelection(null)
       setOrgs([])
       setActiveOrgId("")
       setResolvedUid(undefined)
@@ -159,18 +195,17 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
       (snap) => applyOrganizations(currentUid, snap),
       (error) => handleOrgLoadError(currentUid, error)
     )
-    window.addEventListener("revlet-orgs-refresh", fetchOrgs)
     return () => {
       unsubscribe()
-      window.removeEventListener("revlet-orgs-refresh", fetchOrgs)
     }
-  }, [applyOrganizations, currentUid, db, fetchOrgs, handleOrgLoadError, userLoading])
+  }, [applyOrganizations, currentUid, db, handleOrgLoadError, userLoading])
 
-  // Keep active workspace scoped to this tab only (do not listen to cross-tab storage events)
+  // Keep active workspace scoped to this tab only and validate against loaded orgs
   useEffect(() => {
     const handleOrgChanged = () => {
       const storedId = readTabActiveOrgId(user?.uid)
-      if (storedId && storedId !== activeOrgId) {
+      if (!storedId || storedId === activeOrgId) return
+      if (loadedOrgs.some((o) => o.id === storedId)) {
         setActiveOrgId(storedId)
       }
     }
@@ -183,7 +218,7 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
         window.removeEventListener("active-org-changed", handleOrgChanged)
       }
     }
-  }, [activeOrgId, user?.uid])
+  }, [activeOrgId, loadedOrgs, user?.uid])
 
   const hasCurrentResults = Boolean(currentUid && resolvedUid === currentUid)
   const orgs = useMemo(() => hasCurrentResults ? loadedOrgs : [], [hasCurrentResults, loadedOrgs])
@@ -218,9 +253,12 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
       setActiveOrgId(routeMatchedOrg.id)
       return
     }
-    if (typeof window !== "undefined") {
-      sessionStorage.setItem(getTabStorageKey(user?.uid), routeMatchedOrg.id)
-      localStorage.setItem("selectedOrgId", routeMatchedOrg.id)
+    if (typeof window !== "undefined" && user?.uid) {
+      try {
+        sessionStorage.setItem(getTabStorageKey(user.uid), routeMatchedOrg.id)
+      } catch {
+        // Ignore storage errors
+      }
       router.replace(legacyWorkspaceDestination(pathname, window.location.search, window.location.hash))
     }
   }, [routeMatchedOrg, activeOrgId, pathname, router, user?.uid])
@@ -228,8 +266,15 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
   const changeActiveOrg = useCallback(
     (id: string) => {
       if (typeof window !== "undefined") {
-        sessionStorage.setItem(getTabStorageKey(user?.uid), id)
-        localStorage.setItem("selectedOrgId", id)
+        try {
+          if (id && user?.uid) {
+            sessionStorage.setItem(getTabStorageKey(user.uid), id)
+          } else {
+            clearStoredOrgSelection(user?.uid)
+          }
+        } catch {
+          // Ignore storage errors
+        }
         window.dispatchEvent(new Event("active-org-changed"))
       }
       setActiveOrgId(id)
@@ -288,13 +333,8 @@ export function useActiveOrg(): OrgContextType {
     return {
       orgs: [],
       activeOrg: undefined,
-      activeOrgId: typeof window !== "undefined" ? localStorage.getItem("selectedOrgId") || "" : "",
-      setActiveOrgId: (id: string) => {
-        if (typeof window !== "undefined") {
-          localStorage.setItem("selectedOrgId", id)
-          window.dispatchEvent(new Event("active-org-changed"))
-        }
-      },
+      activeOrgId: "",
+      setActiveOrgId: () => {},
       refreshOrgs: async () => {},
       loading: true,
       error: null,

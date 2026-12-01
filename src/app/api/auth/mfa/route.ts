@@ -244,7 +244,16 @@ export async function POST(req: NextRequest) {
           { status: 403 }
         );
       }
-      await privRef.set({ totpEnabled: false, totpSecret: null }, { merge: true });
+      await privRef.set(
+        {
+          totpEnabled: false,
+          totpSecret: FieldValue.delete(),
+          totpSecretEncrypted: FieldValue.delete(),
+          totpPendingSecret: FieldValue.delete(),
+          totpPendingSecretEncrypted: FieldValue.delete(),
+        },
+        { merge: true }
+      );
       const after = await getEnrolledFactorCounts(uid);
       if (counts.totalFactors > 0 && after.totalFactors === 0) {
         try {
@@ -266,7 +275,7 @@ export async function POST(req: NextRequest) {
       }
       const challenge = crypto.randomBytes(32).toString('base64url');
       const challengeExpiresAt = Date.now() + 5 * 60 * 1000;
-      await userRef.collection('mfaChallenges').doc('current').set({
+      await userRef.collection('mfaChallenges').doc(challenge).set({
         challenge,
         type: 'create',
         expiresAt: challengeExpiresAt,
@@ -297,7 +306,19 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: false, error: 'Invalid passkey payload.' }, { status: 400 });
       }
       const counts = await getEnrolledFactorCounts(uid);
-      const chRef = userRef.collection('mfaChallenges').doc('current');
+      let parsedChallenge = '';
+      try {
+        const parsed = JSON.parse(Buffer.from(clientDataJSON, 'base64url').toString('utf8'));
+        if (typeof parsed?.challenge === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(parsed.challenge)) {
+          parsedChallenge = parsed.challenge;
+        }
+      } catch {
+        // Fallback handled below
+      }
+      if (!parsedChallenge) {
+        return NextResponse.json({ ok: false, error: 'Invalid passkey challenge.' }, { status: 400 });
+      }
+      const chRef = userRef.collection('mfaChallenges').doc(parsedChallenge);
       const pkRef = userRef.collection('mfaPasskeys').doc(credentialId);
 
       // Atomically consume registration challenge and persist credential
@@ -383,7 +404,7 @@ export async function POST(req: NextRequest) {
       }
       const challenge = crypto.randomBytes(32).toString('base64url');
       const challengeExpiresAt = Date.now() + 5 * 60 * 1000;
-      await userRef.collection('mfaChallenges').doc('current').set({
+      await userRef.collection('mfaChallenges').doc(challenge).set({
         challenge,
         type: 'get',
         expiresAt: challengeExpiresAt,
@@ -626,7 +647,19 @@ export async function POST(req: NextRequest) {
         const authenticatorData = typeof body.authenticatorData === 'string' ? body.authenticatorData : '';
         const signature = typeof body.signature === 'string' ? body.signature : '';
 
-        const chRef = userRef.collection('mfaChallenges').doc('current');
+        let parsedChallenge = '';
+        try {
+          const parsed = JSON.parse(Buffer.from(clientDataJSON, 'base64url').toString('utf8'));
+          if (typeof parsed?.challenge === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(parsed.challenge)) {
+            parsedChallenge = parsed.challenge;
+          }
+        } catch {
+          // Handled below
+        }
+        if (!parsedChallenge) {
+          return NextResponse.json({ ok: false, error: 'Invalid passkey challenge.' }, { status: 400 });
+        }
+        const chRef = userRef.collection('mfaChallenges').doc(parsedChallenge);
         const pkRef = userRef.collection('mfaPasskeys').doc(credentialId);
 
         // Atomic challenge consumption + monotonic signCount update; never swallow write errors

@@ -1,8 +1,14 @@
 "use client"
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
+import dynamic from "next/dynamic"
 import { DashboardShell } from "@/components/layout/dashboard-shell"
 import { PageHeader } from "@/components/layout/page-header"
+
+const StepUpMfaDialog = dynamic(
+  () => import("@/components/security/step-up-mfa-dialog").then((m) => m.StepUpMfaDialog),
+  { ssr: false }
+)
 import { TableSkeleton } from "@/components/ui/table-skeleton"
 import { useUser } from "@/firebase"
 import { useActiveOrg } from "@/hooks/use-active-org"
@@ -66,6 +72,7 @@ import {
   Pencil,
   ShieldCheck,
   SlidersHorizontal,
+  RotateCw,
 } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
@@ -243,7 +250,13 @@ export default function TeamManagementPage() {
     setIsInviteOpen(true)
   }
 
-  const handleInvite = async () => {
+  const [busyMemberId, setBusyMemberId] = useState<string | null>(null)
+  const [pendingStepUp, setPendingStepUp] = useState<{
+    label: string
+    run: (token: string) => Promise<void>
+  } | null>(null)
+
+  const handleInvite = async (stepUpToken?: string) => {
     if (!user || !inviteEmail.trim() || !isAccessMapValid(inviteOrgIds, inviteOrgAccess)) return
 
     setIsSubmitting(true)
@@ -259,9 +272,17 @@ export default function TeamManagementPage() {
         accessMode: hasAnyAdmin ? "admin" : "services",
         permissions: flatPerms,
         orgPermissions,
+        stepUpToken,
       })
 
       if (!res.success) {
+        if (typeof res.error === "string" && res.error.includes("MFA_STEP_UP_REQUIRED")) {
+          setPendingStepUp({
+            label: "grant privileged workspace permissions",
+            run: (token) => handleInvite(token),
+          })
+          return
+        }
         toast({
           variant: "destructive",
           title: "Invitation failed",
@@ -325,7 +346,7 @@ export default function TeamManagementPage() {
     setEditOrgAccess(initialMap)
   }
 
-  const handleSaveEdit = async () => {
+  const handleSaveEdit = async (stepUpToken?: string) => {
     if (!user || !memberToEdit || !isAccessMapValid(editOrgIds, editOrgAccess)) return
 
     setIsSubmitting(true)
@@ -340,9 +361,17 @@ export default function TeamManagementPage() {
         accessMode: hasAnyAdmin ? "admin" : "services",
         permissions: flatPerms,
         orgPermissions,
+        stepUpToken,
       })
 
       if (!res.success) {
+        if (typeof res.error === "string" && res.error.includes("MFA_STEP_UP_REQUIRED")) {
+          setPendingStepUp({
+            label: `update privileged permissions for ${memberToEdit.email}`,
+            run: (token) => handleSaveEdit(token),
+          })
+          return
+        }
         toast({
           variant: "destructive",
           title: "Update failed",
@@ -369,7 +398,8 @@ export default function TeamManagementPage() {
   }
 
   const handleResendInvite = async (member: TeamMember) => {
-    if (!user) return
+    if (!user || busyMemberId === member.id) return
+    setBusyMemberId(member.id)
     try {
       const idToken = await user.getIdToken()
       const res = await resendTeamInvitation(idToken, member.id)
@@ -392,21 +422,31 @@ export default function TeamManagementPage() {
         title: "Resend failed",
         description: err?.message || "Could not resend invitation.",
       })
+    } finally {
+      setBusyMemberId(null)
     }
   }
 
-  const handleToggleStatus = async (member: TeamMember) => {
-    if (!user) return
+  const handleToggleStatus = async (member: TeamMember, stepUpToken?: string) => {
+    if (!user || busyMemberId === member.id) return
     if (member.status === "Pending") {
       await handleResendInvite(member)
       return
     }
 
     const newStatus = member.status === "Active" ? "Suspended" : "Active"
+    setBusyMemberId(member.id)
     try {
       const idToken = await user.getIdToken()
-      const res = await updateTeamMemberStatus(idToken, member.id, newStatus)
+      const res = await updateTeamMemberStatus(idToken, member.id, newStatus, stepUpToken)
       if (!res.success) {
+        if (typeof res.error === "string" && res.error.includes("MFA_STEP_UP_REQUIRED")) {
+          setPendingStepUp({
+            label: `${newStatus === "Suspended" ? "suspend" : "restore"} access for ${member.email}`,
+            run: (token) => handleToggleStatus(member, token),
+          })
+          return
+        }
         toast({
           variant: "destructive",
           title: "Status update failed",
@@ -426,15 +466,25 @@ export default function TeamManagementPage() {
         title: "Update failed",
         description: error.message || "Could not update member status.",
       })
+    } finally {
+      setBusyMemberId(null)
     }
   }
 
-  const handleDeleteMember = async (member: TeamMember) => {
-    if (!user) return
+  const handleDeleteMember = async (member: TeamMember, stepUpToken?: string) => {
+    if (!user || busyMemberId === member.id) return
+    setBusyMemberId(member.id)
     try {
       const idToken = await user.getIdToken()
-      const res = await deleteTeamMember(idToken, member.id)
+      const res = await deleteTeamMember(idToken, member.id, stepUpToken)
       if (!res.success) {
+        if (typeof res.error === "string" && res.error.includes("MFA_STEP_UP_REQUIRED")) {
+          setPendingStepUp({
+            label: `revoke workspace access for ${member.email}`,
+            run: (token) => handleDeleteMember(member, token),
+          })
+          return
+        }
         toast({
           variant: "destructive",
           title: "Removal failed",
@@ -455,6 +505,8 @@ export default function TeamManagementPage() {
         title: "Removal failed",
         description: error.message || "Could not revoke access.",
       })
+    } finally {
+      setBusyMemberId(null)
     }
   }
 
@@ -792,7 +844,7 @@ export default function TeamManagementPage() {
                       Cancel
                     </Button>
                     <Button
-                      onClick={handleInvite}
+                      onClick={() => void handleInvite()}
                       disabled={
                         isSubmitting ||
                         !inviteEmail.trim() ||
@@ -929,19 +981,35 @@ export default function TeamManagementPage() {
 
                             <TableCell className="text-right pr-6 py-3.5 align-top">
                               <div className="flex items-center justify-end gap-2">
-                                <Switch
-                                  checked={member.status === "Active"}
-                                  disabled={member.status === "Pending"}
-                                  onCheckedChange={() => handleToggleStatus(member)}
-                                  title={
-                                    member.status === "Pending"
-                                      ? "Pending activation until member signs in"
-                                      : member.status === "Active"
-                                      ? "Suspend access"
-                                      : "Restore access"
-                                  }
-                                  className="scale-90"
-                                />
+                                {member.status === "Pending" ? (
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    disabled={busyMemberId === member.id}
+                                    onClick={() => void handleResendInvite(member)}
+                                    className="h-8 w-8 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+                                    title="Resend invitation"
+                                    aria-label={`Resend invitation to ${member.email}`}
+                                  >
+                                    {busyMemberId === member.id ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                                    ) : (
+                                      <RotateCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                    )}
+                                  </Button>
+                                ) : (
+                                  <Switch
+                                    checked={member.status === "Active"}
+                                    disabled={busyMemberId === member.id}
+                                    onCheckedChange={() => void handleToggleStatus(member)}
+                                    title={
+                                      member.status === "Active"
+                                        ? "Suspend access"
+                                        : "Restore access"
+                                    }
+                                    className="scale-90"
+                                  />
+                                )}
                                 <Button
                                   variant="ghost"
                                   size="icon"
@@ -1022,12 +1090,29 @@ export default function TeamManagementPage() {
                         )}
 
                         <div className="flex items-center justify-end gap-2 pt-1">
-                          <Switch
-                            checked={member.status === "Active"}
-                            disabled={member.status === "Pending"}
-                            onCheckedChange={() => handleToggleStatus(member)}
-                            className="scale-90"
-                          />
+                          {member.status === "Pending" ? (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              disabled={busyMemberId === member.id}
+                              aria-label={`Resend invitation to ${member.email}`}
+                              onClick={() => void handleResendInvite(member)}
+                              className="h-8 w-8 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
+                            >
+                              {busyMemberId === member.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                              ) : (
+                                <RotateCw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                              )}
+                            </Button>
+                          ) : (
+                            <Switch
+                              checked={member.status === "Active"}
+                              disabled={busyMemberId === member.id}
+                              onCheckedChange={() => void handleToggleStatus(member)}
+                              className="scale-90"
+                            />
+                          )}
                           <Button
                             variant="ghost"
                             size="icon"
@@ -1086,7 +1171,7 @@ export default function TeamManagementPage() {
                 Cancel
               </Button>
               <Button
-                onClick={handleSaveEdit}
+                onClick={() => void handleSaveEdit()}
                 disabled={isSubmitting || !isAccessMapValid(editOrgIds, editOrgAccess)}
                 className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
               >
@@ -1121,7 +1206,8 @@ export default function TeamManagementPage() {
                 Cancel
               </AlertDialogCancel>
               <AlertDialogAction
-                onClick={() => memberToDelete && handleDeleteMember(memberToDelete)}
+                disabled={Boolean(memberToDelete && busyMemberId === memberToDelete.id)}
+                onClick={() => memberToDelete && void handleDeleteMember(memberToDelete)}
                 className="h-9 px-4 text-xs font-medium bg-destructive hover:bg-destructive/90 text-white rounded-lg"
               >
                 Revoke access
@@ -1129,6 +1215,21 @@ export default function TeamManagementPage() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+
+        <StepUpMfaDialog
+          open={Boolean(pendingStepUp)}
+          onOpenChange={(open) => {
+            if (!open) setPendingStepUp(null)
+          }}
+          actionLabel={pendingStepUp?.label || "perform this administrative action"}
+          onVerified={(token) => {
+            const action = pendingStepUp
+            setPendingStepUp(null)
+            if (action) {
+              void action.run(token)
+            }
+          }}
+        />
       </div>
     </DashboardShell>
   )

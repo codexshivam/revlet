@@ -35,12 +35,25 @@ async function resolveOrgAndVerifyUser(orgIdInput: string, emailInput: string) {
     if (snap.exists) orgDoc = snap;
   }
   if (!orgDoc && domain) {
-    const snap = await adminDb
-      .collection('organizations')
-      .where('domain', '==', domain)
-      .limit(1)
-      .get();
-    if (!snap.empty) orgDoc = snap.docs[0];
+    const bindingSnap = await adminDb.collection('mailDomainBindings').doc(domain).get();
+    const boundOrgId = bindingSnap.exists ? String(bindingSnap.data()?.orgId || '') : '';
+    if (boundOrgId) {
+      const boundOrgSnap = await adminDb.collection('organizations').doc(boundOrgId).get();
+      if (boundOrgSnap.exists && boundOrgSnap.data()?.mailServiceActive === true) {
+        orgDoc = boundOrgSnap;
+      }
+    }
+    if (!orgDoc) {
+      const snap = await adminDb
+        .collection('organizations')
+        .where('domain', '==', domain)
+        .where('mailServiceActive', '==', true)
+        .limit(2)
+        .get();
+      if (snap.size === 1) {
+        orgDoc = snap.docs[0];
+      }
+    }
   }
 
   if (!orgDoc || !orgDoc.exists) {

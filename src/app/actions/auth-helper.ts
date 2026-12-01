@@ -146,8 +146,8 @@ export async function verifyUserOrgAccess(
       ? 'managed'
       : null;
 
-  if (expectedZoneId) {
-    if (!orgData?.cloudflareZoneId || orgData.cloudflareZoneId !== expectedZoneId) {
+  if (expectedZoneId !== undefined) {
+    if (!expectedZoneId || !orgData?.cloudflareZoneId || orgData.cloudflareZoneId !== expectedZoneId) {
       throw new Error("Unauthorized: Target zone does not match organization.");
     }
     if (!resolvedDnsMode) {
@@ -165,10 +165,10 @@ export async function verifyUserOrgAccess(
   // Strictly scope credential resolution to the organization's dnsMode:
   // BYOT orgs MUST NEVER fall back to the platform Cloudflare token.
   if (resolvedDnsMode === 'byot') {
-    if (!cfToken && expectedZoneId) {
+    if (!cfToken && shouldLoadDnsCredentials) {
       throw new Error("Cloudflare BYOT credential is unavailable for this organization. Please reconnect your token.");
     }
-  } else if (!cfToken && process.env.CLOUDFLARE_DNS_TOKEN) {
+  } else if (!cfToken && shouldLoadDnsCredentials && process.env.CLOUDFLARE_DNS_TOKEN) {
     cfToken = process.env.CLOUDFLARE_DNS_TOKEN.trim();
   }
 

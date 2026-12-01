@@ -7,13 +7,15 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { toast } from "@/hooks/use-toast"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useAuth, useUser, useFirestore, syncUserOrganizations } from "@/firebase"
 import { createUserWithEmailAndPassword, updateProfile } from "firebase/auth"
-import { collection, addDoc, doc, setDoc, getDocs, query, where, serverTimestamp } from "firebase/firestore"
+import { collection, doc, setDoc, getDocs, query, where, serverTimestamp } from "firebase/firestore"
 import { AuthFrame } from "@/components/layout/auth-frame"
 import { TurnstileWidget } from "@/components/security/turnstile-widget"
 import { checkAndClaimInvitations } from "@/app/actions/team"
+import { createOrganizationWorkspace } from "@/app/actions/organization"
+import { validateDomain } from "@/lib/domain-validation"
 
 export default function SignupPage() {
   const router = useRouter()
@@ -23,6 +25,7 @@ export default function SignupPage() {
 
   const [step, setStep] = useState<1 | 2>(1)
   const [isLoading, setIsLoading] = useState(false)
+  const orgSubmittingRef = useRef(false)
   const [showPassword, setShowPassword] = useState(false)
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
   const [turnstileResetKey, setTurnstileResetKey] = useState(0)
@@ -175,6 +178,7 @@ export default function SignupPage() {
     } catch {
       setStep(2)
     } finally {
+      orgSubmittingRef.current = false
       setIsLoading(false)
     }
   }
@@ -182,6 +186,7 @@ export default function SignupPage() {
   // Handle Step 2: Create User Account + First Organization together, then send welcome email
   const handleOrgCreation = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (orgSubmittingRef.current) return
 
     if (!orgFormData.name.trim()) {
       toast({
@@ -193,21 +198,18 @@ export default function SignupPage() {
     }
 
     const cleanName = orgFormData.name.trim()
-    const rawDomain = orgFormData.domain
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//, "")
-      .replace(/\/.*$/, "")
+    const domainCheck = validateDomain(orgFormData.domain)
 
-    if (!rawDomain || !rawDomain.includes(".")) {
+    if (!domainCheck.valid) {
       toast({
         variant: "destructive",
         title: "Valid domain required",
-        description: "Please enter your primary domain name (e.g. example.com).",
+        description: domainCheck.error || "Please enter your primary domain name (e.g. example.com).",
       })
       return
     }
 
+    orgSubmittingRef.current = true
     setIsLoading(true)
     try {
       if (!db) throw new Error("Database connection unavailable")
@@ -265,22 +267,21 @@ export default function SignupPage() {
           displayName,
         }
         setCreatedUserData(activeUser)
-        idToken = await userCredential.user.getIdToken()
-      } else if (user) {
-        idToken = await user.getIdToken()
+        idToken = await userCredential.user.getIdToken(true)
+      } else {
+        const currentFirebaseUser = auth.currentUser || user
+        if (currentFirebaseUser) {
+          idToken = await currentFirebaseUser.getIdToken(true)
+        }
       }
 
-      const codePrefix = cleanName
-        .substring(0, 3)
-        .toUpperCase()
-        .replace(/[^A-Z]/g, "REV")
-      const uniqueSuffix = Math.random().toString(36).substring(2, 7).toUpperCase()
-      const orgCode = `${codePrefix}-${uniqueSuffix}`
+      if (!idToken) {
+        throw new Error("Could not verify your session. Please sign in and try again.")
+      }
 
-      const orgsRef = collection(db, "organizations")
-      const newOrgDoc = await addDoc(orgsRef, {
+      const orgRes = await createOrganizationWorkspace(idToken, {
         name: cleanName,
-        domain: rawDomain,
+        domain: domainCheck.domain,
         address: orgFormData.address.trim(),
         phone: orgFormData.phone.trim(),
         currentEmail: activeUser.email,
@@ -288,11 +289,11 @@ export default function SignupPage() {
         contactEmail: activeUser.email,
         contactPhone: orgFormData.phone.trim(),
         description: "",
-        code: orgCode,
-        ownerId: activeUser.uid,
-        status: "Active",
-        createdAt: serverTimestamp(),
       })
+
+      if (!orgRes.success || !orgRes.data?.id) {
+        throw new Error(orgRes.error || "Could not create organization workspace.")
+      }
 
       await syncUserOrganizations(
         db,
@@ -312,7 +313,6 @@ export default function SignupPage() {
             },
             body: JSON.stringify({
               type: "verify_email",
-              email: activeUser.email,
             }),
           }),
           fetch("/api/auth/action-email", {
@@ -332,8 +332,7 @@ export default function SignupPage() {
       }
 
       if (typeof window !== "undefined") {
-        sessionStorage.setItem(`revlet_active_org:${activeUser.uid}`, newOrgDoc.id)
-        localStorage.setItem("selectedOrgId", newOrgDoc.id)
+        sessionStorage.setItem(`revlet_active_org:${activeUser.uid}`, orgRes.data.id)
         window.dispatchEvent(new Event("active-org-changed"))
       }
 
@@ -344,7 +343,7 @@ export default function SignupPage() {
 
       router.push("/account/home")
     } catch (error: any) {
-      let friendlyError = "We could not complete registration. Please check your details and try again."
+      let friendlyError = error?.message || "We could not complete registration. Please check your details and try again."
       if (error?.code === "auth/email-already-in-use") {
         friendlyError = "This email is already registered. Try signing in instead."
         setStep(1)
@@ -352,7 +351,7 @@ export default function SignupPage() {
         friendlyError = "Please enter a valid email address."
         setStep(1)
       } else if (error?.code === "auth/weak-password") {
-        friendlyError = "Your password must be at least 6 characters long."
+        friendlyError = "Your password must be at least 12 characters long."
         setStep(1)
       }
       toast({
@@ -361,6 +360,7 @@ export default function SignupPage() {
         description: friendlyError,
       })
     } finally {
+      orgSubmittingRef.current = false
       setIsLoading(false)
     }
   }

@@ -10,6 +10,7 @@ import {
   verifyPasswordResetCode,
 } from "firebase/auth"
 import { useAuth } from "@/firebase"
+import { syncAccountProfile } from "@/app/actions/account-privacy"
 import { AuthFrame } from "@/components/layout/auth-frame"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -66,6 +67,15 @@ function AuthActionContent() {
           const info = await checkActionCode(auth, oobCode)
           await applyActionCode(auth, oobCode)
           if (cancelled) return
+          if (auth.currentUser) {
+            try {
+              await auth.currentUser.reload()
+              const freshToken = await auth.currentUser.getIdToken(true)
+              await syncAccountProfile(freshToken)
+            } catch {
+              // Non-blocking profile sync
+            }
+          }
           const targetEmail = info?.data?.email || ""
           setAccountEmail(targetEmail)
           setSuccessTitle(
@@ -174,7 +184,7 @@ function AuthActionContent() {
         title: "Password reset failed",
         description:
           err?.code === "auth/weak-password"
-            ? "Please choose a stronger password (at least 6 characters)."
+            ? "Please choose a stronger password (at least 12 characters)."
             : "This reset link has expired or was already used.",
       })
     }
@@ -240,7 +250,7 @@ function AuthActionContent() {
                   <Input
                     id="new-password"
                     type={showPassword ? "text" : "password"}
-                    placeholder="Minimum 6 characters"
+                    placeholder="Minimum 12 characters"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     className="h-10 text-xs rounded-lg border-slate-200 pr-10"

@@ -70,6 +70,7 @@ import {
   ArrowUpRight,
   ChevronDown,
   Inbox,
+  CreditCard,
   Settings2,
   ShieldCheck,
 } from "lucide-react"
@@ -87,6 +88,10 @@ import { EmailDomainRecords } from "@/components/services/email-domain-records"
 
 const EmailGovernancePanel = dynamic(
   () => import("@/components/services/email-governance-panel").then((m) => m.EmailGovernancePanel),
+  { ssr: false }
+)
+const EmailBillingPanel = dynamic(
+  () => import("@/components/services/email-billing-panel").then((m) => m.EmailBillingPanel),
   { ssr: false }
 )
 const StepUpMfaDialog = dynamic(
@@ -140,6 +145,7 @@ const EMAIL_SECTIONS = [
   { value: "shared", label: "Shared inboxes", icon: Inbox },
   { value: "suspended", label: "Paused & deleted", icon: Ban },
   { value: "governance", label: "Security & compliance", icon: ShieldCheck },
+  { value: "billing", label: "Billing & Plan", icon: CreditCard },
   { value: "settings", label: "Settings", icon: Settings2 },
 ] as const
 
@@ -2949,6 +2955,25 @@ export default function EmailServiceAdminPage() {
           <TabsContent value="governance" className="mt-0">
             {selectedOrgId && (
               <EmailGovernancePanel key={selectedOrgId} orgId={selectedOrgId} domain={selectedOrg?.domain || ""} mode="quarantine" />
+            )}
+          </TabsContent>
+
+          <TabsContent value="billing" className="mt-0">
+            {selectedOrgId && (
+              <EmailBillingPanel
+                key={selectedOrgId}
+                orgId={selectedOrgId}
+                orgName={selectedOrg?.name || selectedOrg?.domain || "Organization"}
+                dailySent={dailySentCount}
+                dailyLimit={dailyOutboundLimit}
+                monthlySent={monthlySentCount}
+                monthlyLimit={monthlyOutboundLimit}
+                canManage={Boolean(canManageMailService)}
+                onPlanSynced={({ dailyLimit, monthlyLimit }) => {
+                  setDailyOutboundLimit(dailyLimit)
+                  setMonthlyOutboundLimit(monthlyLimit)
+                }}
+              />
             )}
           </TabsContent>
         </Tabs>

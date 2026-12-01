@@ -65,19 +65,32 @@ export function PendingInvitationsBanner() {
           setStepUpOpen(true)
           return
         }
+        if (typeof res.error === "string" && res.error.includes("MFA_ENROLLMENT_REQUIRED")) {
+          toast({
+            variant: "destructive",
+            title: "2-Step Verification Required",
+            description: "Enable 2-Step Verification in Account Settings before accepting privileged workspace access.",
+          })
+          router.push("/management/settings")
+          return
+        }
         throw new Error(res.error || "Could not accept invitation.")
       }
       toast({
         title: key === "ALL" ? "Joined all pending workspaces" : "Joined workspace",
         description: "Your workspace access is now active.",
       })
-      if (res.data?.primaryOrgId && typeof window !== "undefined") {
+      if (res.data?.primaryOrgId) {
         setActiveOrgId(res.data.primaryOrgId)
-        window.dispatchEvent(new Event("revlet-orgs-refresh"))
       }
       await loadPending()
-      if (key !== "ALL" && res.data?.primaryPerms?.every((p: string) => p.startsWith("DNS:"))) {
-        router.push("/services/dns")
+      const perms = Array.isArray(res.data?.primaryPerms) ? res.data.primaryPerms : []
+      if (key !== "ALL" && perms.length > 0) {
+        if (perms.every((p: string) => p.startsWith("DNS:"))) {
+          router.push("/services/dns")
+        } else if (perms.every((p: string) => p.startsWith("Email:"))) {
+          router.push("/services/email")
+        }
       }
     } catch (err: any) {
       toast({
@@ -131,7 +144,7 @@ export function PendingInvitationsBanner() {
                     {inv.isPrivileged && (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium">
                         <ShieldAlert className="w-3 h-3" />
-                        Admin role
+                        Privileged role
                       </span>
                     )}
                   </div>

@@ -2958,7 +2958,7 @@ export default function EmailServiceAdminPage() {
             )}
           </TabsContent>
 
-          <TabsContent value="billing" className="mt-0">
+          <TabsContent value="billing" className="mt-0 focus-visible:outline-none">
             {selectedOrgId && (
               <EmailBillingPanel
                 key={selectedOrgId}

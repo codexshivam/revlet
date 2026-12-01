@@ -24,6 +24,67 @@ function verifyWebhookAuth(req: NextRequest): boolean {
   }
 }
 
+const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+const LIFECYCLE_EVENTS = new Set([
+  'INITIAL_PURCHASE',
+  'RENEWAL',
+  'CANCELLATION',
+  'UNCANCELLATION',
+  'EXPIRATION',
+  'BILLING_ISSUE',
+  'PRODUCT_CHANGE',
+  'TRANSFER',
+  'SUBSCRIPTION_PAUSED',
+  'SUBSCRIPTION_EXTENDED',
+]);
+
+async function fetchAuthoritativeEntitlements(orgId: string, rcSecretKey: string): Promise<{
+  activeEntitlements: string[];
+  productId: string | null;
+  expirationDate: string | null;
+} | null> {
+  const res = await fetch(
+    `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(orgId)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${rcSecretKey}`,
+        Accept: 'application/json',
+      },
+      cache: 'no-store',
+    }
+  );
+  if (!res.ok) return null;
+
+  const data = await res.json();
+  const entitlementsMap = (data?.subscriber?.entitlements || {}) as Record<
+    string,
+    Record<string, unknown>
+  >;
+  const nowMs = Date.now();
+  const activeEntitlements: string[] = [];
+  const activeMeta: Record<string, { productId: string | null; expiresAt: string | null }> = {};
+  for (const [entId, entInfo] of Object.entries(entitlementsMap)) {
+    const expRaw = typeof entInfo?.expires_date === 'string' ? entInfo.expires_date : null;
+    const expMs = expRaw ? Date.parse(expRaw) : null;
+    if (expMs === null || (Number.isFinite(expMs) && expMs > nowMs)) {
+      const normalized = entId.trim().toLowerCase();
+      activeEntitlements.push(normalized);
+      activeMeta[normalized] = {
+        productId: typeof entInfo?.product_identifier === 'string' ? entInfo.product_identifier : null,
+        expiresAt: expRaw,
+      };
+    }
+  }
+  const winningTier = resolvePlanFromEntitlements(activeEntitlements).tier;
+  const meta = activeMeta[winningTier] || Object.values(activeMeta)[0] || null;
+  return {
+    activeEntitlements,
+    productId: meta?.productId ?? null,
+    expirationDate: meta?.expiresAt ?? null,
+  };
+}
+
 /**
  * POST /api/billing/revenuecat/webhook
  * Receives signed RevenueCat subscription lifecycle webhooks and updates
@@ -46,10 +107,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, handled: 'TEST' });
     }
 
-    const orgId = String(event.app_user_id || event.original_app_user_id || '').trim();
-    if (!orgId || orgId.startsWith('$RCAnonymousID:')) {
-      return NextResponse.json({ ok: true, ignored: 'anonymous_or_missing_org' });
+    if (!LIFECYCLE_EVENTS.has(eventType)) {
+      return NextResponse.json({ ok: true, ignored: `non_lifecycle_event:${eventType}` });
     }
+
+    const eventEnv = String(event.environment || 'PRODUCTION').toUpperCase();
+    const isTestStoreConfigured = (process.env.NEXT_PUBLIC_REVENUECAT_API_KEY || '').trim().startsWith('test_');
+    if (
+      eventEnv === 'SANDBOX' &&
+      process.env.VERCEL_ENV === 'production' &&
+      !isTestStoreConfigured
+    ) {
+      return NextResponse.json({ ok: true, ignored: 'sandbox_event_in_production' });
+    }
+
+    const orgId = String(event.app_user_id || event.original_app_user_id || '').trim();
+    if (!orgId || orgId.startsWith('$RCAnonymousID:') || !SAFE_DOC_ID_RE.test(orgId)) {
+      return NextResponse.json({ ok: true, ignored: 'anonymous_or_invalid_org' });
+    }
+
+    const eventIdRaw = typeof event.id === 'string' ? event.id.trim() : '';
+    const eventId = eventIdRaw && SAFE_DOC_ID_RE.test(eventIdRaw) ? eventIdRaw : null;
+    const eventTimestampMs =
+      typeof event.event_timestamp_ms === 'number' && Number.isFinite(event.event_timestamp_ms)
+        ? event.event_timestamp_ms
+        : Date.now();
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
     const orgSnap = await orgRef.get();
@@ -57,46 +139,97 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, ignored: 'org_not_found' });
     }
 
-    const entitlementIds: string[] = Array.isArray(event.entitlement_ids)
-      ? event.entitlement_ids.filter((v: unknown): v is string => typeof v === 'string')
-      : typeof event.entitlement_id === 'string' && event.entitlement_id
-      ? [event.entitlement_id]
-      : [];
+    // Prefer authoritative REST lookup when REVENUECAT_SECRET_API_KEY is available
+    // so partial expirations, transfers, and multi-entitlement states stay accurate.
+    const rcSecretKey = (process.env.REVENUECAT_SECRET_API_KEY || '').trim();
+    let authoritative: Awaited<ReturnType<typeof fetchAuthoritativeEntitlements>> = null;
+    if (rcSecretKey) {
+      authoritative = await fetchAuthoritativeEntitlements(orgId, rcSecretKey);
+    }
 
-    const isRevoking = eventType === 'EXPIRATION';
-    const resolved = isRevoking
-      ? {
-          tier: 'free' as const,
-          dailyLimit: REVLET_MAIL_PLANS.free.dailyLimit,
-          monthlyLimit: REVLET_MAIL_PLANS.free.monthlyLimit,
-          overagesEnabled: false,
-          slaLabel: REVLET_MAIL_PLANS.free.slaLabel,
-        }
-      : resolvePlanFromEntitlements(entitlementIds);
+    let resolved;
+    let productId: string | null;
+    let expirationIso: string | null;
 
-    const expirationMs = typeof event.expiration_at_ms === 'number' ? event.expiration_at_ms : null;
+    if (authoritative) {
+      resolved = resolvePlanFromEntitlements(authoritative.activeEntitlements);
+      productId = authoritative.productId;
+      expirationIso = authoritative.expirationDate;
+    } else {
+      const entitlementIds: string[] = Array.isArray(event.entitlement_ids)
+        ? event.entitlement_ids.filter((v: unknown): v is string => typeof v === 'string')
+        : typeof event.entitlement_id === 'string' && event.entitlement_id
+        ? [event.entitlement_id]
+        : [];
+      const isRevoking = eventType === 'EXPIRATION';
+      resolved = isRevoking
+        ? {
+            tier: 'free' as const,
+            dailyLimit: REVLET_MAIL_PLANS.free.dailyLimit,
+            monthlyLimit: REVLET_MAIL_PLANS.free.monthlyLimit,
+            overagesEnabled: false,
+            slaLabel: REVLET_MAIL_PLANS.free.slaLabel,
+          }
+        : resolvePlanFromEntitlements(entitlementIds);
+      productId = typeof event.product_id === 'string' ? event.product_id : null;
+      const expirationMs = typeof event.expiration_at_ms === 'number' ? event.expiration_at_ms : null;
+      expirationIso = expirationMs ? new Date(expirationMs).toISOString() : null;
+    }
+
     const status =
-      eventType === 'EXPIRATION'
-        ? 'expired'
+      resolved.tier === 'free'
+        ? eventType === 'EXPIRATION'
+          ? 'expired'
+          : 'free'
         : eventType === 'BILLING_ISSUE'
         ? 'billing_issue'
         : eventType === 'CANCELLATION'
         ? 'canceling'
         : 'active';
 
-    await orgRef.update({
-      mailPlanTier: resolved.tier,
-      mailDailyLimit: resolved.dailyLimit,
-      mailMonthlyLimit: resolved.monthlyLimit,
-      mailOveragesEnabled: resolved.overagesEnabled,
-      mailBillingProvider: 'revenuecat',
-      mailBillingEnvironment: String(event.environment || 'PRODUCTION').toLowerCase(),
-      mailBillingStatus: status,
-      mailBillingProductId: typeof event.product_id === 'string' ? event.product_id : null,
-      mailBillingExpiresAt: expirationMs ? new Date(expirationMs).toISOString() : null,
-      mailBillingUpdatedAt: new Date().toISOString(),
-      mailBillingLastEventType: eventType,
+    const txOutcome = await adminDb.runTransaction(async (tx) => {
+      const freshOrg = await tx.get(orgRef);
+      if (!freshOrg.exists) return { applied: false, reason: 'org_not_found' as const };
+
+      if (eventId) {
+        const eventDocRef = orgRef.collection('billingProcessedEvents').doc(eventId);
+        const eventDoc = await tx.get(eventDocRef);
+        if (eventDoc.exists) {
+          return { applied: false, reason: 'duplicate_event' as const };
+        }
+        tx.set(eventDocRef, {
+          eventType,
+          eventTimestampMs,
+          processedAt: new Date().toISOString(),
+        });
+      }
+
+      const lastEventTs = Number(freshOrg.data()?.mailBillingLastEventTimestampMs || 0);
+      if (lastEventTs > 0 && eventTimestampMs < lastEventTs) {
+        return { applied: false, reason: 'out_of_order_event' as const };
+      }
+
+      tx.update(orgRef, {
+        mailPlanTier: resolved.tier,
+        mailDailyLimit: resolved.dailyLimit,
+        mailMonthlyLimit: resolved.monthlyLimit,
+        mailOveragesEnabled: resolved.overagesEnabled,
+        mailBillingProvider: 'revenuecat',
+        mailBillingEnvironment: eventEnv.toLowerCase(),
+        mailBillingStatus: status,
+        mailBillingProductId: productId,
+        mailBillingExpiresAt: expirationIso,
+        mailBillingUpdatedAt: new Date().toISOString(),
+        mailBillingLastEventType: eventType,
+        mailBillingLastEventTimestampMs: eventTimestampMs,
+      });
+
+      return { applied: true as const };
     });
+
+    if (!txOutcome.applied) {
+      return NextResponse.json({ ok: true, ignored: txOutcome.reason });
+    }
 
     return NextResponse.json({
       ok: true,

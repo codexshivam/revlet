@@ -309,7 +309,11 @@ export function StepUpMfaDialog({
               {!totpEnabled ? (
                 <div className="text-xs text-muted-foreground space-y-2 p-3 rounded-md bg-muted/50 border">
                   <p>Authenticator App is not enrolled yet on your account.</p>
-                  <Link href="/management/settings" className="text-zinc-900 font-medium underline inline-block hover:text-zinc-700">
+                  <Link
+                    href="/management/settings"
+                    onClick={() => onOpenChange(false)}
+                    className="text-zinc-900 font-medium underline inline-block hover:text-zinc-700"
+                  >
                     Enroll in Account Settings →
                   </Link>
                 </div>
@@ -342,7 +346,11 @@ export function StepUpMfaDialog({
               {passkeyCount === 0 ? (
                 <div className="text-xs text-muted-foreground space-y-2 p-3 rounded-md bg-muted/50 border">
                   <p>No Passkeys registered on your account.</p>
-                  <Link href="/management/settings" className="text-zinc-900 font-medium underline inline-block hover:text-zinc-700">
+                  <Link
+                    href="/management/settings"
+                    onClick={() => onOpenChange(false)}
+                    className="text-zinc-900 font-medium underline inline-block hover:text-zinc-700"
+                  >
                     Register a Passkey in Account Settings →
                   </Link>
                 </div>
@@ -358,7 +366,11 @@ export function StepUpMfaDialog({
               {!secondaryEmailVerified ? (
                 <div className="text-xs text-muted-foreground space-y-2 p-3 rounded-md bg-muted/50 border">
                   <p>No verified secondary email configured.</p>
-                  <Link href="/management/settings" className="text-zinc-900 font-medium underline inline-block hover:text-zinc-700">
+                  <Link
+                    href="/management/settings"
+                    onClick={() => onOpenChange(false)}
+                    className="text-zinc-900 font-medium underline inline-block hover:text-zinc-700"
+                  >
                     Configure Secondary Email in Account Settings →
                   </Link>
                 </div>

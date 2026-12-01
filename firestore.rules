@@ -141,6 +141,10 @@ service cloud.firestore {
       match /billingProcessedEvents/{eventId} {
         allow read, write: if false;
       }
+
+      match /dnsAuditLogs/{logId} {
+        allow read, write: if false;
+      }
     }
 
     match /mailSnoozes/{jobId} {

@@ -21,26 +21,11 @@ const InsidePersistentShellContext = React.createContext(false)
 const verifiedMfaUids = new Set<string>()
 
 function isMfaCachedForUser(uid: string): boolean {
-  if (verifiedMfaUids.has(uid)) return true
-  if (typeof window !== "undefined") {
-    try {
-      return sessionStorage.getItem("revlet_mfa_verified_uid") === uid
-    } catch {
-      return false
-    }
-  }
-  return false
+  return verifiedMfaUids.has(uid)
 }
 
 function cacheMfaForUser(uid: string) {
   verifiedMfaUids.add(uid)
-  if (typeof window !== "undefined") {
-    try {
-      sessionStorage.setItem("revlet_mfa_verified_uid", uid)
-    } catch {
-      // ignore
-    }
-  }
 }
 
 function WorkspaceSkeleton() {
@@ -84,9 +69,15 @@ function DashboardShellInner({
     const onOffline = () => setIsOffline(true)
     window.addEventListener("online", onOnline)
     window.addEventListener("offline", onOffline)
+    const onSignOut = () => {
+      verifiedMfaUids.clear()
+      setMfaAllowed(false)
+    }
+    window.addEventListener("revlet-signout", onSignOut)
     return () => {
       window.removeEventListener("online", onOnline)
       window.removeEventListener("offline", onOffline)
+      window.removeEventListener("revlet-signout", onSignOut)
     }
   }, [])
 

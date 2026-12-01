@@ -499,9 +499,19 @@ export function MfaEnrollmentCard() {
                           variant="outline"
                           className="h-8 w-8 shrink-0 border-slate-200"
                           onClick={() => {
-                            navigator.clipboard.writeText(pendingSecret)
-                            setSecretCopied(true)
-                            setTimeout(() => setSecretCopied(false), 1500)
+                            navigator.clipboard
+                              .writeText(pendingSecret)
+                              .then(() => {
+                                setSecretCopied(true)
+                                setTimeout(() => setSecretCopied(false), 1500)
+                              })
+                              .catch(() => {
+                                toast({
+                                  variant: "destructive",
+                                  title: "Copy failed",
+                                  description: "Copy the setup key manually from the text box.",
+                                })
+                              })
                           }}
                         >
                           {secretCopied ? (
@@ -654,7 +664,11 @@ export function MfaEnrollmentCard() {
                         size="icon"
                         variant="ghost"
                         className="h-7 w-7 text-slate-400 hover:text-rose-600"
-                        onClick={() => handleRemovePasskey(pk.id)}
+                        onClick={() => {
+                          if (window.confirm(`Remove passkey "${pk.label}" from your account?`)) {
+                            void handleRemovePasskey(pk.id)
+                          }
+                        }}
                         disabled={busy}
                       >
                         <Trash2 className="w-3.5 h-3.5" />

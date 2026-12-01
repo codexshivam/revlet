@@ -63,8 +63,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { useToast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
-import { useUser, useFirestore } from "@/firebase"
-import { doc, updateDoc, deleteField } from "firebase/firestore"
+import { useUser } from "@/firebase"
 import {
   getZoneDetails,
   listDNSRecords,
@@ -106,18 +105,11 @@ const SUPPORTED_TYPES = [
   "MX",
   "TXT",
   "NS",
-  "SRV",
-  "CAA",
   "PTR",
   "SPF",
-  "TLSA",
-  "HTTPS",
-  "SVCB",
-  "URI",
-  "LOC",
-  "NAPTR",
 ]
 const PROXY_SUPPORTED_TYPES = ["A", "AAAA", "CNAME"]
+const TTL_PRESETS = ["Auto", "60", "300", "3600", "86400"]
 
 type DNSRecord = {
   id: string
@@ -151,7 +143,6 @@ function DNSRecordsSkeleton() {
 export default function DNSManagementPage() {
   const { toast } = useToast()
   const { user } = useUser()
-  const db = useFirestore()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const { orgs, activeOrg: selectedOrg, loading: isLoadingOrgs } = useActiveOrg()
@@ -182,6 +173,7 @@ export default function DNSManagementPage() {
   const [formErrors, setFormErrors] = useState<{ name?: string; content?: string; priority?: string }>({})
   const [isDeleteOpen, setIsDeleteOpen] = useState(false)
   const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null)
+  const [isDeleting, setIsDeleting] = useState(false)
   const [importConfirmed, setImportConfirmed] = useState(false)
 
   // Import state
@@ -216,10 +208,13 @@ export default function DNSManagementPage() {
   const userRef = useRef(user)
   userRef.current = user
   const fetchSeqRef = useRef(0)
+  const snapshotSeqRef = useRef(0)
 
   const zoneId = selectedOrg?.cloudflareZoneId
   const orgId = selectedOrg?.id
   const userId = user?.uid
+  const activeOrgRef = useRef<string | undefined>(orgId)
+  activeOrgRef.current = orgId
 
   // Effective caller DNS permissions (UI gating; Server Actions independently enforce the same)
   const isOwner = Boolean(selectedOrg && user && selectedOrg.ownerId === user.uid)
@@ -232,22 +227,45 @@ export default function DNSManagementPage() {
   const canAdminDns =
     isOwner || callerPerms.includes("*") || callerPerms.includes("Org: Admin") || callerPerms.includes("DNS: Admin")
   const canEditDns = canAdminDns || callerPerms.includes("DNS: Edit")
+  const canReadDns = canEditDns || callerPerms.includes("DNS: Read")
   const isViewOnly = Boolean(selectedOrg && user && !canEditDns)
 
-  // Immediately clear stale records and cancel pending MFA continuations on workspace/zone switch
+  // Immediately clear stale records, sensitive token input, dialogs, snapshots, and filters on workspace/zone switch
   useEffect(() => {
     fetchSeqRef.current += 1
+    snapshotSeqRef.current += 1
     setRecords([])
     setZoneDetails(null)
     setConnectionError(null)
     setPermissionWarning(null)
+    setApiTokenInput("")
+    setShowTokenSecret(false)
+    setSnapshots([])
+    setSnapshotReason("")
+    setSearchQuery("")
+    setTypeFilter("ALL")
+    setIsDialogOpen(false)
+    setEditingRecord(null)
+    setIsReviewingRecord(false)
+    setMobileDetailRecord(null)
+    setIsDeleteOpen(false)
+    setDeletingRecordId(null)
+    setIsImportDialogOpen(false)
+    setImportFile(null)
+    setImportConfirmed(false)
+    if (fileInputRef.current) fileInputRef.current.value = ""
+    setIsSnapshotsOpen(false)
+    setIsRollbackConfirmOpen(false)
+    setSelectedSnapshotForRollback(null)
+    setIsDisableDialogOpen(false)
+    setIsInstructionsOpen(false)
     setIsRollbackMfaOpen(false)
     setPendingMfaAction(null)
   }, [orgId, zoneId])
 
   const fetchDNSData = useCallback(async () => {
     const currentUser = userRef.current
-    if (!zoneId || !orgId || !currentUser) {
+    if (!zoneId || !orgId || !currentUser || !canReadDns) {
       setRecords([])
       setZoneDetails(null)
       return
@@ -314,7 +332,7 @@ export default function DNSManagementPage() {
         setIsLoadingRecords(false)
       }
     }
-  }, [zoneId, orgId])
+  }, [zoneId, orgId, canReadDns])
 
   useEffect(() => {
     if (zoneId && orgId && userId) {
@@ -363,7 +381,7 @@ export default function DNSManagementPage() {
       }
     }
 
-    if (field === "priority" && formData.type === "MX") {
+    if (field === "priority" && (formData.type === "MX" || formData.type === "SRV")) {
       if (finalValue === undefined || finalValue < 0 || finalValue > 65535) {
         errors.priority = "Priority must be a valid integer between 0 and 65535."
       }
@@ -373,13 +391,17 @@ export default function DNSManagementPage() {
   }
 
   const handleTypeChange = (type: string) => {
+    const needsPriority = type === "MX" || type === "SRV"
     const updatedForm: Partial<DNSRecord> = {
       ...formData,
       type,
       proxied: PROXY_SUPPORTED_TYPES.includes(type) ? formData.proxied : false,
-      priority: type === "MX" ? (formData.priority !== undefined ? formData.priority : 10) : undefined,
+      priority: needsPriority ? (formData.priority !== undefined ? formData.priority : 10) : undefined,
     }
     setFormData(updatedForm)
+    if (!needsPriority && formErrors.priority) {
+      setFormErrors((prev) => ({ ...prev, priority: undefined }))
+    }
   }
 
   const validateForm = () => {
@@ -419,16 +441,21 @@ export default function DNSManagementPage() {
   const handleSaveRecord = async () => {
     if (!zoneId || !selectedOrg?.id || !user) return
     if (!validateForm()) return
+    const targetOrgId = selectedOrg.id
     const cleanName = formData.name?.trim() || ""
     const cleanContent = formData.content?.trim() || ""
+    const sanitizedFormData = {
+      ...formData,
+      name: cleanName,
+      content: cleanContent,
+    }
 
     setIsSubmitting(true)
     try {
       const idToken = await user.getIdToken()
-      const orgId = selectedOrg.id
 
       if (editingRecord) {
-        const res = await updateDNSRecord(idToken, orgId, zoneId, editingRecord.id, formData, {
+        const res = await updateDNSRecord(idToken, targetOrgId, zoneId, editingRecord.id, sanitizedFormData, {
           type: editingRecord.type,
           name: editingRecord.name,
           content: editingRecord.content,
@@ -436,6 +463,7 @@ export default function DNSManagementPage() {
           proxied: editingRecord.proxied,
           priority: editingRecord.priority,
         })
+        if (activeOrgRef.current !== targetOrgId) return
         if (res.success) {
           toast({ title: "Applied at provider", description: "Changes accepted by Cloudflare; DNS propagation in progress." })
           setIsDialogOpen(false)
@@ -445,7 +473,8 @@ export default function DNSManagementPage() {
           throw new Error(res.error)
         }
       } else {
-        const res = await createDNSRecord(idToken, orgId, zoneId, formData)
+        const res = await createDNSRecord(idToken, targetOrgId, zoneId, sanitizedFormData)
+        if (activeOrgRef.current !== targetOrgId) return
         if (res.success) {
           toast({ title: "Applied at provider", description: "Record accepted by Cloudflare; DNS propagation in progress." })
           setIsDialogOpen(false)
@@ -456,6 +485,7 @@ export default function DNSManagementPage() {
         }
       }
     } catch (error: any) {
+      if (activeOrgRef.current !== targetOrgId) return
       toast({
         variant: "destructive",
         title: "Operation failed",
@@ -466,33 +496,47 @@ export default function DNSManagementPage() {
     }
   }
 
-  const handleDeleteRecord = async (recordId: string) => {
-    if (!zoneId || !selectedOrg?.id || !user) return
+  const handleDeleteRecord = async (recordId: string): Promise<boolean> => {
+    if (!zoneId || !selectedOrg?.id || !user) return false
+    const targetOrgId = selectedOrg.id
+    setIsDeleting(true)
     try {
       const idToken = await user.getIdToken()
-      const orgId = selectedOrg.id
-      const res = await deleteDNSRecord(idToken, orgId, zoneId, recordId)
+      const res = await deleteDNSRecord(idToken, targetOrgId, zoneId, recordId)
+      if (activeOrgRef.current !== targetOrgId) return false
       if (res.success) {
         toast({ title: "Record deleted", description: "Record removed from edge network." })
         fetchDNSData()
+        return true
       } else {
         throw new Error(res.error)
       }
     } catch (error: any) {
+      if (activeOrgRef.current !== targetOrgId) return false
       toast({
         variant: "destructive",
         title: "Delete failed",
         description: error.message || "Could not delete record.",
       })
+      return false
+    } finally {
+      setIsDeleting(false)
     }
   }
 
-  const handleRequestDNS = async () => {
+  const handleRequestDNS = async (stepUpToken?: string) => {
     if (!selectedOrg || !user) return
+    const targetOrgId = selectedOrg.id
     setIsRequesting(true)
     try {
       const idToken = await user.getIdToken()
-      const res = await createZone(idToken, selectedOrg.id, selectedOrg.domain)
+      const res = await createZone(idToken, targetOrgId, selectedOrg.domain, stepUpToken)
+      if (activeOrgRef.current !== targetOrgId) return
+      if (!res.success && typeof res.error === "string" && res.error.includes("MFA_STEP_UP_REQUIRED")) {
+        setPendingMfaAction({ type: "createZone", label: "activate managed DNS" })
+        setIsRollbackMfaOpen(true)
+        return
+      }
       if (res.success && res.data?.id) {
         if (typeof window !== "undefined") {
           window.dispatchEvent(new Event("revlet-orgs-refresh"))
@@ -505,6 +549,7 @@ export default function DNSManagementPage() {
         throw new Error(res.error)
       }
     } catch (error: any) {
+      if (activeOrgRef.current !== targetOrgId) return
       toast({
         variant: "destructive",
         title: "Activation failed",
@@ -516,20 +561,22 @@ export default function DNSManagementPage() {
   }
 
   const [pendingMfaAction, setPendingMfaAction] = useState<
-    null | { type: "connect" | "disconnect" | "import" | "rollback"; label: string }
+    null | { type: "createZone" | "connect" | "disconnect" | "import" | "rollback"; label: string }
   >(null)
 
   const handleConnectToken = async (stepUpToken?: string) => {
     if (!user || !selectedOrg?.id || !apiTokenInput.trim()) return
+    const targetOrgId = selectedOrg.id
     setIsConnectingToken(true)
     try {
       const idToken = await user.getIdToken()
       const res = await verifyAndConnectCloudflareToken(
         idToken,
-        selectedOrg.id,
+        targetOrgId,
         apiTokenInput.trim(),
         stepUpToken
       )
+      if (activeOrgRef.current !== targetOrgId) return
       if (!res.success && typeof res.error === "string" && res.error.includes("MFA_STEP_UP_REQUIRED")) {
         setPendingMfaAction({ type: "connect", label: "connect a Cloudflare API token" })
         setIsRollbackMfaOpen(true)
@@ -541,14 +588,15 @@ export default function DNSManagementPage() {
           description: `Connected domain ${res.data.zoneName}.`,
         })
         setApiTokenInput("")
+        setShowTokenSecret(false)
         if (typeof window !== "undefined") {
           window.dispatchEvent(new Event("revlet-orgs-refresh"))
         }
-        fetchDNSData()
       } else {
         throw new Error(res.error)
       }
     } catch (err: any) {
+      if (activeOrgRef.current !== targetOrgId) return
       toast({
         variant: "destructive",
         title: "Verification failed",
@@ -561,11 +609,14 @@ export default function DNSManagementPage() {
 
   const handleDisconnectToken = async (stepUpToken?: string) => {
     if (!user || !selectedOrg?.id) return
+    const targetOrgId = selectedOrg.id
     setIsDisconnectingToken(true)
     try {
       const idToken = await user.getIdToken()
-      const res = await disconnectCloudflareToken(idToken, selectedOrg.id, stepUpToken)
+      const res = await disconnectCloudflareToken(idToken, targetOrgId, stepUpToken)
+      if (activeOrgRef.current !== targetOrgId) return
       if (!res.success && typeof res.error === "string" && res.error.includes("MFA_STEP_UP_REQUIRED")) {
+        setIsDisableDialogOpen(false)
         setPendingMfaAction({ type: "disconnect", label: "disconnect DNS management" })
         setIsRollbackMfaOpen(true)
         return
@@ -586,6 +637,7 @@ export default function DNSManagementPage() {
         throw new Error(res.error)
       }
     } catch (err: any) {
+      if (activeOrgRef.current !== targetOrgId) return
       toast({
         variant: "destructive",
         title: "Disable failed",
@@ -598,26 +650,33 @@ export default function DNSManagementPage() {
 
   const loadSnapshots = async () => {
     if (!user || !selectedOrg?.id) return
+    const targetOrgId = selectedOrg.id
+    const seq = ++snapshotSeqRef.current
     setIsLoadingSnapshots(true)
     try {
       const idToken = await user.getIdToken()
-      const res = await listZoneSnapshots(idToken, selectedOrg.id)
+      const res = await listZoneSnapshots(idToken, targetOrgId)
+      if (seq !== snapshotSeqRef.current || activeOrgRef.current !== targetOrgId) return
       if (res.success && res.data) {
         setSnapshots(res.data)
       }
     } catch (err: any) {
       console.warn("Failed to load snapshots:", err)
     } finally {
-      setIsLoadingSnapshots(false)
+      if (seq === snapshotSeqRef.current) {
+        setIsLoadingSnapshots(false)
+      }
     }
   }
 
   const handleCreateSnapshot = async () => {
     if (!user || !selectedOrg?.id || !zoneId) return
+    const targetOrgId = selectedOrg.id
     setIsCreatingSnapshot(true)
     try {
       const idToken = await user.getIdToken()
-      const res = await createZoneSnapshot(idToken, selectedOrg.id, zoneId, snapshotReason.trim() || "Manual backup snapshot")
+      const res = await createZoneSnapshot(idToken, targetOrgId, zoneId, snapshotReason.trim() || "Manual backup snapshot")
+      if (activeOrgRef.current !== targetOrgId) return
       if (res.success && res.data) {
         toast({
           title: "Snapshot created",
@@ -629,6 +688,7 @@ export default function DNSManagementPage() {
         throw new Error(res.error)
       }
     } catch (err: any) {
+      if (activeOrgRef.current !== targetOrgId) return
       toast({
         variant: "destructive",
         title: "Snapshot failed",
@@ -643,17 +703,21 @@ export default function DNSManagementPage() {
 
   const handleExecuteRollback = async (stepUpToken?: string) => {
     if (!user || !selectedOrg?.id || !zoneId || !selectedSnapshotForRollback) return
+    const targetOrgId = selectedOrg.id
     setIsRollingBack(true)
     try {
       const idToken = await user.getIdToken()
       const res = await rollbackZoneSnapshot(
         idToken,
-        selectedOrg.id,
+        targetOrgId,
         zoneId,
         selectedSnapshotForRollback.id,
         stepUpToken
       )
+      if (activeOrgRef.current !== targetOrgId) return
       if (!res.success && typeof res.error === "string" && res.error.includes("MFA_STEP_UP_REQUIRED")) {
+        setIsRollbackConfirmOpen(false)
+        setIsSnapshotsOpen(false)
         setPendingMfaAction({ type: "rollback", label: "restore a DNS zone snapshot" })
         setIsRollbackMfaOpen(true)
         return
@@ -671,6 +735,7 @@ export default function DNSManagementPage() {
         throw new Error(res.error)
       }
     } catch (err: any) {
+      if (activeOrgRef.current !== targetOrgId) return
       toast({
         variant: "destructive",
         title: "Rollback failed",
@@ -681,21 +746,51 @@ export default function DNSManagementPage() {
     }
   }
 
-  const handleCopyText = (text: string) => {
-    navigator.clipboard.writeText(text)
-    setCopiedText(text)
-    toast({ title: "Copied to clipboard", description: text })
-    setTimeout(() => setCopiedText(null), 2000)
+  const handleCopyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedText(text)
+      toast({ title: "Copied to clipboard", description: text })
+      setTimeout(() => setCopiedText(null), 2000)
+    } catch {
+      toast({
+        variant: "destructive",
+        title: "Copy failed",
+        description: "Clipboard access was denied. Select and copy manually.",
+      })
+    }
   }
 
   const handleExportBIND = () => {
     if (!selectedOrg) return
-    const content = records
-      .map((r) => {
+    const ensureTrailingDot = (val: string) => {
+      const trimmed = val.trim()
+      if (!trimmed || trimmed === "@" || trimmed.endsWith(".")) return trimmed
+      return `${trimmed}.`
+    }
+    const formatTxtRdata = (val: string) => {
+      const cleaned = val.trim().replace(/^"|"$/g, "").replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+      return `"${cleaned}"`
+    }
+    const lines = [
+      `$ORIGIN ${ensureTrailingDot(selectedOrg.domain)}`,
+      ...records.map((r) => {
         const ttl = r.ttl === "Auto" ? "1" : r.ttl
-        return `${r.name}\t${ttl}\tIN\t${r.type}\t${r.content}`
-      })
-      .join("\n")
+        const owner = ensureTrailingDot(r.name)
+        if (r.type === "MX") {
+          const prio = typeof r.priority === "number" && !Number.isNaN(r.priority) ? r.priority : 10
+          return `${owner}\t${ttl}\tIN\tMX\t${prio}\t${ensureTrailingDot(r.content)}`
+        }
+        if (r.type === "TXT" || r.type === "SPF") {
+          return `${owner}\t${ttl}\tIN\t${r.type}\t${formatTxtRdata(r.content)}`
+        }
+        if (r.type === "CNAME" || r.type === "NS" || r.type === "PTR") {
+          return `${owner}\t${ttl}\tIN\t${r.type}\t${ensureTrailingDot(r.content)}`
+        }
+        return `${owner}\t${ttl}\tIN\t${r.type}\t${r.content}`
+      }),
+    ]
+    const content = lines.join("\n")
 
     const blob = new Blob([content], { type: "text/plain" })
     const url = URL.createObjectURL(blob)
@@ -720,15 +815,17 @@ export default function DNSManagementPage() {
 
   const processImport = async (stepUpToken?: string) => {
     if (!importFile || !zoneId || !selectedOrg?.id || !user) return
+    const targetOrgId = selectedOrg.id
     setIsSubmitting(true)
 
     try {
       const idToken = await user.getIdToken()
-      const orgId = selectedOrg.id
       const text = await importFile.text()
-      const res = await importZoneFileRecords(idToken, orgId, zoneId, text, proxyAllImported, stepUpToken)
+      const res = await importZoneFileRecords(idToken, targetOrgId, zoneId, text, proxyAllImported, stepUpToken)
+      if (activeOrgRef.current !== targetOrgId) return
 
       if (!res.success && typeof res.error === "string" && res.error.includes("MFA_STEP_UP_REQUIRED")) {
+        setIsImportDialogOpen(false)
         setPendingMfaAction({ type: "import", label: "import a DNS zone file" })
         setIsRollbackMfaOpen(true)
         return
@@ -750,8 +847,10 @@ export default function DNSManagementPage() {
       })
       setIsImportDialogOpen(false)
       setImportFile(null)
+      if (fileInputRef.current) fileInputRef.current.value = ""
       fetchDNSData()
     } catch (err: any) {
+      if (activeOrgRef.current !== targetOrgId) return
       toast({ variant: "destructive", title: "Import failed", description: err.message })
     } finally {
       setIsSubmitting(false)
@@ -983,14 +1082,20 @@ export default function DNSManagementPage() {
                         Nameservers and complete DNS service managed by Revlet Platform.
                       </p>
                     </div>
-                    <Button
-                      onClick={handleRequestDNS}
-                      disabled={isRequesting}
-                      className="w-full h-9 bg-slate-900 hover:bg-black text-white text-xs font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
-                    >
-                      {isRequesting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      {isRequesting ? "Activating..." : "Activate"}
-                    </Button>
+                    {isOwner ? (
+                      <Button
+                        onClick={() => void handleRequestDNS()}
+                        disabled={isRequesting}
+                        className="w-full h-9 bg-slate-900 hover:bg-black text-white text-xs font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
+                      >
+                        {isRequesting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        {isRequesting ? "Activating..." : "Activate"}
+                      </Button>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">
+                        Only organization owners can activate DNS management.
+                      </p>
+                    )}
                   </div>
 
                   {/* Option 2: Bring Your Own Token */}
@@ -1001,32 +1106,44 @@ export default function DNSManagementPage() {
                         Verify scoped access and connect your existing zone if you need your own Cloudflare control.
                       </p>
                     </div>
-                    <div className="relative">
-                      <Input
-                        id="token"
-                        type={showTokenSecret ? "text" : "password"}
-                        placeholder="Paste scoped API token"
-                        value={apiTokenInput}
-                        onChange={(e) => setApiTokenInput(e.target.value)}
-                        className="h-9 font-mono text-xs pr-9 border-slate-200 bg-white rounded-lg focus-visible:ring-primary/20"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowTokenSecret(!showTokenSecret)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
-                        title={showTokenSecret ? "Hide secret" : "Reveal secret"}
-                      >
-                        {showTokenSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      </button>
-                    </div>
-                    <Button
-                      onClick={() => void handleConnectToken()}
-                      disabled={isConnectingToken || !apiTokenInput.trim()}
-                      className="w-full h-9 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
-                    >
-                      {isConnectingToken && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      {isConnectingToken ? "Verifying Access..." : "Activate with Cloudflare"}
-                    </Button>
+                    {isOwner ? (
+                      <>
+                        <div className="relative">
+                          <Input
+                            id="token"
+                            type={showTokenSecret ? "text" : "password"}
+                            autoComplete="off"
+                            spellCheck={false}
+                            placeholder="Paste scoped API token"
+                            value={apiTokenInput}
+                            onChange={(e) => setApiTokenInput(e.target.value)}
+                            className="h-9 font-mono text-xs pr-9 border-slate-200 bg-white rounded-lg focus-visible:ring-primary/20"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowTokenSecret(!showTokenSecret)}
+                            aria-label={showTokenSecret ? "Hide API token" : "Reveal API token"}
+                            aria-pressed={showTokenSecret}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
+                            title={showTokenSecret ? "Hide secret" : "Reveal secret"}
+                          >
+                            {showTokenSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                        <Button
+                          onClick={() => void handleConnectToken()}
+                          disabled={isConnectingToken || !apiTokenInput.trim()}
+                          className="w-full h-9 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
+                        >
+                          {isConnectingToken && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          {isConnectingToken ? "Verifying Access..." : "Activate with Cloudflare"}
+                        </Button>
+                      </>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">
+                        Only organization owners can connect a Cloudflare API token.
+                      </p>
+                    )}
                   </div>
                 </div>
               }
@@ -1180,7 +1297,7 @@ export default function DNSManagementPage() {
                       </div>
                     </div>
 
-                    {selectedOrg?.cloudflareTokenMasked ? (
+                    {(selectedOrg?.cloudflareTokenAudit?.masked || selectedOrg?.cloudflareTokenMasked) ? (
                       <div className="border-t md:border-t-0 md:border-l border-slate-100 pt-6 md:pt-0 pl-0 md:pl-6 space-y-3">
                         <div className="space-y-1">
                           <p className="text-xs font-medium text-slate-500">API Connection</p>
@@ -1191,7 +1308,9 @@ export default function DNSManagementPage() {
                         <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-2 text-xs">
                           <div className="flex items-center justify-between">
                             <span className="text-slate-500">Masked Token</span>
-                            <code className="font-mono text-slate-900">{selectedOrg.cloudflareTokenMasked}</code>
+                            <code className="font-mono text-slate-900">
+                              {selectedOrg.cloudflareTokenAudit?.masked || selectedOrg.cloudflareTokenMasked}
+                            </code>
                           </div>
                           <div className="flex items-center justify-between">
                             <span className="text-slate-500">Scope</span>
@@ -1224,7 +1343,16 @@ export default function DNSManagementPage() {
               )}
             </Card>
 
-            {connectionError && (
+            {!canReadDns && selectedOrg && (
+              <div
+                role="alert"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-4 text-xs text-slate-600"
+              >
+                You do not have <span className="font-semibold text-slate-900">DNS: Read</span> permission for {selectedOrg.name}. Ask your organization administrator to grant DNS access.
+              </div>
+            )}
+
+            {canReadDns && connectionError && (
               <div
                 role="alert"
                 className="rounded-xl border border-amber-300 bg-amber-50/80 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -1811,6 +1939,11 @@ export default function DNSManagementPage() {
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent className="rounded-lg">
+                          {formData.ttl && !TTL_PRESETS.includes(formData.ttl) && (
+                            <SelectItem value={formData.ttl} className="text-xs">
+                              {formData.ttl} seconds (current)
+                            </SelectItem>
+                          )}
                           <SelectItem value="Auto" className="text-xs">Auto</SelectItem>
                           <SelectItem value="60" className="text-xs">1 minute</SelectItem>
                           <SelectItem value="300" className="text-xs">5 minutes</SelectItem>
@@ -1894,6 +2027,7 @@ export default function DNSManagementPage() {
             if (!open) {
               setImportFile(null)
               setImportConfirmed(false)
+              if (fileInputRef.current) fileInputRef.current.value = ""
             }
           }}
         >
@@ -1909,11 +2043,28 @@ export default function DNSManagementPage() {
 
             <div className="space-y-4 py-2">
               <div
+                role="button"
+                tabIndex={0}
                 className={cn(
                   "border border-dashed rounded-lg p-6 flex flex-col items-center justify-center gap-2 cursor-pointer transition-colors",
                   importFile ? "border-slate-400 bg-slate-50" : "border-slate-200 hover:bg-slate-50"
                 )}
                 onClick={() => fileInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    fileInputRef.current?.click()
+                  }
+                }}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  const dropped = e.dataTransfer.files?.[0]
+                  if (dropped) {
+                    setImportFile(dropped)
+                    setImportConfirmed(false)
+                  }
+                }}
               >
                 <input
                   type="file"
@@ -1992,17 +2143,21 @@ export default function DNSManagementPage() {
                 Cancel
               </Button>
               <Button
+                disabled={isDeleting}
                 onClick={async () => {
                   if (deletingRecordId) {
-                    await handleDeleteRecord(deletingRecordId)
-                    setIsDeleteOpen(false)
-                    setDeletingRecordId(null)
+                    const ok = await handleDeleteRecord(deletingRecordId)
+                    if (ok) {
+                      setIsDeleteOpen(false)
+                      setDeletingRecordId(null)
+                    }
                   }
                 }}
                 variant="destructive"
-                className="h-9 px-4 text-xs font-medium rounded-lg shadow-none"
+                className="h-9 px-4 text-xs font-medium rounded-lg shadow-none flex items-center gap-1.5"
               >
-                Delete Record
+                {isDeleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {isDeleting ? "Deleting..." : "Delete Record"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -2022,30 +2177,32 @@ export default function DNSManagementPage() {
             </DialogHeader>
 
             <div className="space-y-4 py-2 max-h-[60vh] overflow-y-auto">
-              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs font-medium text-slate-700">Instant Zone Snapshot</Label>
-                  <span className="text-xs text-slate-400 tabular-nums">
-                    Captures all {records.length} records
-                  </span>
+              {canEditDns && (
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-medium text-slate-700">Instant Zone Snapshot</Label>
+                    <span className="text-xs text-slate-400 tabular-nums">
+                      Captures all {records.length} records
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    <Input
+                      placeholder="Snapshot label (e.g. Pre-migration backup)"
+                      value={snapshotReason}
+                      onChange={(e) => setSnapshotReason(e.target.value)}
+                      className="h-9 text-xs bg-white border-slate-200 rounded-lg"
+                    />
+                    <Button
+                      onClick={handleCreateSnapshot}
+                      disabled={isCreatingSnapshot || Boolean(permissionWarning)}
+                      className="h-9 px-3 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none shrink-0 flex items-center gap-1.5"
+                    >
+                      {isCreatingSnapshot && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Take Snapshot</span>
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <Input
-                    placeholder="Snapshot label (e.g. Pre-migration backup)"
-                    value={snapshotReason}
-                    onChange={(e) => setSnapshotReason(e.target.value)}
-                    className="h-9 text-xs bg-white border-slate-200 rounded-lg"
-                  />
-                  <Button
-                    onClick={handleCreateSnapshot}
-                    disabled={isCreatingSnapshot}
-                    className="h-9 px-3 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none shrink-0 flex items-center gap-1.5"
-                  >
-                    {isCreatingSnapshot && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Take Snapshot</span>
-                  </Button>
-                </div>
-              </div>
+              )}
 
               <div className="space-y-2">
                 <p className="text-xs font-medium text-slate-700">Historical Snapshots</p>
@@ -2068,18 +2225,21 @@ export default function DNSManagementPage() {
                             {snap.createdAt ? new Date(snap.createdAt).toLocaleString() : "Snapshot"}
                           </p>
                         </div>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setSelectedSnapshotForRollback(snap)
-                            setIsRollbackConfirmOpen(true)
-                          }}
-                          className="h-7 text-xs border-slate-200 rounded-lg flex items-center gap-1"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          <span>Rollback</span>
-                        </Button>
+                        {canAdminDns && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={Boolean(permissionWarning)}
+                            onClick={() => {
+                              setSelectedSnapshotForRollback(snap)
+                              setIsRollbackConfirmOpen(true)
+                            }}
+                            className="h-7 text-xs border-slate-200 rounded-lg flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Rollback</span>
+                          </Button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -2186,7 +2346,8 @@ export default function DNSManagementPage() {
             const action = pendingMfaAction?.type || "rollback"
             setPendingMfaAction(null)
             if (!orgId) return
-            if (action === "connect") void handleConnectToken(token)
+            if (action === "createZone") void handleRequestDNS(token)
+            else if (action === "connect") void handleConnectToken(token)
             else if (action === "disconnect") void handleDisconnectToken(token)
             else if (action === "import") void processImport(token)
             else void handleExecuteRollback(token)

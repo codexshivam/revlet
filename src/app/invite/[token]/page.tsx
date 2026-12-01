@@ -7,9 +7,9 @@ import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
 import {
   createUserWithEmailAndPassword,
-  signOut,
   updateProfile,
 } from "firebase/auth"
+import { signOutSession } from "@/lib/session-signout"
 import { doc, serverTimestamp, setDoc } from "firebase/firestore"
 import { CheckCircle2, Loader2, Mail, ShieldCheck, AlertTriangle, LogOut, ArrowRight } from "lucide-react"
 import { AuthFrame } from "@/components/layout/auth-frame"
@@ -55,6 +55,8 @@ export default function JoinWorkspaceInvitePage() {
   const [busy, setBusy] = useState(false)
   const [autoClaiming, setAutoClaiming] = useState(false)
   const [verificationSent, setVerificationSent] = useState(false)
+  const [emailVerifiedOverride, setEmailVerifiedOverride] = useState(false)
+  const [mfaEnrollmentRequired, setMfaEnrollmentRequired] = useState(false)
   const [stepUpOpen, setStepUpOpen] = useState(false)
   const autoClaimedRef = useRef(false)
 
@@ -102,7 +104,13 @@ export default function JoinWorkspaceInvitePage() {
         const res = await acceptInvitationByToken(idToken, rawToken, stepUpToken)
         if (!res.success) {
           if (typeof res.error === "string" && res.error.includes("MFA_STEP_UP_REQUIRED")) {
+            setMfaEnrollmentRequired(false)
             setStepUpOpen(true)
+            return
+          }
+          if (typeof res.error === "string" && res.error.includes("MFA_ENROLLMENT_REQUIRED")) {
+            setMfaEnrollmentRequired(true)
+            setAutoClaiming(false)
             return
           }
           throw new Error(res.error || "Could not accept invitation.")
@@ -229,9 +237,15 @@ export default function JoinWorkspaceInvitePage() {
       await user.reload()
       await user.getIdToken(true)
       if (auth.currentUser?.emailVerified) {
+        setEmailVerifiedOverride(true)
         if (offer.state === "valid" && !offer.isPrivileged) {
           setAutoClaiming(true)
           await handleAccept()
+        } else {
+          toast({
+            title: "Email verified",
+            description: "You can now confirm and join this workspace.",
+          })
         }
       } else {
         toast({
@@ -247,8 +261,7 @@ export default function JoinWorkspaceInvitePage() {
   const handleSwitchAccount = async () => {
     setBusy(true)
     try {
-      await fetch("/api/auth/mfa", { method: "DELETE" }).catch(() => {})
-      await signOut(auth)
+      await signOutSession(auth)
       router.replace(`/login?next=${encodeURIComponent(`/invite/${rawToken}`)}`)
     } finally {
       setBusy(false)
@@ -396,7 +409,7 @@ export default function JoinWorkspaceInvitePage() {
                   Switch Account
                 </Button>
               </div>
-            ) : !user.emailVerified ? (
+            ) : !(user.emailVerified || emailVerifiedOverride) ? (
               <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
                 <div className="flex items-start gap-2">
                   <Mail className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
@@ -433,7 +446,18 @@ export default function JoinWorkspaceInvitePage() {
               <div className="space-y-3">
                 {offer.isPrivileged && (
                   <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
-                    This invitation grants a privileged administrative role. Explicit confirmation (and 2-Step Verification if enrolled) is required.
+                    This invitation grants a privileged administrative role. Explicit confirmation and 2-Step Verification are required.
+                  </div>
+                )}
+                {mfaEnrollmentRequired && (
+                  <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900 space-y-2">
+                    <p className="font-semibold">2-Step Verification enrollment required</p>
+                    <p>
+                      Enable an authenticator app, passkey, or recovery email in Account Settings before accepting privileged workspace access.
+                    </p>
+                    <Button asChild size="sm" variant="outline" className="h-8 text-xs bg-white border-rose-300 text-rose-900 hover:bg-rose-100">
+                      <Link href="/management/settings">Open Account Settings →</Link>
+                    </Button>
                   </div>
                 )}
                 <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">

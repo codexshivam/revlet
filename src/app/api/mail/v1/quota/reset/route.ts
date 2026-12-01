@@ -2,7 +2,8 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb, adminAuth } from '@/firebase/admin';
-import { verifyUserOrgAccess } from '@/app/actions/auth-helper';
+
+const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 function verifyInternalServiceSecret(req: NextRequest): boolean {
   const allowedSecrets = [
@@ -75,6 +76,7 @@ export async function POST(req: NextRequest) {
       const orgSnap = await adminDb
         .collection('organizations')
         .where('domain', '==', cleanDomain)
+        .where('mailServiceActive', '==', true)
         .limit(1)
         .get();
       if (!orgSnap.empty) {
@@ -87,6 +89,7 @@ export async function POST(req: NextRequest) {
       const orgSnap = await adminDb
         .collection('organizations')
         .where('domain', '==', cleanDomain)
+        .where('mailServiceActive', '==', true)
         .limit(1)
         .get();
       if (!orgSnap.empty) {
@@ -181,64 +184,71 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Restrict manual quota adjustments to internal operations secret or platform super-admin
-    // (or Organization Owner / Organization Admin, never ordinary Email: Admin).
+    // Restrict manual quota resets strictly to internal operations secret or platform SuperAdmin.
+    // Org Owners/Admins must never be able to self-reset outbound sending quotas.
     if (!isInternalSecret && decodedToken?.admin !== true) {
-      try {
-        const auth = await verifyUserOrgAccess(bearerToken, orgDocId);
-        if (!auth.isOwner && !auth.permissions.includes('Organization Admin')) {
-          return NextResponse.json(
-            { ok: false, error: 'Forbidden: Organization Owner or Organization Admin permission required to adjust quotas.' },
-            { status: 403 }
-          );
-        }
-      } catch (err: any) {
-        return NextResponse.json(
-          { ok: false, error: err?.message || 'Forbidden: Operations or Organization Admin permission required.' },
-          { status: 403 }
-        );
-      }
+      return NextResponse.json(
+        { ok: false, error: 'Forbidden: Platform SuperAdmin or internal operations secret required to reset quotas.' },
+        { status: 403 }
+      );
+    }
+
+    if (!SAFE_DOC_ID_RE.test(orgDocId)) {
+      return NextResponse.json({ ok: false, error: 'Invalid organization identifier.' }, { status: 400 });
     }
 
     const orgRef = adminDb.collection('organizations').doc(orgDocId);
-    const orgSnap = await orgRef.get();
-    if (!orgSnap.exists) {
-      return NextResponse.json({ ok: false, error: 'Organization not found.' }, { status: 404 });
-    }
-
     const now = new Date();
     const currentDayKey = now.toISOString().slice(0, 10);
     const currentMonthKey = now.toISOString().slice(0, 7);
     const orgScope = requestedScope || 'all';
-    const existingData = orgSnap.data() || {};
 
-    const orgUpdate: Record<string, any> = {
-      mailQuotaLastResetAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-    };
+    const txResult = await adminDb.runTransaction(async (tx) => {
+      const orgSnap = await tx.get(orgRef);
+      if (!orgSnap.exists) {
+        return { found: false as const };
+      }
 
-    if (orgScope === 'all' || orgScope === 'daily') {
-      orgUpdate.mailDailySent = 0;
-      orgUpdate.mailHourlyBuckets = {};
-      orgUpdate.mailDailyBucket = currentDayKey;
-      orgUpdate.mailQuotaSentToday = 0;
+      const existingData = orgSnap.data() || {};
+      const orgUpdate: Record<string, any> = {
+        mailQuotaLastResetAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+
+      if (orgScope === 'all' || orgScope === 'daily') {
+        orgUpdate.mailDailySent = 0;
+        orgUpdate.mailDailyOverageSent = 0;
+        orgUpdate.mailHourlyBuckets = {};
+        orgUpdate.mailDailyBucket = currentDayKey;
+        orgUpdate.mailQuotaSentToday = 0;
+      }
+
+      if (orgScope === 'all' || orgScope === 'monthly') {
+        orgUpdate.mailMonthlySent = 0;
+        orgUpdate.mailMonthlyOverageSent = 0;
+        orgUpdate.mailDailyBuckets = {};
+        orgUpdate.mailMonthlyBucket = currentMonthKey;
+      }
+
+      tx.update(orgRef, orgUpdate);
+      return {
+        found: true as const,
+        dailySent: orgScope === 'all' || orgScope === 'daily' ? 0 : (existingData.mailDailySent ?? 0),
+        monthlySent: orgScope === 'all' || orgScope === 'monthly' ? 0 : (existingData.mailMonthlySent ?? 0),
+      };
+    });
+
+    if (!txResult.found) {
+      return NextResponse.json({ ok: false, error: 'Organization not found.' }, { status: 404 });
     }
-
-    if (orgScope === 'all' || orgScope === 'monthly') {
-      orgUpdate.mailMonthlySent = 0;
-      orgUpdate.mailDailyBuckets = {};
-      orgUpdate.mailMonthlyBucket = currentMonthKey;
-    }
-
-    await orgRef.update(orgUpdate);
 
     return NextResponse.json({
       ok: true,
       scope: orgScope,
       message: `Email quota (${orgScope}) has been successfully reset to 0.`,
       orgId: orgDocId,
-      dailySent: orgScope === 'all' || orgScope === 'daily' ? 0 : (existingData.mailDailySent ?? 0),
-      monthlySent: orgScope === 'all' || orgScope === 'monthly' ? 0 : (existingData.mailMonthlySent ?? 0),
+      dailySent: txResult.dailySent,
+      monthlySent: txResult.monthlySent,
     });
   } catch (err: any) {
     return NextResponse.json(
@@ -249,5 +259,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  // Only allow system-wide cron rollovers via internal secret; never allow user-initiated mutations via GET.
+  if (!verifyInternalServiceSecret(req)) {
+    return NextResponse.json({ ok: false, error: 'Method Not Allowed' }, { status: 405 });
+  }
   return POST(req);
 }

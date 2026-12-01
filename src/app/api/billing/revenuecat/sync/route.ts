@@ -27,12 +27,16 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json().catch(() => ({}));
     const orgId = typeof body?.orgId === 'string' ? body.orgId.trim() : '';
-    if (!orgId) {
-      return NextResponse.json({ ok: false, error: 'Missing orgId.' }, { status: 400 });
+    if (!orgId || !/^[a-zA-Z0-9_-]{1,128}$/.test(orgId)) {
+      return NextResponse.json({ ok: false, error: 'Missing or invalid orgId.' }, { status: 400 });
     }
 
     const access = await verifyUserOrgAccess(idToken, orgId);
-    if (!hasOrgPermission(access.permissions, 'email.manage')) {
+    const canManageBilling =
+      access.isOwner ||
+      hasOrgPermission(access.permissions, 'Org: Admin') ||
+      hasOrgPermission(access.permissions, 'Email: Admin');
+    if (!canManageBilling) {
       return NextResponse.json(
         { ok: false, error: 'You do not have permission to manage billing for this organization.' },
         { status: 403 }
@@ -42,6 +46,8 @@ export async function POST(req: NextRequest) {
     const rcSecretKey = (process.env.REVENUECAT_SECRET_API_KEY || '').trim();
     const publicKey = (process.env.NEXT_PUBLIC_REVENUECAT_API_KEY || '').trim();
     const isTestStore = publicKey.startsWith('test_');
+    const isProductionRuntime =
+      process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
 
     let activeEntitlements: string[] = [];
     let productId: string | null = null;
@@ -68,23 +74,38 @@ export async function POST(req: NextRequest) {
       }
 
       const rcData = await rcRes.json();
-      const entitlementsMap = rcData?.subscriber?.entitlements || {};
+      const entitlementsMap = (rcData?.subscriber?.entitlements || {}) as Record<
+        string,
+        Record<string, unknown>
+      >;
       const nowMs = Date.now();
-      for (const [entId, entInfo] of Object.entries<Record<string, unknown>>(entitlementsMap)) {
+      const activeEntitlementEntries: Record<string, { productId: string | null; expiresAt: string | null }> = {};
+      for (const [entId, entInfo] of Object.entries(entitlementsMap)) {
         const expRaw = typeof entInfo?.expires_date === 'string' ? entInfo.expires_date : null;
         const expMs = expRaw ? Date.parse(expRaw) : null;
         if (expMs === null || (Number.isFinite(expMs) && expMs > nowMs)) {
-          activeEntitlements.push(entId);
-          if (!productId && typeof entInfo?.product_identifier === 'string') {
-            productId = entInfo.product_identifier;
-          }
-          if (!expirationDate && expRaw) {
-            expirationDate = expRaw;
-          }
+          const normalizedId = entId.trim().toLowerCase();
+          activeEntitlements.push(normalizedId);
+          activeEntitlementEntries[normalizedId] = {
+            productId: typeof entInfo?.product_identifier === 'string' ? entInfo.product_identifier : null,
+            expiresAt: expRaw,
+          };
         }
       }
-    } else if (isTestStore) {
-      // Test Store mode: accept client-reported active entitlements for sandbox testing
+
+      const winningTier = resolvePlanFromEntitlements(activeEntitlements).tier;
+      const winningMeta =
+        activeEntitlementEntries[winningTier] ||
+        Object.values(activeEntitlementEntries)[0] ||
+        null;
+      productId = winningMeta?.productId ?? null;
+      expirationDate = winningMeta?.expiresAt ?? null;
+    } else if (
+      !isProductionRuntime &&
+      process.env.ALLOW_UNVERIFIED_BILLING_SYNC === 'true' &&
+      isTestStore
+    ) {
+      // Explicit local development opt-in only — never enabled in production.
       activeEntitlements = Array.isArray(body?.activeEntitlements)
         ? body.activeEntitlements
             .filter((v: unknown): v is string => typeof v === 'string')
@@ -95,7 +116,7 @@ export async function POST(req: NextRequest) {
       environment = 'sandbox';
     } else {
       return NextResponse.json(
-        { ok: false, error: 'REVENUECAT_SECRET_API_KEY is required for production entitlement sync.' },
+        { ok: false, error: 'REVENUECAT_SECRET_API_KEY is required on the server to verify billing entitlements.' },
         { status: 503 }
       );
     }

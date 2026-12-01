@@ -133,6 +133,14 @@ service cloud.firestore {
       match /mailScheduledMessages/{jobId} {
         allow read, write: if false;
       }
+
+      match /mailQuotaSubmissions/{submissionId} {
+        allow read, write: if false;
+      }
+
+      match /billingProcessedEvents/{eventId} {
+        allow read, write: if false;
+      }
     }
 
     match /mailSnoozes/{jobId} {
@@ -148,10 +156,6 @@ service cloud.firestore {
     }
 
     match /mailDomainBindings/{domain} {
-      allow read, write: if false;
-    }
-
-    match /mailQuotaSubmissions/{submissionId} {
       allow read, write: if false;
     }
 

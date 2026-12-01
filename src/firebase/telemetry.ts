@@ -150,7 +150,16 @@ export function reportCrashException(
       const digest = meta.digest || (errObj as Error & { digest?: string }).digest;
       if (digest) attrs.digest = String(digest).slice(0, 120);
       if (meta.userId) attrs.userId = String(meta.userId).slice(0, 128);
-      const orgId = meta.orgId || localStorage.getItem('revlet_active_org_id');
+      let orgId = meta.orgId || '';
+      if (!orgId && typeof sessionStorage !== 'undefined') {
+        for (let i = 0; i < sessionStorage.length; i++) {
+          const k = sessionStorage.key(i);
+          if (k && k.startsWith('revlet_active_org:')) {
+            orgId = sessionStorage.getItem(k) || '';
+            if (orgId) break;
+          }
+        }
+      }
       if (orgId) attrs.orgId = String(orgId).slice(0, 128);
       recordError(crashlytics, errObj, attrs);
     } catch {

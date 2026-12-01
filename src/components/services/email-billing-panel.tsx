@@ -26,6 +26,7 @@ import {
 } from '@/lib/revenuecat-plans';
 import {
   fetchOrgBillingSnapshot,
+  getRevenueCatPublicApiKey,
   purchaseOrgPackage,
   type OrgBillingSnapshot,
 } from '@/lib/revenuecat-client';
@@ -318,7 +319,7 @@ export function EmailBillingPanel({
           </div>
         </div>
 
-        {!loading && !snapshot?.configured && (
+        {!loading && !getRevenueCatPublicApiKey() && (
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
             <div>

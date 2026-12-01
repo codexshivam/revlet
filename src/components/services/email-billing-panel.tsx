@@ -62,16 +62,18 @@ export function EmailBillingPanel({
   const [purchasingTier, setPurchasingTier] = useState<RevletMailPlanTier | null>(null);
   const [syncing, setSyncing] = useState(false);
 
-  const loadSnapshot = useCallback(async () => {
-    if (!orgId) return;
+  const loadSnapshot = useCallback(async (): Promise<OrgBillingSnapshot | null> => {
+    if (!orgId) return null;
     setLoading(true);
     setLoadError(null);
     try {
       const next = await fetchOrgBillingSnapshot(orgId);
       setSnapshot(next);
+      return next;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to load billing offerings right now.';
       setLoadError(msg);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -131,7 +133,7 @@ export function EmailBillingPanel({
   );
 
   const effectiveTier: RevletMailPlanTier = useMemo(() => {
-    if (snapshot?.configured && snapshot.tier !== 'free') return snapshot.tier;
+    if (snapshot?.configured) return snapshot.tier;
     return resolvePlanFromLimits(monthlyLimit);
   }, [snapshot, monthlyLimit]);
 
@@ -263,11 +265,11 @@ export function EmailBillingPanel({
               type="button"
               variant="outline"
               size="sm"
-              disabled={loading || syncing}
+              disabled={!canManage || loading || syncing}
               onClick={async () => {
-                await loadSnapshot();
-                if (snapshot?.configured) {
-                  await syncWithServer(snapshot, false);
+                const fresh = await loadSnapshot();
+                if (fresh?.configured) {
+                  await syncWithServer(fresh, false);
                 }
               }}
               className="h-8 text-xs"
@@ -504,7 +506,7 @@ export function EmailBillingPanel({
               Granular Quota &amp; SLA Comparison
             </h3>
             <p className="text-xs text-zinc-600">
-              Dual-window enforcement with automated bounce (&gt;3%) and complaint (&gt;0.08%) circuit breakers.
+              Dual-window enforcement with automated bounce (&gt;5%) and complaint (&gt;0.1%) circuit breakers.
             </p>
           </div>
           <ShieldCheck className="hidden h-5 w-5 text-zinc-400 sm:block" />

@@ -406,8 +406,8 @@ export default function LoginPage() {
   }
 
   const handleSwitchAccount = async () => {
-    await fetch("/api/auth/mfa", { method: "DELETE" }).catch(() => {})
-    await signOut(auth).catch(() => {})
+    const { signOutSession } = await import("@/lib/session-signout")
+    await signOutSession(auth).catch(() => {})
     setMfaStep("none")
     setMfaCode("")
     setMfaError(null)

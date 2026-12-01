@@ -168,7 +168,7 @@ export async function deletePersonalAccount(
         .join(', ');
       return {
         success: false,
-        error: `You still own ${ownedOrgsSnap.size} organization(s) (${names}). Delete or transfer ownership of those organizations before deleting your personal account.`,
+        error: `You still own ${ownedOrgsSnap.size} organization(s) (${names}). Delete those organizations from Account Home before deleting your personal account.`,
       };
     }
 
@@ -230,5 +230,118 @@ export async function deletePersonalAccount(
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed to delete personal account.' };
+  }
+}
+
+/**
+ * Syncs verified Firebase Auth profile fields (displayName & email) into
+ * `/users/{uid}` and owned/shared organization membership records so
+ * profile updates and post-verification email changes never drift.
+ */
+export async function syncAccountProfile(
+  idToken: string,
+  input?: { displayName?: string }
+) {
+  if (!idToken) return { success: false, error: 'Authentication required.' };
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
+    const uid = decoded.uid;
+    const authUser = await adminAuth.getUser(uid);
+    const currentEmail = (authUser.email || '').toLowerCase().trim();
+    const displayName =
+      typeof input?.displayName === 'string' && input.displayName.trim()
+        ? input.displayName.trim().slice(0, 120)
+        : (authUser.displayName || '').trim().slice(0, 120);
+
+    const userRef = adminDb.collection('users').doc(uid);
+    const prevUserSnap = await userRef.get();
+    const prevEmail = String(prevUserSnap.data()?.email || '').toLowerCase().trim();
+
+    await userRef.set(
+      {
+        ...(displayName ? { displayName } : {}),
+        ...(currentEmail ? { email: currentEmail } : {}),
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    const ops: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
+
+    const ownedOrgsSnap = await adminDb
+      .collection('organizations')
+      .where('ownerId', '==', uid)
+      .get();
+    for (const orgDoc of ownedOrgsSnap.docs) {
+      const update: Record<string, any> = { updatedAt: FieldValue.serverTimestamp() };
+      if (displayName) update.ownerName = displayName;
+      if (currentEmail) {
+        update.ownerEmail = currentEmail;
+        if (prevEmail && prevEmail !== currentEmail) {
+          update.memberEmails = FieldValue.arrayUnion(currentEmail);
+        }
+      }
+      ops.push((b) => b.update(orgDoc.ref, update));
+      if (currentEmail) {
+        ops.push((b) =>
+          b.set(
+            orgDoc.ref.collection('members').doc(uid),
+            { email: currentEmail, updatedAt: FieldValue.serverTimestamp() },
+            { merge: true }
+          )
+        );
+      }
+    }
+
+    if (prevEmail && currentEmail && prevEmail !== currentEmail) {
+      const [memberOrgsSnap, teamSnap] = await Promise.all([
+        adminDb.collection('organizations').where('memberIds', 'array-contains', uid).get(),
+        adminDb.collection('teamMembers').where('memberUid', '==', uid).get(),
+      ]);
+      const oldEscaped = prevEmail.replace(/\./g, '__DOT__');
+      const newEscaped = currentEmail.replace(/\./g, '__DOT__');
+      const oldKey = `memberPermissions.${oldEscaped}`;
+      const newKey = `memberPermissions.${newEscaped}`;
+
+      for (const orgDoc of memberOrgsSnap.docs) {
+        const orgData = orgDoc.data() || {};
+        const oldPerms = orgData.memberPermissions?.[oldEscaped];
+        ops.push((b) =>
+          b.update(orgDoc.ref, {
+            memberEmails: FieldValue.arrayRemove(prevEmail),
+            [oldKey]: FieldValue.delete(),
+          })
+        );
+        ops.push((b) => {
+          const addUpdate: Record<string, any> = {
+            memberEmails: FieldValue.arrayUnion(currentEmail),
+            updatedAt: FieldValue.serverTimestamp(),
+          };
+          if (oldPerms !== undefined) {
+            addUpdate[newKey] = oldPerms;
+          }
+          b.update(orgDoc.ref, addUpdate);
+          b.set(
+            orgDoc.ref.collection('members').doc(uid),
+            { email: currentEmail, updatedAt: FieldValue.serverTimestamp() },
+            { merge: true }
+          );
+        });
+      }
+
+      for (const tDoc of teamSnap.docs) {
+        ops.push((b) => b.update(tDoc.ref, { email: currentEmail }));
+      }
+    }
+
+    for (let i = 0; i < ops.length; i += 400) {
+      const batch = adminDb.batch();
+      ops.slice(i, i + 400).forEach((fn) => fn(batch));
+      await batch.commit();
+    }
+
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to sync account profile.' };
   }
 }

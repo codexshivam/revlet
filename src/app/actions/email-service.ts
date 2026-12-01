@@ -3,7 +3,7 @@
 import crypto from 'crypto';
 import dns from 'dns';
 import { FieldValue } from 'firebase-admin/firestore';
-import { adminDb } from '@/firebase/admin';
+import { adminAuth, adminDb } from '@/firebase/admin';
 import { assertStepUpMfa, hasOrgPermission, verifyUserOrgAccess } from './auth-helper';
 import {
   listDNSRecords,
@@ -772,9 +772,9 @@ export async function resetOrgEmailQuota(
 ) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
   try {
-    const auth = await verifyUserOrgAccess(idToken, orgId);
-    if (!auth.isOwner && !auth.permissions.includes('Organization Admin')) {
-      return { success: false, error: 'Unauthorized: Organization Owner or Organization Admin permission required to reset quotas.' };
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    if (decoded?.admin !== true) {
+      return { success: false, error: 'Unauthorized: Platform SuperAdmin permission required to reset quotas.' };
     }
     const now = new Date();
     const currentDayKey = now.toISOString().slice(0, 10);
@@ -786,17 +786,28 @@ export async function resetOrgEmailQuota(
 
     if (scope === 'all' || scope === 'daily') {
       updatePayload.mailDailySent = 0;
+      updatePayload.mailDailyOverageSent = 0;
       updatePayload.mailHourlyBuckets = {};
       updatePayload.mailDailyBucket = currentDayKey;
     }
 
     if (scope === 'all' || scope === 'monthly') {
       updatePayload.mailMonthlySent = 0;
+      updatePayload.mailMonthlyOverageSent = 0;
       updatePayload.mailDailyBuckets = {};
       updatePayload.mailMonthlyBucket = currentMonthKey;
     }
 
     await adminDb.collection('organizations').doc(orgId).update(updatePayload);
+
+    await logMailAuditEvent({
+      orgId,
+      actorUid: decoded.uid,
+      actorEmail: decoded.email || undefined,
+      action: 'MAIL_QUOTA_RESET',
+      target: orgId,
+      metadata: { scope },
+    });
 
     return {
       success: true,
@@ -1336,31 +1347,31 @@ export async function deleteMailOrgUnit(idToken: string, orgId: string, ouId: st
 
     // Reassign any users or groups in this OU back to "/"
     if (ouPath) {
-      const usersSnap = await adminDb
-        .collection('organizations')
-        .doc(orgId)
-        .collection('mailUsers')
-        .where('orgUnitPath', '==', ouPath)
-        .get();
+      const [usersSnap, groupsSnap] = await Promise.all([
+        adminDb
+          .collection('organizations')
+          .doc(orgId)
+          .collection('mailUsers')
+          .where('orgUnitPath', '==', ouPath)
+          .get(),
+        adminDb
+          .collection('organizations')
+          .doc(orgId)
+          .collection('mailGroups')
+          .where('orgUnitPath', '==', ouPath)
+          .get(),
+      ]);
 
-      const batch = adminDb.batch();
-      usersSnap.docs.forEach((uDoc) => {
-        batch.update(uDoc.ref, { orgUnitPath: '/' });
-      });
-
-      const groupsSnap = await adminDb
-        .collection('organizations')
-        .doc(orgId)
-        .collection('mailGroups')
-        .where('orgUnitPath', '==', ouPath)
-        .get();
-
-      groupsSnap.docs.forEach((gDoc) => {
-        batch.update(gDoc.ref, { orgUnitPath: '/' });
-      });
-
-      batch.delete(ouRef);
-      await batch.commit();
+      const refsToUpdate = [...usersSnap.docs.map((d) => d.ref), ...groupsSnap.docs.map((d) => d.ref)];
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < refsToUpdate.length; i += CHUNK_SIZE) {
+        const batch = adminDb.batch();
+        for (const ref of refsToUpdate.slice(i, i + CHUNK_SIZE)) {
+          batch.update(ref, { orgUnitPath: '/' });
+        }
+        await batch.commit();
+      }
+      await ouRef.delete();
     } else {
       await ouRef.delete();
     }
@@ -1588,6 +1599,10 @@ export async function updateMailUserAccount(
     }
 
     const userData = userDoc.data()!;
+    if (userData.status === 'deleted') {
+      return { success: false, error: 'Deleted email accounts cannot be edited. Recover the account first.' };
+    }
+    const isDisabled = userData.status !== 'active';
     const firstName = firstCheck.sanitized;
     const lastName = lastCheck.sanitized;
     const displayName = `${firstName} ${lastName}`.trim();
@@ -1596,22 +1611,23 @@ export async function updateMailUserAccount(
       : userData.orgUnitPath || '/';
     const updatedAt = new Date().toISOString();
 
-    await userRef.update({
-      firstName,
-      lastName,
-      displayName,
-      orgUnitPath,
-      updatedAt,
-    });
-
     await syncStalwartUserPrincipal({
       primaryEmail: userData.primaryEmail,
       displayName,
       orgUnitPath,
       aliases: Array.isArray(userData.aliases) ? userData.aliases : [],
       domain,
-      isCatchAllTarget: orgData.mailCatchAllUserId === userId,
+      isCatchAllTarget: !isDisabled && orgData.mailCatchAllUserId === userId,
+      disabled: isDisabled,
       expectedPrincipalId: userData.stalwartAccountId || null,
+    });
+
+    await userRef.update({
+      firstName,
+      lastName,
+      displayName,
+      orgUnitPath,
+      updatedAt,
     });
 
     await logMailAuditEvent({
@@ -1661,6 +1677,10 @@ export async function resetMailUserPassword(
     }
 
     const userData = userDoc.data()!;
+    if (userData.status === 'deleted') {
+      return { success: false, error: 'Deleted email accounts cannot have their password reset. Recover the account first.' };
+    }
+    const isDisabled = userData.status !== 'active';
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -1670,8 +1690,9 @@ export async function resetMailUserPassword(
       orgUnitPath: userData.orgUnitPath || '/',
       aliases: Array.isArray(userData.aliases) ? userData.aliases : [],
       domain,
-      isCatchAllTarget: orgData.mailCatchAllUserId === userId,
+      isCatchAllTarget: !isDisabled && orgData.mailCatchAllUserId === userId,
       plainPassword: newPassword,
+      disabled: isDisabled,
       expectedPrincipalId: userData.stalwartAccountId || null,
     });
 
@@ -1791,6 +1812,10 @@ export async function manageMailUserAlias(
     }
 
     const userData = userDoc.data()!;
+    if (userData.status === 'deleted') {
+      return { success: false, error: 'Deleted email accounts cannot modify aliases. Recover the account first.' };
+    }
+    const isDisabled = userData.status !== 'active';
     const currentAliases: string[] = Array.isArray(userData.aliases) ? [...userData.aliases] : [];
 
     if (action === 'add') {
@@ -1836,23 +1861,27 @@ export async function manageMailUserAlias(
       const filtered = currentAliases.filter((a) => a.toLowerCase() !== target);
       currentAliases.length = 0;
       currentAliases.push(...filtered);
+    } else {
+      return { success: false, error: 'Invalid alias action.' };
     }
 
     const updatedAt = new Date().toISOString();
-    await userRef.update({
-      aliases: currentAliases,
-      updatedAt,
-    });
 
-    // Synchronize canonical emails array (primaryEmail at index 0 + aliases + catch-all) to Stalwart
+    // Synchronize canonical emails array (primaryEmail at index 0 + aliases + catch-all) to Stalwart first
     await syncStalwartUserPrincipal({
       primaryEmail: userData.primaryEmail,
       displayName: userData.displayName || userData.firstName,
       orgUnitPath: userData.orgUnitPath || '/',
       aliases: currentAliases,
       domain,
-      isCatchAllTarget: orgData.mailCatchAllUserId === userId,
+      isCatchAllTarget: !isDisabled && orgData.mailCatchAllUserId === userId,
+      disabled: isDisabled,
       expectedPrincipalId: userData.stalwartAccountId || null,
+    });
+
+    await userRef.update({
+      aliases: currentAliases,
+      updatedAt,
     });
 
     await logMailAuditEvent({
@@ -1895,6 +1924,9 @@ export async function toggleMailUserSuspend(
     }
 
     const userData = userDoc.data()!;
+    if (userData.status === 'deleted') {
+      return { success: false, error: 'Deleted email accounts cannot be suspended or unsuspended. Use account recovery instead.' };
+    }
     const nextStatus = suspend ? 'suspended' : 'active';
     const nowMs = Date.now();
     const updatedAt = new Date(nowMs).toISOString();
@@ -1914,7 +1946,7 @@ export async function toggleMailUserSuspend(
     await userRef.update({
       status: nextStatus,
       updatedAt,
-      ...(suspend ? { sessionRevokedAt: nowMs } : {}),
+      ...(suspend ? { sessionRevokedAt: nowMs, sessionsRevokedAt: nowMs } : {}),
     });
 
     // If this account was the catch-all fallback and is now suspended, clear catch-all
@@ -2158,13 +2190,23 @@ export async function createMailGroup(
 
     const name = nameCheck.sanitized;
     const orgUnitPath = stripScripts(payload.orgUnitPath || '/', { maxLength: 64 }) || '/';
-    const memberEmails = Array.from(
-      new Set(
-        (payload.memberEmails || [])
-          .map((m) => m.toLowerCase().trim())
-          .filter((m) => isValidEmailAddress(m))
-      )
-    ).slice(0, MAX_MEMBERS_PER_GROUP);
+    const rawMembers = (payload.memberEmails || [])
+      .map((m) => String(m || '').toLowerCase().trim())
+      .filter(Boolean);
+    if (rawMembers.length > MAX_MEMBERS_PER_GROUP) {
+      return {
+        success: false,
+        error: `A group cannot exceed ${MAX_MEMBERS_PER_GROUP} member addresses.`,
+      };
+    }
+    const invalidMembers = rawMembers.filter((m) => !isValidEmailAddress(m));
+    if (invalidMembers.length > 0) {
+      return {
+        success: false,
+        error: `Invalid member email address: ${invalidMembers[0]}`,
+      };
+    }
+    const memberEmails = Array.from(new Set(rawMembers));
 
     validateGroupDestinations(groupEmail, memberEmails, orgData.mailApprovedForwardingAddresses);
     const now = new Date().toISOString();
@@ -2336,33 +2378,40 @@ export async function deleteMailGroup(idToken: string, orgId: string, groupId: s
       .doc(groupId);
 
     const groupDoc = await groupRef.get();
-    const groupEmail = groupDoc.exists ? groupDoc.data()?.groupEmail : null;
-
-    await groupRef.delete();
+    if (!groupDoc.exists) {
+      return { success: false, error: 'Group not found.' };
+    }
+    const groupEmail = groupDoc.data()?.groupEmail || null;
 
     if (groupEmail) {
       const cleanEmail = groupEmail.toLowerCase().trim();
-      try {
-        const mlResponses = await callStalwartJmap([
-          ['x:MailingList/get', { accountId: 'b', ids: null }, 'mlList'],
+      const mlResponses = await callStalwartJmap([
+        ['x:MailingList/get', { accountId: 'b', ids: null }, 'mlList'],
+      ]);
+      const mlList: any[] = mlResponses.find((r) => r[0] === 'x:MailingList/get')?.[1]?.list || [];
+      const existingMl = mlList.find(
+        (m) => (m.emailAddress || '').toLowerCase() === cleanEmail
+      );
+      if (existingMl?.id) {
+        const delRes = await callStalwartJmap([
+          ['x:MailingList/set', { accountId: 'b', destroy: [existingMl.id] }, 'delMl'],
         ]);
-        const mlList: any[] = mlResponses.find((r) => r[0] === 'x:MailingList/get')?.[1]?.list || [];
-        const existingMl = mlList.find(
-          (m) => (m.emailAddress || '').toLowerCase() === cleanEmail
-        );
-        if (existingMl?.id) {
-          await callStalwartJmap([
-            ['x:MailingList/set', { accountId: 'b', destroy: [existingMl.id] }, 'delMl'],
-          ]);
+        const delResp = delRes.find((r) => r[0] === 'x:MailingList/set' && r[2] === 'delMl')?.[1];
+        if (delResp?.notDestroyed?.[existingMl.id]) {
+          const errDesc =
+            delResp.notDestroyed[existingMl.id]?.description ||
+            delResp.notDestroyed[existingMl.id]?.type ||
+            'Mail server failed to delete mailing list.';
+          throw new Error(String(errDesc));
         }
-      } catch (stalwartErr) {
-        console.warn('[Stalwart JMAP] Delete mailing list warning:', stalwartErr);
       }
       await dispatchStalwartApi(
         'DELETE',
         `/api/principal/${encodeURIComponent(cleanEmail)}`
       );
     }
+
+    await groupRef.delete();
 
     await logMailAuditEvent({
       orgId,
@@ -2413,14 +2462,9 @@ export async function bulkCreateMailUsers(
     ]);
 
     const takenEmails = new Set<string>();
-    const nowMs = Date.now();
     for (const uDoc of existingUsersSnap.docs) {
       const d = uDoc.data();
-      if (d.status === 'deleted' && d.recoverableUntil) {
-        if (new Date(d.recoverableUntil).getTime() <= nowMs) {
-          continue;
-        }
-      }
+      // Treat all existing mailUsers docs (including soft-deleted/unpurged) as taken until actually purged.
       if (d.primaryEmail) {
         takenEmails.add(String(d.primaryEmail).toLowerCase().trim());
       }

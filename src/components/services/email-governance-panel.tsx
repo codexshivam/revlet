@@ -217,12 +217,17 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
       if (!res.success && res.error?.includes("MFA_STEP_UP_REQUIRED")) {
         setMfaActionLabel(label)
         setPendingAction(() => async (freshToken: string) => {
-          setStepUpToken(freshToken)
-          const retry = await fn(freshToken)
-          if (!retry.success) {
-            toast({ variant: "destructive", title: "Action Failed", description: retry.error })
-          } else {
-            await loadData()
+          setBusy(true)
+          try {
+            setStepUpToken(freshToken)
+            const retry = await fn(freshToken)
+            if (!retry.success) {
+              toast({ variant: "destructive", title: "Action Failed", description: retry.error })
+            } else {
+              await loadData()
+            }
+          } finally {
+            setBusy(false)
           }
         })
         setMfaPromptOpen(true)
@@ -305,7 +310,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
 
   const securitySections = [
     { id: "quarantine", label: "Held messages", available: capabilities?.canEmailAdmin || capabilities?.canSecurityAdmin },
-    { id: "dlp", label: "Mail protection rules", available: capabilities?.canEmailAdmin || capabilities?.canSecurityAdmin },
+    { id: "dlp", label: "Mail protection rules", available: capabilities?.canEmailAdmin || capabilities?.canSecurityAdmin || capabilities?.canComplianceAdmin },
     { id: "ediscovery", label: "Legal holds & discovery", available: capabilities?.canComplianceAdmin },
     { id: "audit", label: "Activity log", available: capabilities?.canSecurityAdmin || capabilities?.canComplianceAdmin },
   ] as const
@@ -580,34 +585,257 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                     !smLocalPart.trim() ||
                     Boolean(smDelegateEmail.trim() && getDelegateValidationError(smDelegateEmail))
                   }
-                  onClick={async () => {
+                  onClick={() => {
                     if (!user) return
-                    setBusy(true)
-                    try {
+                    void runWithStepUp("Create shared inbox", async (tok) => {
                       const idToken = await user.getIdToken()
-                      const res = await createSharedMailbox(idToken, orgId, {
-                        displayName: smDisplayName,
-                        localPart: smLocalPart,
-                        delegates: smDelegateEmail.trim()
-                          ? [{ email: smDelegateEmail.trim(), accessLevel: smDelegateAccess }]
-                          : [],
-                      })
-                      if (!res.success) throw new Error(res.error)
-                      setSmDisplayName("")
-                      setSmLocalPart("")
-                      setSmDelegateEmail("")
-                      setIsAddSharedOpen(false)
-                      toast({ title: "Shared Mailbox Created" })
-                      await loadData()
-                    } catch (err: any) {
-                      toast({ variant: "destructive", title: "Error", description: err?.message })
-                    } finally {
-                      setBusy(false)
-                    }
+                      const res = await createSharedMailbox(
+                        idToken,
+                        orgId,
+                        {
+                          displayName: smDisplayName,
+                          localPart: smLocalPart,
+                          delegates: smDelegateEmail.trim()
+                            ? [{ email: smDelegateEmail.trim(), accessLevel: smDelegateAccess }]
+                            : [],
+                        },
+                        tok
+                      )
+                      if (res.success) {
+                        setSmDisplayName("")
+                        setSmLocalPart("")
+                        setSmDelegateEmail("")
+                        setIsAddSharedOpen(false)
+                        toast({ title: "Shared Mailbox Created" })
+                      }
+                      return res
+                    })
                   }}
                   className="bg-primary hover:bg-primary/95 !text-white text-white text-xs"
                 >
                   Create shared inbox
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog
+            open={Boolean(editingSharedMailbox)}
+            onOpenChange={(open) => {
+              if (!open) {
+                setEditingSharedMailbox(null)
+                setNewDelegateEmail("")
+                setShowNewDelegateSuggestions(false)
+              }
+            }}
+          >
+            <DialogContent className="sm:max-w-lg">
+              <DialogHeader>
+                <DialogTitle className="text-base">Manage shared inbox access</DialogTitle>
+                <DialogDescription className="text-xs">
+                  Add or remove team delegates for{" "}
+                  <span className="font-mono font-medium text-slate-900">
+                    {editingSharedMailbox?.email}
+                  </span>
+                  .
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4 py-2">
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">Add delegate</Label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1">
+                      <Input
+                        value={newDelegateEmail}
+                        onFocus={() => setShowNewDelegateSuggestions(true)}
+                        onBlur={() => setTimeout(() => setShowNewDelegateSuggestions(false), 150)}
+                        onChange={(e) => {
+                          setNewDelegateEmail(e.target.value)
+                          setShowNewDelegateSuggestions(true)
+                        }}
+                        placeholder={`teammate@${domain || "example.com"}`}
+                        className="h-9 text-xs"
+                      />
+                      {showNewDelegateSuggestions &&
+                        filterDomainUserSuggestions(
+                          newDelegateEmail,
+                          [
+                            ...(editingSharedMailbox ? [editingSharedMailbox.email] : []),
+                            ...editingDelegates.map((d) => d.email),
+                          ]
+                        ).length > 0 && (
+                          <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-md py-1 max-h-40 overflow-auto">
+                            {filterDomainUserSuggestions(
+                              newDelegateEmail,
+                              [
+                                ...(editingSharedMailbox ? [editingSharedMailbox.email] : []),
+                                ...editingDelegates.map((d) => d.email),
+                              ]
+                            ).map((u) => (
+                              <button
+                                key={u.email}
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault()
+                                  setNewDelegateEmail(u.email)
+                                  setShowNewDelegateSuggestions(false)
+                                }}
+                                className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 flex items-center justify-between gap-2"
+                              >
+                                <span className="font-medium text-slate-900 truncate">{u.displayName}</span>
+                                <span className="font-mono text-[11px] text-slate-500 truncate">{u.email}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                    </div>
+                    <Select
+                      value={newDelegateAccess}
+                      onValueChange={(v) => setNewDelegateAccess(v as SharedMailboxDelegate["accessLevel"])}
+                    >
+                      <SelectTrigger className="h-9 w-full sm:w-36 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="FULL_ACCESS">Full access</SelectItem>
+                        <SelectItem value="SEND_AS">Send as</SelectItem>
+                        <SelectItem value="READ_ONLY">Read only</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-9 text-xs shrink-0"
+                      disabled={
+                        !newDelegateEmail.trim() ||
+                        Boolean(
+                          getDelegateValidationError(
+                            newDelegateEmail,
+                            editingSharedMailbox?.email
+                          )
+                        )
+                      }
+                      onClick={() => {
+                        const clean = newDelegateEmail.trim().toLowerCase()
+                        if (!clean) return
+                        setEditingDelegates((prev) => {
+                          const filtered = prev.filter((d) => d.email.toLowerCase() !== clean)
+                          return [...filtered, { email: clean, accessLevel: newDelegateAccess }]
+                        })
+                        setNewDelegateEmail("")
+                      }}
+                    >
+                      Add
+                    </Button>
+                  </div>
+                  {newDelegateEmail.trim() &&
+                    getDelegateValidationError(newDelegateEmail, editingSharedMailbox?.email) && (
+                      <p className="text-[11px] text-red-600">
+                        {getDelegateValidationError(newDelegateEmail, editingSharedMailbox?.email)}
+                      </p>
+                    )}
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium">
+                    Current delegates ({editingDelegates.length})
+                  </Label>
+                  {editingDelegates.length === 0 ? (
+                    <p className="text-xs text-muted-foreground rounded-md border border-dashed p-3 text-center">
+                      No delegates assigned. Inbound mail will not route to any team member until you add at least one delegate.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                      {editingDelegates.map((del) => (
+                        <div
+                          key={del.email}
+                          className="flex items-center justify-between gap-2 rounded-md border border-slate-200 px-3 py-2 text-xs"
+                        >
+                          <span className="font-mono text-slate-900 truncate">{del.email}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Select
+                              value={del.accessLevel}
+                              onValueChange={(v) =>
+                                setEditingDelegates((prev) =>
+                                  prev.map((item) =>
+                                    item.email === del.email
+                                      ? { ...item, accessLevel: v as SharedMailboxDelegate["accessLevel"] }
+                                      : item
+                                  )
+                                )
+                              }
+                            >
+                              <SelectTrigger className="h-7 w-28 text-[11px]">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="FULL_ACCESS">Full access</SelectItem>
+                                <SelectItem value="SEND_AS">Send as</SelectItem>
+                                <SelectItem value="READ_ONLY">Read only</SelectItem>
+                              </SelectContent>
+                            </Select>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs text-red-600 hover:text-red-700"
+                              onClick={() =>
+                                setEditingDelegates((prev) =>
+                                  prev.filter((item) => item.email !== del.email)
+                                )
+                              }
+                            >
+                              Remove
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setEditingSharedMailbox(null)}
+                  className="text-xs"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || !user || !editingSharedMailbox}
+                  onClick={() => {
+                    if (!user || !editingSharedMailbox) return
+                    const targetMailbox = editingSharedMailbox
+                    void runWithStepUp(
+                      `Update shared inbox delegates (${targetMailbox.email})`,
+                      async (tok) => {
+                        const idToken = await user.getIdToken()
+                        const res = await updateSharedMailboxDelegates(
+                          idToken,
+                          orgId,
+                          targetMailbox.id,
+                          editingDelegates,
+                          tok
+                        )
+                        if (res.success) {
+                          setEditingSharedMailbox(null)
+                          toast({ title: "Shared inbox access updated" })
+                        }
+                        return res
+                      }
+                    )
+                  }}
+                  className="bg-primary hover:bg-primary/95 !text-white text-white text-xs"
+                >
+                  Save delegates
                 </Button>
               </DialogFooter>
             </DialogContent>
@@ -643,11 +871,12 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                       From: <span className="font-mono">{item.sender}</span> → {item.recipients.join(", ")} · Rule: {item.matchedRule}
                     </p>
                   </div>
-                  {item.status === "quarantined" && (
+                  {(item.status === "quarantined" || item.status === "release_failed") && (
                     <div className="flex items-center gap-2 shrink-0">
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={busy}
                         onClick={() =>
                           runWithStepUp("Release quarantined message", async (tok) => {
                             const idToken = await user!.getIdToken()
@@ -656,7 +885,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                         }
                       >
                         <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600" />
-                        Release
+                        {item.status === "release_failed" ? "Retry release" : "Release"}
                       </Button>
                       <Button
                         size="sm"

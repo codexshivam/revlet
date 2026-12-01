@@ -60,25 +60,20 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Separator } from "@/components/ui/separator"
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useRef } from "react"
 import { toast } from "@/hooks/use-toast"
-import { useAuth, useUser, useFirestore, syncUserOrganizations } from "@/firebase"
-import { signOut, updateProfile } from "firebase/auth"
+import { useAuth, useUser } from "@/firebase"
+import { updateProfile } from "firebase/auth"
 import { useRouter } from "next/navigation"
-import { createOrganizationWorkspace, deleteOrganization } from "@/app/actions/organization"
 import {
-  collection,
-  query,
-  where,
-  or,
-  addDoc,
-  updateDoc,
-  doc,
-  serverTimestamp,
-  getDocs,
-} from "firebase/firestore"
-import { errorEmitter } from "@/firebase/error-emitter"
-import { FirestorePermissionError } from "@/firebase/errors"
+  createOrganizationWorkspace,
+  updateOrganizationWorkspace,
+  leaveOrganizationWorkspace,
+  deleteOrganization,
+} from "@/app/actions/organization"
+import { syncAccountProfile } from "@/app/actions/account-privacy"
+import { validateDomain } from "@/lib/domain-validation"
+import { signOutSession } from "@/lib/session-signout"
 import { cn } from "@/lib/utils"
 import { useActiveOrg } from "@/hooks/use-active-org"
 import { TableSkeleton } from "@/components/ui/table-skeleton"
@@ -110,14 +105,14 @@ interface Organization {
 export default function AccountHomePage() {
   const router = useRouter()
   const auth = useAuth()
-  const db = useFirestore()
   const { user, loading: authLoading } = useUser()
   const [deleteStepUpOrgId, setDeleteStepUpOrgId] = useState<string | null>(null)
+  const [leavingOrgId, setLeavingOrgId] = useState<string | null>(null)
+  const saveSubmittingRef = useRef(false)
   const {
     orgs: providerOrgs,
     loading: isLoadingOrgs,
     setActiveOrgId,
-    refreshOrgs: fetchOrgs,
   } = useActiveOrg()
 
   const orgs = providerOrgs as Organization[]
@@ -168,11 +163,11 @@ export default function AccountHomePage() {
       tempErrors.name = "Name must be at least 3 characters"
     }
 
-    const domainRegex = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9](?:\.[a-zA-Z]{2,})+$/
-    if (!formData.domain.trim()) {
-      tempErrors.domain = "Managed domain is required"
-    } else if (!domainRegex.test(formData.domain.trim())) {
-      tempErrors.domain = "Enter a valid domain (e.g. example.com)"
+    if (!editingOrg) {
+      const domainCheck = validateDomain(formData.domain)
+      if (!domainCheck.valid) {
+        tempErrors.domain = domainCheck.error || "Enter a valid domain (e.g. example.com)"
+      }
     }
 
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -259,7 +254,7 @@ export default function AccountHomePage() {
   }
 
   const handleSaveOrg = async () => {
-    if (!user) return
+    if (!user || saveSubmittingRef.current) return
 
     if (!validateForm()) {
       toast({
@@ -270,31 +265,36 @@ export default function AccountHomePage() {
       return
     }
 
+    saveSubmittingRef.current = true
     setIsSubmitting(true)
     try {
+      const idToken = await user.getIdToken()
       if (editingOrg) {
-        const orgRef = doc(db, "organizations", editingOrg.id)
-        await updateDoc(orgRef, {
+        const updateRes = await updateOrganizationWorkspace(idToken, editingOrg.id, {
           name: formData.name.trim(),
           address: formData.address.trim(),
           phone: formData.phone.trim(),
+          currentEmail: formData.currentEmail.trim(),
           contactName: formData.contactName.trim(),
           contactPhone: formData.contactPhone.trim(),
           contactEmail: formData.contactEmail.trim(),
           description: formData.description.trim(),
-          updatedAt: serverTimestamp(),
         })
+        if (!updateRes.success) {
+          throw new Error(updateRes.error || "Failed to update organization.")
+        }
         toast({
           title: "Organization updated",
           description: "Changes have been saved successfully.",
         })
       } else {
-        const idToken = await user.getIdToken()
+        const domainCheck = validateDomain(formData.domain)
         const createRes = await createOrganizationWorkspace(idToken, {
           name: formData.name.trim(),
-          domain: formData.domain.toLowerCase().trim(),
+          domain: domainCheck.domain,
           address: formData.address.trim(),
           phone: formData.phone.trim(),
+          currentEmail: formData.currentEmail.trim(),
           contactName: formData.contactName.trim(),
           contactPhone: formData.contactPhone.trim(),
           contactEmail: formData.contactEmail.trim(),
@@ -308,12 +308,6 @@ export default function AccountHomePage() {
           title: "Organization registered",
           description: `${formData.name} has been added to your account.`,
         })
-        if (user.email) {
-          syncUserOrganizations(db, user.uid, user.email, user.displayName || "").catch(() => {})
-        }
-      }
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("revlet-orgs-refresh"))
       }
       setIsDialogOpen(false)
     } catch (error: any) {
@@ -323,7 +317,37 @@ export default function AccountHomePage() {
         description: error.message || "An unexpected error occurred.",
       })
     } finally {
+      saveSubmittingRef.current = false
       setIsSubmitting(false)
+    }
+  }
+
+  const handleLeaveOrg = async (org: Organization) => {
+    if (!user || leavingOrgId) return
+    if (!window.confirm(`Leave "${org.name}"? You will lose access unless re-invited.`)) {
+      return
+    }
+    setLeavingOrgId(org.id)
+    try {
+      const idToken = await user.getIdToken()
+      const res = await leaveOrganizationWorkspace(idToken, org.id)
+      if (!res.success) {
+        throw new Error(res.error || "Could not leave organization.")
+      }
+      const remaining = orgs.filter((o) => o.id !== org.id)
+      setActiveOrgId(remaining.length > 0 ? remaining[0].id : "")
+      toast({
+        title: "Left organization",
+        description: `You have left "${org.name}".`,
+      })
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Could not leave organization",
+        description: err?.message || "Please try again.",
+      })
+    } finally {
+      setLeavingOrgId(null)
     }
   }
 
@@ -351,7 +375,6 @@ export default function AccountHomePage() {
       })
 
       if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("revlet-orgs-refresh"))
         const remaining = orgs.filter((o) => o.id !== targetOrgId)
         const nextId = remaining.length > 0 ? remaining[0].id : ""
         setActiveOrgId(nextId)
@@ -380,6 +403,12 @@ export default function AccountHomePage() {
     setIsUpdatingAccount(true)
     try {
       await updateProfile(user, { displayName: accountName.trim() })
+      try {
+        const freshToken = await user.getIdToken(true)
+        await syncAccountProfile(freshToken, { displayName: accountName.trim() })
+      } catch {
+        // Non-blocking Firestore profile sync
+      }
       setLocalDisplayName(accountName.trim())
       setIsEditNameOpen(false)
       toast({
@@ -400,12 +429,12 @@ export default function AccountHomePage() {
   const handleLogout = async () => {
     setIsLoggingOut(true)
     try {
-      await signOut(auth)
+      await signOutSession(auth)
       toast({
         title: "Signed out",
         description: "You have been signed out of your account.",
       })
-      router.push("/login")
+      router.replace("/login")
     } catch {
       toast({
         variant: "destructive",
@@ -606,9 +635,24 @@ export default function AccountHomePage() {
                                 Manage
                               </Button>
                             ) : (
-                              <span className="text-xs font-mono text-slate-400">
-                                Member
-                              </span>
+                              <div className="inline-flex items-center gap-2">
+                                <span className="text-xs font-mono text-slate-400">
+                                  Member
+                                </span>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={leavingOrgId === org.id}
+                                  className="h-7 px-2 text-xs text-slate-500 hover:text-destructive hover:bg-rose-50 rounded-md"
+                                  onClick={() => void handleLeaveOrg(org)}
+                                >
+                                  {leavingOrgId === org.id ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    "Leave"
+                                  )}
+                                </Button>
+                              </div>
                             )}
                           </TableCell>
                         </TableRow>
@@ -1039,6 +1083,7 @@ export default function AccountHomePage() {
               setIsDeleteDialogOpen(open)
               if (!open) {
                 setDeleteConfirmName("")
+                setEditingOrg(null)
                 if (typeof document !== "undefined") {
                   document.body.style.pointerEvents = ""
                 }
@@ -1053,7 +1098,7 @@ export default function AccountHomePage() {
                 <AlertDialogDescription asChild>
                   <div className="space-y-3 text-xs text-slate-500 pt-1">
                     <p className="leading-relaxed">
-                      permanently delete <span className="font-medium text-slate-900">&quot;{editingOrg?.name}&quot;</span>. All DNS records, website configurations, and team access will be decommissioned. This action cannot be undone.
+                      This will permanently delete <span className="font-medium text-slate-900">&quot;{editingOrg?.name}&quot;</span>. All DNS records, website configurations, and team access will be decommissioned. This action cannot be undone.
                     </p>
                     <div className="space-y-1.5 pt-1">
                       <Label className="text-xs font-medium text-slate-700">

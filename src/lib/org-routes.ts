@@ -14,6 +14,7 @@ export const EMAIL_SECTION_SLUG_TO_TAB: Record<string, string> = {
   routing: "routing",
   domains: "domains",
   governance: "governance",
+  billing: "billing",
   settings: "settings",
 }
 
@@ -25,6 +26,7 @@ export const EMAIL_TAB_TO_SECTION_SLUG: Record<string, string> = {
   routing: "routing",
   domains: "domains",
   governance: "governance",
+  billing: "billing",
   settings: "settings",
 }
 

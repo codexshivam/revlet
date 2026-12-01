@@ -30,6 +30,7 @@ import { useActiveOrg } from "@/hooks/use-active-org"
 import { useUser } from "@/firebase"
 import { useToast } from "@/hooks/use-toast"
 import { createOrganizationWorkspace } from "@/app/actions/organization"
+import { validateDomain } from "@/lib/domain-validation"
 
 export function OrgSelector({ 
   selectedId, 
@@ -50,6 +51,7 @@ export function OrgSelector({
   const [newOrgDomain, setNewOrgDomain] = React.useState("")
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [formError, setFormError] = React.useState("")
+  const submittingRef = React.useRef(false)
 
   // Support both hook sync and explicit prop override
   const currentId = selectedId || activeOrgId
@@ -58,6 +60,7 @@ export function OrgSelector({
 
   const handleCreateOrg = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (submittingRef.current) return
     if (!user) {
       toast({
         variant: "destructive",
@@ -68,22 +71,19 @@ export function OrgSelector({
     }
 
     const cleanName = newOrgName.trim()
-    const cleanDomain = newOrgDomain
-      .toLowerCase()
-      .trim()
-      .replace(/^https?:\/\//, '')
-      .replace(/\/.*$/, '')
+    const domainCheck = validateDomain(newOrgDomain)
 
     if (!cleanName) {
       setFormError("Organization name is required.")
       return
     }
 
-    if (!cleanDomain || !cleanDomain.includes(".")) {
-      setFormError("A valid root domain (e.g. example.com) is required.")
+    if (!domainCheck.valid) {
+      setFormError(domainCheck.error || "A valid root domain (e.g. example.com) is required.")
       return
     }
 
+    submittingRef.current = true
     setFormError("")
     setIsSubmitting(true)
 
@@ -91,16 +91,13 @@ export function OrgSelector({
       const idToken = await user.getIdToken()
       const res = await createOrganizationWorkspace(idToken, {
         name: cleanName,
-        domain: cleanDomain,
+        domain: domainCheck.domain,
       })
       if (!res.success || !res.data?.id) {
         throw new Error(res.error || "Failed to create organization.")
       }
 
       handleSelect(res.data.id)
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("revlet-orgs-refresh"))
-      }
       setIsAddOrgOpen(false)
       setNewOrgName("")
       setNewOrgDomain("")
@@ -115,6 +112,7 @@ export function OrgSelector({
         description: err?.message || "Failed to create organization."
       })
     } finally {
+      submittingRef.current = false
       setIsSubmitting(false)
     }
   }

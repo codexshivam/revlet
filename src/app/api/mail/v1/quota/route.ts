@@ -281,8 +281,12 @@ export async function POST(req: NextRequest) {
 
       const projectedDaily = rollingDailySent + recipientCount;
       const projectedMonthly = currentMonthlySent + recipientCount;
+      const overagesEnabled = d.mailOveragesEnabled === true;
+      // Paid plans with overages allow sends up to a 2x abuse ceiling while metering overage counts.
+      const effectiveDailyCap = overagesEnabled ? dailyLimit * 2 : dailyLimit;
+      const effectiveMonthlyCap = overagesEnabled ? monthlyLimit * 2 : monthlyLimit;
 
-      if (projectedDaily > dailyLimit || projectedMonthly > monthlyLimit) {
+      if (projectedDaily > effectiveDailyCap || projectedMonthly > effectiveMonthlyCap) {
         return {
           allowed: false,
           smtpCode: 451,
@@ -293,6 +297,14 @@ export async function POST(req: NextRequest) {
           monthlyLimit,
         };
       }
+
+      const prevMonthlyOverage = isNewMonth ? 0 : Math.max(0, Number(d.mailMonthlyOverageSent ?? 0));
+      const newMonthlyOverage = overagesEnabled
+        ? Math.max(prevMonthlyOverage, Math.max(0, projectedMonthly - monthlyLimit))
+        : 0;
+      const newDailyOverage = overagesEnabled
+        ? Math.max(0, projectedDaily - dailyLimit)
+        : 0;
 
       if (submissionRef) {
         tx.set(submissionRef, {
@@ -326,6 +338,8 @@ export async function POST(req: NextRequest) {
         mailDailyBuckets: activeDaily,
         mailDailySent: projectedDaily,
         mailMonthlySent: projectedMonthly,
+        mailDailyOverageSent: newDailyOverage,
+        mailMonthlyOverageSent: newMonthlyOverage,
         mailDailyBucket: currentDayKey,
         mailMonthlyBucket: currentMonthKey,
         updatedAt: FieldValue.serverTimestamp(),
@@ -396,9 +410,10 @@ export async function PATCH(req: NextRequest) {
     const submissionStatus = body.submissionStatus === 'submitted' || body.submissionStatus === 'failed'
       ? body.submissionStatus
       : null;
-    if (!orgId || !submissionId || !submissionStatus) {
+    const safeIdRe = /^[a-zA-Z0-9_-]{1,128}$/;
+    if (!orgId || !safeIdRe.test(orgId) || !submissionId || !safeIdRe.test(submissionId) || !submissionStatus) {
       return NextResponse.json(
-        { ok: false, error: 'orgId, submissionId, and valid submissionStatus are required.' },
+        { ok: false, error: 'Valid orgId, submissionId, and submissionStatus are required.' },
         { status: 400 }
       );
     }

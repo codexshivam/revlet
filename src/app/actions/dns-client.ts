@@ -14,7 +14,9 @@ function buildSafeCloudflareUrl(path: string): string {
   if (!path || !path.startsWith('/') || path.startsWith('//') || path.includes('..') || path.includes('\\')) {
     throw new Error('Invalid DNS API path.');
   }
-  const [rawPathname, rawQuery = ''] = path.split('?', 2);
+  const qIdx = path.indexOf('?');
+  const rawPathname = qIdx === -1 ? path : path.slice(0, qIdx);
+  const rawQuery = qIdx === -1 ? '' : path.slice(qIdx + 1);
   if (!ALLOWED_CF_PATHS.some((re) => re.test(rawPathname))) {
     throw new Error('Disallowed DNS API endpoint.');
   }
@@ -27,7 +29,8 @@ function buildSafeCloudflareUrl(path: string): string {
 }
 
 export async function cfFetch(path: string, options: RequestInit = {}, customToken?: string) {
-  const dnsToken = customToken || process.env.CLOUDFLARE_DNS_TOKEN;
+  // Never silently fall back to the platform master token; callers must pass an explicit token.
+  const dnsToken = customToken;
   const safeLogPath = String(path || '').replace(/[\r\n\x00-\x1f\x7f]/g, '');
 
   const resolvedHeaders: Record<string, string> = {};

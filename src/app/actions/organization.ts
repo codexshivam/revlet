@@ -1,19 +1,24 @@
 'use server';
 
+import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { assertStepUpMfa, verifyUserOrgAccess } from './auth-helper';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { ORG_ADMIN_PERMISSION } from '@/lib/team-permissions';
 import { callStalwartJmap, dispatchStalwartApi } from '@/lib/mail-internal';
+import { validateDomain } from '@/lib/domain-validation';
 import {
   resolveOrganizationOwnerEmail,
   sendRevletAlertEmail,
 } from '@/lib/revlet-alerts';
 
+const MAX_OWNED_ORGS_PER_USER = 25;
+
 /**
  * Unified server action for creating a new organization workspace across
  * Sign-Up, Account Home, and the Org Switcher. Validates and normalizes
- * the domain and populates required contact & membership fields.
+ * the domain, enforces per-user quotas & domain binding checks, and
+ * populates required contact & membership fields atomically.
  */
 export async function createOrganizationWorkspace(
   idToken: string,
@@ -23,6 +28,7 @@ export async function createOrganizationWorkspace(
     contactName?: string;
     contactEmail?: string;
     contactPhone?: string;
+    currentEmail?: string;
     address?: string;
     phone?: string;
     description?: string;
@@ -36,30 +42,65 @@ export async function createOrganizationWorkspace(
     const ownerName = (decoded.name || ownerEmail.split('@')[0] || 'Account Owner').trim();
 
     const cleanName = (input.name || '').trim().slice(0, 120);
-    const cleanDomain = (input.domain || '')
-      .toLowerCase()
-      .trim()
-      .replace(/^https?:\/\//, '')
-      .replace(/\/.*$/, '')
-      .replace(/\.$/, '');
-
     if (!cleanName) {
       return { success: false, error: 'Organization name is required.' };
     }
-    if (
-      !cleanDomain ||
-      !cleanDomain.includes('.') ||
-      !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(cleanDomain)
-    ) {
-      return { success: false, error: 'A valid root domain (e.g. example.com) is required.' };
+
+    const domainCheck = validateDomain(input.domain || '');
+    if (!domainCheck.valid) {
+      return { success: false, error: domainCheck.error || 'A valid root domain (e.g. example.com) is required.' };
+    }
+    const cleanDomain = domainCheck.domain;
+
+    // Check existing owned organizations (quota, email verification for additional orgs, duplicate domain)
+    const ownedSnap = await adminDb
+      .collection('organizations')
+      .where('ownerId', '==', uid)
+      .get();
+
+    if (ownedSnap.size >= MAX_OWNED_ORGS_PER_USER) {
+      return {
+        success: false,
+        error: `You have reached the maximum limit of ${MAX_OWNED_ORGS_PER_USER} owned organizations.`,
+      };
     }
 
-    const uniqueSuffix = Math.random().toString(36).substring(2, 7).toUpperCase();
+    if (ownedSnap.size >= 1 && decoded.email_verified !== true) {
+      return {
+        success: false,
+        error: 'Please verify your account email address before registering additional organizations.',
+      };
+    }
+
+    const alreadyOwnedSameDomain = ownedSnap.docs.some(
+      (d) => String(d.data()?.domain || '').toLowerCase() === cleanDomain
+    );
+    if (alreadyOwnedSameDomain) {
+      return {
+        success: false,
+        error: `You already have an organization registered for ${cleanDomain}.`,
+      };
+    }
+
+    // Prevent claiming a domain that is already actively bound to another tenant's mail service
+    const mailBindingSnap = await adminDb.collection('mailDomainBindings').doc(cleanDomain).get();
+    if (mailBindingSnap.exists) {
+      const boundOrgId = String(mailBindingSnap.data()?.orgId || '');
+      if (boundOrgId) {
+        return {
+          success: false,
+          error: `The domain ${cleanDomain} is already verified and active under another organization.`,
+        };
+      }
+    }
+
+    const uniqueSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
     const prefix = cleanName.replace(/[^a-zA-Z0-9]/g, '').substring(0, 3).toUpperCase() || 'ORG';
     const orgCode = `${prefix}-${uniqueSuffix}`;
 
     const contactName = (input.contactName || ownerName).trim().slice(0, 120);
-    const contactEmail = (input.contactEmail || ownerEmail).toLowerCase().trim();
+    const contactEmail = (input.contactEmail || ownerEmail).toLowerCase().trim().slice(0, 254);
+    const currentEmail = (input.currentEmail || '').toLowerCase().trim().slice(0, 254);
 
     const docRef = adminDb.collection('organizations').doc();
     const batch = adminDb.batch();
@@ -75,6 +116,7 @@ export async function createOrganizationWorkspace(
       contactName,
       contactEmail,
       contactPhone: (input.contactPhone || '').trim().slice(0, 40),
+      currentEmail,
       address: (input.address || '').trim().slice(0, 240),
       phone: (input.phone || '').trim().slice(0, 40),
       description: (input.description || '').trim().slice(0, 500),
@@ -106,6 +148,137 @@ export async function createOrganizationWorkspace(
     };
   } catch (error: any) {
     return { success: false, error: error?.message || 'Failed to create organization.' };
+  }
+}
+
+/**
+ * Validated server action for updating editable organization metadata.
+ * Restricted to organization owner or platform SuperAdmin.
+ */
+export async function updateOrganizationWorkspace(
+  idToken: string,
+  orgId: string,
+  input: {
+    name: string;
+    address?: string;
+    phone?: string;
+    currentEmail?: string;
+    contactName?: string;
+    contactPhone?: string;
+    contactEmail?: string;
+    description?: string;
+  }
+) {
+  if (!idToken || !orgId) {
+    return { success: false, error: 'Authentication and organization ID are required.' };
+  }
+  try {
+    const authResult = await verifyUserOrgAccess(idToken, orgId, undefined, [ORG_ADMIN_PERMISSION]);
+    if (!authResult.isOwner) {
+      return { success: false, error: 'Only the organization owner can update organization details.' };
+    }
+
+    const cleanName = (input.name || '').trim().slice(0, 120);
+    if (!cleanName) {
+      return { success: false, error: 'Organization name is required.' };
+    }
+
+    const cleanCurrentEmail = (input.currentEmail || '').toLowerCase().trim().slice(0, 254);
+    const cleanContactEmail = (input.contactEmail || '').toLowerCase().trim().slice(0, 254);
+    if (cleanCurrentEmail && !cleanCurrentEmail.includes('@')) {
+      return { success: false, error: 'General contact email must be a valid email address.' };
+    }
+    if (cleanContactEmail && !cleanContactEmail.includes('@')) {
+      return { success: false, error: 'Primary contact email must be a valid email address.' };
+    }
+
+    const orgRef = adminDb.collection('organizations').doc(orgId);
+    await orgRef.update({
+      name: cleanName,
+      address: (input.address || '').trim().slice(0, 240),
+      phone: (input.phone || '').trim().slice(0, 40),
+      currentEmail: cleanCurrentEmail,
+      contactName: (input.contactName || '').trim().slice(0, 120),
+      contactPhone: (input.contactPhone || '').trim().slice(0, 40),
+      contactEmail: cleanContactEmail,
+      description: (input.description || '').trim().slice(0, 500),
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error?.message || 'Failed to update organization.' };
+  }
+}
+
+/**
+ * Allows a non-owner member to cleanly leave a shared organization workspace.
+ */
+export async function leaveOrganizationWorkspace(idToken: string, orgId: string) {
+  if (!idToken || !orgId) {
+    return { success: false, error: 'Authentication and organization ID are required.' };
+  }
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
+    const uid = decoded.uid;
+    const email = (decoded.email || '').toLowerCase().trim();
+
+    const orgRef = adminDb.collection('organizations').doc(orgId);
+    const orgSnap = await orgRef.get();
+    if (!orgSnap.exists) {
+      return { success: false, error: 'Organization not found.' };
+    }
+    const orgData = orgSnap.data() || {};
+    if (orgData.ownerId === uid) {
+      return { success: false, error: 'Organization owners cannot leave their own organization. Delete it instead.' };
+    }
+
+    const permKey = email ? `memberPermissions.${email.replace(/\./g, '__DOT__')}` : null;
+    const teamSnap = await adminDb.collection('teamMembers').where('memberUid', '==', uid).get();
+
+    await adminDb.runTransaction(async (tx) => {
+      const orgUpdate: Record<string, any> = {
+        memberIds: FieldValue.arrayRemove(uid),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      if (email) {
+        orgUpdate.memberEmails = FieldValue.arrayRemove(email);
+      }
+      if (permKey) {
+        orgUpdate[permKey] = FieldValue.delete();
+      }
+      tx.update(orgRef, orgUpdate);
+      tx.delete(orgRef.collection('members').doc(uid));
+
+      for (const tDoc of teamSnap.docs) {
+        const tData = tDoc.data() || {};
+        const orgIds: string[] = Array.isArray(tData.organizationIds)
+          ? tData.organizationIds
+          : tData.organizationId
+            ? [tData.organizationId]
+            : [];
+        if (!orgIds.includes(orgId)) continue;
+        const remaining = orgIds.filter((id) => id !== orgId);
+        if (remaining.length === 0) {
+          tx.delete(tDoc.ref);
+        } else {
+          const nextOrgPerms = { ...(tData.orgPermissions || {}) };
+          delete nextOrgPerms[orgId];
+          const nextFlatPerms = Array.from(new Set(Object.values(nextOrgPerms).flat() as string[]));
+          tx.update(tDoc.ref, {
+            organizationIds: remaining,
+            organizationId: remaining[0],
+            orgPermissions: nextOrgPerms,
+            permissions: nextFlatPerms,
+            accessMode: nextFlatPerms.includes(ORG_ADMIN_PERMISSION) ? 'admin' : 'custom',
+          });
+        }
+      }
+    });
+
+    return { success: true };
+  } catch (error: any) {
+    return { success: false, error: error?.message || 'Failed to leave organization.' };
   }
 }
 
@@ -190,7 +363,8 @@ export async function deleteOrganization(
       };
     }
 
-    // Mark workspace Pending Deletion before starting cleanup
+    // Mark workspace Pending Deletion before starting cleanup (preserve previous status for rollback on failure)
+    const previousStatus = String(orgData.status || 'Active');
     await orgRef.update({
       status: 'Pending Deletion',
       deletionRequestedAt: new Date().toISOString(),
@@ -214,7 +388,12 @@ export async function deleteOrganization(
       mailTransportSnap,
       mailQuarantineSnap,
       mailQuotaSubsSnap,
+      mailScheduledSnap,
+      mailAuditLogsSnap,
+      billingEventsSnap,
       dnsSnapshotsSnap,
+      dnsAuditLogsSnap,
+      teamAuditLogsSnap,
       secretsSnap,
       privateSecretsSnap,
       snsEventsSnap,
@@ -233,7 +412,12 @@ export async function deleteOrganization(
       orgRef.collection('mailTransportRules').get(),
       orgRef.collection('mailQuarantine').get(),
       orgRef.collection('mailQuotaSubmissions').get(),
+      orgRef.collection('mailScheduledMessages').get(),
+      orgRef.collection('mailAuditLogs').get(),
+      orgRef.collection('billingProcessedEvents').get(),
       orgRef.collection('dns_snapshots').get(),
+      orgRef.collection('dnsAuditLogs').get(),
+      orgRef.collection('teamAuditLogs').get(),
       orgRef.collection('secrets').get(),
       orgRef.collection('privateSecrets').get(),
       orgRef.collection('snsProcessedEvents').get(),
@@ -295,6 +479,15 @@ export async function deleteOrganization(
           }
         }
       } catch (stalwartErr: any) {
+        // Revert status so the organization remains visible in Account Home for retry
+        await orgRef
+          .update({
+            status: previousStatus,
+            deletionRequestedAt: FieldValue.delete(),
+            deletionRequestedBy: FieldValue.delete(),
+            updatedAt: FieldValue.serverTimestamp(),
+          })
+          .catch(() => {});
         return {
           success: false,
           error: stalwartErr?.message || 'Mail server cleanup failed; organization bindings were preserved for retry.',
@@ -376,7 +569,12 @@ export async function deleteOrganization(
       ...mailTransportSnap.docs.map((d) => d.ref),
       ...mailQuarantineSnap.docs.map((d) => d.ref),
       ...mailQuotaSubsSnap.docs.map((d) => d.ref),
+      ...mailScheduledSnap.docs.map((d) => d.ref),
+      ...mailAuditLogsSnap.docs.map((d) => d.ref),
+      ...billingEventsSnap.docs.map((d) => d.ref),
       ...dnsSnapshotsSnap.docs.map((d) => d.ref),
+      ...dnsAuditLogsSnap.docs.map((d) => d.ref),
+      ...teamAuditLogsSnap.docs.map((d) => d.ref),
       ...secretsSnap.docs.map((d) => d.ref),
       ...privateSecretsSnap.docs.map((d) => d.ref),
       ...snsEventsSnap.docs.map((d) => d.ref),

@@ -3,19 +3,82 @@
 import crypto from 'crypto';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
-import { ORG_ADMIN_PERMISSION, ADMIN_ALL_PERMISSIONS } from '@/lib/team-permissions';
+import {
+  ORG_ADMIN_PERMISSION,
+  ADMIN_ALL_PERMISSIONS,
+  SERVICE_PERMISSION_OPTIONS,
+} from '@/lib/team-permissions';
 import { verifyStepUpToken } from '@/lib/mfa';
 import { getEnrolledFactorCounts } from '@/lib/mfa-store';
 import { sendRevletAlertEmail } from '@/lib/revlet-alerts';
+import { assertStepUpMfa } from './auth-helper';
 
-const PRIVILEGED_PERMISSIONS = new Set([
+const ALLOWED_SERVICE_PERMISSIONS = new Set<string>(
+  SERVICE_PERMISSION_OPTIONS.map((opt) => opt.id)
+);
+const ALLOWED_ALL_PERMISSIONS = new Set<string>([
+  ...ALLOWED_SERVICE_PERMISSIONS,
+  ...ADMIN_ALL_PERMISSIONS,
+]);
+
+const PRIVILEGED_PERMISSIONS = new Set<string>([
   ORG_ADMIN_PERMISSION,
   'DNS: Admin',
   'Email: Admin',
+  'Security: Admin',
+  'Compliance: Admin',
+  'HelpDesk: Admin',
 ]);
 
 function isPrivilegedGrant(perms: string[]): boolean {
   return perms.some((p) => PRIVILEGED_PERMISSIONS.has(p));
+}
+
+function sanitizeAndValidatePermissions(rawPerms: string[]): { valid: boolean; perms: string[]; invalid?: string[] } {
+  const cleaned = Array.from(new Set((rawPerms || []).map((p) => String(p || '').trim()).filter(Boolean)));
+  const invalid = cleaned.filter((p) => !ALLOWED_ALL_PERMISSIONS.has(p));
+  if (invalid.length > 0) {
+    return { valid: false, perms: [], invalid };
+  }
+  return { valid: true, perms: cleaned };
+}
+
+function escapeEmailFieldKey(email: string): string {
+  return email
+    .toLowerCase()
+    .trim()
+    .replace(/[~*/\[\].]/g, '__DOT__');
+}
+
+async function writeTeamAuditLog(
+  orgIds: string[],
+  entry: {
+    action: string;
+    actorUid: string;
+    actorEmail: string;
+    targetEmail?: string;
+    targetUid?: string | null;
+    memberId?: string;
+    details?: Record<string, any>;
+  }
+) {
+  const uniqueOrgIds = Array.from(new Set(orgIds.filter(Boolean)));
+  if (uniqueOrgIds.length === 0) return;
+  try {
+    const batch = adminDb.batch();
+    for (const orgId of uniqueOrgIds) {
+      const logRef = adminDb.collection('organizations').doc(orgId).collection('teamAuditLogs').doc();
+      batch.set(logRef, {
+        ...entry,
+        orgId,
+        timestamp: FieldValue.serverTimestamp(),
+        createdAt: new Date().toISOString(),
+      });
+    }
+    await batch.commit();
+  } catch (err) {
+    console.error('[team] Failed to write team audit log:', err);
+  }
 }
 
 function hashInviteToken(rawToken: string): string {
@@ -33,47 +96,39 @@ async function verifyCaller(idToken: string) {
     uid: decoded.uid,
     email: (decoded.email || '').toLowerCase().trim(),
     emailVerified: decoded.email_verified === true,
+    isSuperAdmin: (decoded as any).admin === true,
     name: decoded.name || decoded.email || 'Organization Owner',
   };
 }
 
 /**
  * Verifies whether a UID is the organization owner OR holds an Active, UID-bound
- * teamMembers record with ORG_ADMIN_PERMISSION for this specific organization.
+ * authoritative organizations/{orgId}/members/{uid} record with ORG_ADMIN_PERMISSION.
  */
 async function uidHasOrgAdmin(orgId: string, orgData: any, uid: string): Promise<boolean> {
   if (!orgData || !uid) return false;
   if (orgData.ownerId === uid) return true;
 
-  const snap = await adminDb
-    .collection('teamMembers')
-    .where('organizationIds', 'array-contains', orgId)
-    .where('memberUid', '==', uid)
-    .limit(5)
+  const memberSnap = await adminDb
+    .collection('organizations')
+    .doc(orgId)
+    .collection('members')
+    .doc(uid)
     .get();
-
-  for (const doc of snap.docs) {
-    const d = doc.data();
-    if (d.status !== 'Active') continue;
-    const perms: string[] = Array.isArray(d.orgPermissions?.[orgId])
-      ? d.orgPermissions[orgId]
-      : Array.isArray(d.permissions)
-      ? d.permissions
-      : [];
-    if (perms.includes(ORG_ADMIN_PERMISSION)) {
-      return true;
-    }
-  }
-  return false;
+  if (!memberSnap.exists) return false;
+  const md = memberSnap.data() || {};
+  if (md.status !== 'Active') return false;
+  const perms: string[] = Array.isArray(md.permissions) ? md.permissions : [];
+  return perms.includes('*') || perms.includes(ORG_ADMIN_PERMISSION);
 }
 
 async function callerHasOrgAdmin(
   orgId: string,
   orgData: any,
-  caller: { uid: string; email: string; emailVerified: boolean }
+  caller: { uid: string; email: string; emailVerified: boolean; isSuperAdmin?: boolean }
 ): Promise<boolean> {
   if (!orgData) return false;
-  if (orgData.ownerId === caller.uid) return true;
+  if (caller.isSuperAdmin || orgData.ownerId === caller.uid) return true;
   if (!caller.emailVerified || !caller.email) return false;
   return uidHasOrgAdmin(orgId, orgData, caller.uid);
 }
@@ -189,6 +244,7 @@ export async function inviteTeamMember(
     accessMode?: 'admin' | 'services';
     permissions: string[];
     orgPermissions?: Record<string, string[]>;
+    stepUpToken?: string;
   }
 ) {
   try {
@@ -196,12 +252,19 @@ export async function inviteTeamMember(
     const targetEmail = (params.email || '').toLowerCase().trim();
     const orgIds = Array.from(new Set((params.organizationIds || []).filter(Boolean)));
     const fallbackAccessMode: 'admin' | 'services' = params.accessMode === 'admin' ? 'admin' : 'services';
-    const fallbackPermissions =
-      fallbackAccessMode === 'admin'
-        ? [...ADMIN_ALL_PERMISSIONS]
-        : Array.from(new Set((params.permissions || []).filter((p) => Boolean(p) && p !== ORG_ADMIN_PERMISSION)));
 
-    // Build normalized per-organization permissions map safely (prevents prototype/property injection)
+    let fallbackPermissions: string[];
+    if (fallbackAccessMode === 'admin') {
+      fallbackPermissions = [...ADMIN_ALL_PERMISSIONS];
+    } else {
+      const check = sanitizeAndValidatePermissions(params.permissions || []);
+      if (!check.valid) {
+        return { success: false, error: `Invalid permissions requested: ${check.invalid?.join(', ')}` };
+      }
+      fallbackPermissions = check.perms.filter((p) => p !== ORG_ADMIN_PERMISSION);
+    }
+
+    // Build normalized per-organization permissions map safely (prevents prototype/wildcard injection)
     const resolvedOrgPermMap = new Map<string, string[]>();
     for (const oid of orgIds) {
       if (oid === '__proto__' || oid === 'constructor' || oid === 'prototype') continue;
@@ -209,12 +272,16 @@ export async function inviteTeamMember(
         params.orgPermissions && Object.prototype.hasOwnProperty.call(params.orgPermissions, oid)
           ? params.orgPermissions[oid]
           : fallbackPermissions;
-      const isOrgAdmin = rawPerms.includes(ORG_ADMIN_PERMISSION);
+      const check = sanitizeAndValidatePermissions(rawPerms || []);
+      if (!check.valid) {
+        return { success: false, error: `Invalid permissions requested: ${check.invalid?.join(', ')}` };
+      }
+      const isOrgAdmin = check.perms.includes(ORG_ADMIN_PERMISSION);
       resolvedOrgPermMap.set(
         oid,
         isOrgAdmin
           ? [...ADMIN_ALL_PERMISSIONS]
-          : Array.from(new Set(rawPerms.filter((p) => Boolean(p) && p !== ORG_ADMIN_PERMISSION)))
+          : check.perms.filter((p) => p !== ORG_ADMIN_PERMISSION)
       );
     }
     const resolvedOrgPermissions: Record<string, string[]> = Object.fromEntries(resolvedOrgPermMap);
@@ -238,7 +305,13 @@ export async function inviteTeamMember(
       }
     }
 
+    // Require Step-Up MFA when granting any privileged admin permission
+    if (isPrivilegedGrant(permissions)) {
+      assertStepUpMfa(caller.uid, params.stepUpToken);
+    }
+
     // Verify caller is owner or Org Admin for EVERY selected organization
+    // and ensure the invitee is not already the owner of any selected organization
     const orgDocs = await Promise.all(
       orgIds.map((id) => adminDb.collection('organizations').doc(id).get())
     );
@@ -246,10 +319,46 @@ export async function inviteTeamMember(
       if (!orgDoc.exists) {
         return { success: false, error: 'One or more selected organizations no longer exist.' };
       }
-      if (!(await callerHasOrgAdmin(orgDoc.id, orgDoc.data(), caller))) {
+      const orgData = orgDoc.data() || {};
+      if (!(await callerHasOrgAdmin(orgDoc.id, orgData, caller))) {
         return {
           success: false,
           error: 'Only an organization owner or Admin can invite team members.',
+        };
+      }
+      const ownerEmail = String(orgData.ownerEmail || '').toLowerCase().trim();
+      if (ownerEmail && ownerEmail === targetEmail) {
+        return {
+          success: false,
+          error: `${targetEmail} is already the owner of ${orgData.name || orgData.domain || orgDoc.id}.`,
+        };
+      }
+    }
+
+    // Prevent duplicate Pending/Active/Suspended teamMembers records for overlapping organizations
+    const existingSnap = await adminDb
+      .collection('teamMembers')
+      .where('email', '==', targetEmail)
+      .limit(25)
+      .get();
+    const nowMs = Date.now();
+    for (const existingDoc of existingSnap.docs) {
+      const ed = existingDoc.data() || {};
+      if (ed.revoked === true) continue;
+      if (ed.status === 'Pending' && typeof ed.expiresAt === 'number' && ed.expiresAt < nowMs) {
+        continue;
+      }
+      const existingOrgIds: string[] = Array.isArray(ed.organizationIds)
+        ? ed.organizationIds
+        : ed.organizationId
+        ? [ed.organizationId]
+        : [];
+      const overlap = orgIds.find((oid) => existingOrgIds.includes(oid));
+      if (overlap) {
+        const statusLabel = ed.status || 'existing';
+        return {
+          success: false,
+          error: `${targetEmail} already has a ${statusLabel.toLowerCase()} record for one of the selected organizations. Edit or resend the existing record instead.`,
         };
       }
     }
@@ -291,6 +400,15 @@ export async function inviteTeamMember(
       invitedAt: FieldValue.serverTimestamp(),
     });
     const memberId = createdRef.id;
+
+    await writeTeamAuditLog(orgIds, {
+      action: 'team.invite',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetEmail,
+      memberId,
+      details: { accessMode, permissions, orgPermissions: resolvedOrgPermissions },
+    });
 
     let emailSent = false;
     try {
@@ -343,7 +461,8 @@ export async function inviteTeamMember(
 export async function updateTeamMemberStatus(
   idToken: string,
   memberId: string,
-  newStatus: 'Active' | 'Suspended'
+  newStatus: 'Active' | 'Suspended',
+  stepUpToken?: string
 ) {
   try {
     const caller = await verifyCaller(idToken);
@@ -354,6 +473,13 @@ export async function updateTeamMemberStatus(
     }
 
     const data = memberDoc.data()!;
+    const targetEmail = (data.email || '').toLowerCase().trim();
+    if (data.memberUid === caller.uid || (caller.email && targetEmail === caller.email)) {
+      return { success: false, error: 'You cannot modify your own team membership status.' };
+    }
+
+    assertStepUpMfa(caller.uid, stepUpToken);
+
     const orgIds: string[] = Array.isArray(data.organizationIds)
       ? data.organizationIds
       : data.organizationId
@@ -368,18 +494,27 @@ export async function updateTeamMemberStatus(
         docSnap.exists ? callerHasOrgAdmin(docSnap.id, docSnap.data(), caller) : Promise.resolve(false)
       )
     );
-    // Require current Org Owner or Org Admin authority over every affected workspace
-    // (never allow a former inviter who lost admin rights to modify access).
-    const canManage = orgDocs.length > 0 && adminChecks.every(Boolean);
-    if (!canManage) {
-      return { success: false, error: 'Only an organization owner or Admin of all assigned organizations can modify team member status.' };
+    const managedOrgIds = orgDocs
+      .filter((docSnap, idx) => docSnap.exists && adminChecks[idx])
+      .map((docSnap) => docSnap.id);
+
+    if (managedOrgIds.length === 0) {
+      return { success: false, error: 'Only an organization owner or Admin can modify team member status.' };
     }
 
-    const targetEmail = (data.email || '').toLowerCase().trim();
+    const managesAllOrgs = managedOrgIds.length === orgIds.length;
+    if (!managesAllOrgs && newStatus === 'Active') {
+      return {
+        success: false,
+        error: 'Only an owner or Admin of all assigned organizations can reactivate this multi-organization record.',
+      };
+    }
 
     // If reactivating a user who never accepted/bound a UID, keep as Pending
     const resolvedStatus: 'Active' | 'Pending' | 'Suspended' =
       newStatus === 'Active' && !data.memberUid ? 'Pending' : newStatus;
+
+    const permKey = `memberPermissions.${escapeEmailFieldKey(targetEmail)}`;
 
     // Atomically update teamMembers, organizations.{memberIds,memberEmails}, and
     // authoritative organizations/{orgId}/members/{uid} in a single transaction.
@@ -391,12 +526,14 @@ export async function updateTeamMemberStatus(
       const fd = freshMember.data() || {};
       const memberUid = typeof fd.memberUid === 'string' && fd.memberUid ? fd.memberUid : null;
 
-      tx.update(memberRef, {
-        status: resolvedStatus,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
+      if (managesAllOrgs) {
+        tx.update(memberRef, {
+          status: resolvedStatus,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
 
-      for (const orgId of orgIds) {
+      for (const orgId of managedOrgIds) {
         const orgRef = adminDb.collection('organizations').doc(orgId);
         const orgMemberRef = memberUid ? orgRef.collection('members').doc(memberUid) : null;
         if (resolvedStatus === 'Suspended' || resolvedStatus === 'Pending') {
@@ -421,7 +558,7 @@ export async function updateTeamMemberStatus(
           tx.update(orgRef, {
             memberEmails: FieldValue.arrayUnion(targetEmail),
             ...(memberUid ? { memberIds: FieldValue.arrayUnion(memberUid) } : {}),
-            [`memberPermissions.${targetEmail.replace(/\./g, '__DOT__')}`]: orgPerms,
+            [permKey]: orgPerms,
           });
           if (orgMemberRef) {
             tx.set(
@@ -441,10 +578,20 @@ export async function updateTeamMemberStatus(
       }
     });
 
+    await writeTeamAuditLog(managedOrgIds, {
+      action: resolvedStatus === 'Suspended' ? 'team.suspend' : 'team.activate',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetEmail,
+      targetUid: data.memberUid || null,
+      memberId,
+      details: { previousStatus: data.status, newStatus: resolvedStatus, scopedOrgIds: managedOrgIds },
+    });
+
     if (targetEmail) {
       try {
         const orgNames = orgDocs
-          .filter((d) => d.exists)
+          .filter((d) => d.exists && managedOrgIds.includes(d.id))
           .map((d) => String(d.data()?.name || d.data()?.domain || d.id))
           .join(', ') || 'Revlet Workspace';
         const isSuspended = resolvedStatus === 'Suspended';
@@ -463,7 +610,7 @@ export async function updateTeamMemberStatus(
             { label: 'Status', value: resolvedStatus },
             { label: 'Updated By', value: caller.email || caller.name },
           ],
-          ctaUrl: 'https://app.revlet.me/account/home',
+          ctaUrl: `${getInviteBaseUrl()}/account/home`,
           ctaLabel: 'Open Revlet Console',
         });
       } catch {
@@ -488,6 +635,7 @@ export async function updateTeamMemberAccess(
     accessMode?: 'admin' | 'services';
     permissions: string[];
     orgPermissions?: Record<string, string[]>;
+    stepUpToken?: string;
   }
 ) {
   try {
@@ -499,18 +647,31 @@ export async function updateTeamMemberAccess(
     }
 
     const data = memberDoc.data()!;
+    const targetEmail = (data.email || '').toLowerCase().trim();
+    if (data.memberUid === caller.uid || (caller.email && targetEmail === caller.email)) {
+      return { success: false, error: 'You cannot modify your own permissions.' };
+    }
+
     const prevOrgIds: string[] = Array.isArray(data.organizationIds)
       ? data.organizationIds
       : data.organizationId
       ? [data.organizationId]
       : [];
+    const prevFlatPerms: string[] = Array.isArray(data.permissions) ? data.permissions : [];
 
     const nextOrgIds = Array.from(new Set((params.organizationIds || []).filter(Boolean)));
     const fallbackAccessMode: 'admin' | 'services' = params.accessMode === 'admin' ? 'admin' : 'services';
-    const fallbackPermissions =
-      fallbackAccessMode === 'admin'
-        ? [...ADMIN_ALL_PERMISSIONS]
-        : Array.from(new Set((params.permissions || []).filter((p) => Boolean(p) && p !== ORG_ADMIN_PERMISSION)));
+
+    let fallbackPermissions: string[];
+    if (fallbackAccessMode === 'admin') {
+      fallbackPermissions = [...ADMIN_ALL_PERMISSIONS];
+    } else {
+      const check = sanitizeAndValidatePermissions(params.permissions || []);
+      if (!check.valid) {
+        return { success: false, error: `Invalid permissions requested: ${check.invalid?.join(', ')}` };
+      }
+      fallbackPermissions = check.perms.filter((p) => p !== ORG_ADMIN_PERMISSION);
+    }
 
     const resolvedOrgPermMap = new Map<string, string[]>();
     for (const oid of nextOrgIds) {
@@ -519,12 +680,16 @@ export async function updateTeamMemberAccess(
         params.orgPermissions && Object.prototype.hasOwnProperty.call(params.orgPermissions, oid)
           ? params.orgPermissions[oid]
           : fallbackPermissions;
-      const isOrgAdmin = rawPerms.includes(ORG_ADMIN_PERMISSION);
+      const check = sanitizeAndValidatePermissions(rawPerms || []);
+      if (!check.valid) {
+        return { success: false, error: `Invalid permissions requested: ${check.invalid?.join(', ')}` };
+      }
+      const isOrgAdmin = check.perms.includes(ORG_ADMIN_PERMISSION);
       resolvedOrgPermMap.set(
         oid,
         isOrgAdmin
           ? [...ADMIN_ALL_PERMISSIONS]
-          : Array.from(new Set(rawPerms.filter((p) => Boolean(p) && p !== ORG_ADMIN_PERMISSION)))
+          : check.perms.filter((p) => p !== ORG_ADMIN_PERMISSION)
       );
     }
     const resolvedOrgPermissions: Record<string, string[]> = Object.fromEntries(resolvedOrgPermMap);
@@ -540,6 +705,11 @@ export async function updateTeamMemberAccess(
       if ((resolvedOrgPermissions[oid] || []).length === 0) {
         return { success: false, error: 'Select at least one permission for each selected organization.' };
       }
+    }
+
+    // Require Step-Up MFA when granting, modifying, or revoking privileged permissions
+    if (isPrivilegedGrant(nextPermissions) || isPrivilegedGrant(prevFlatPerms)) {
+      assertStepUpMfa(caller.uid, params.stepUpToken);
     }
 
     // Authorize EVERY added, kept, AND removed organization before modifying grants
@@ -565,59 +735,97 @@ export async function updateTeamMemberAccess(
       }
     }
 
+    // Prevent MFA bypass via post-acceptance privilege escalation:
+    // if promoting an Active member to any privileged permission they did not already hold,
+    // require that the target user has at least one enrolled MFA factor.
+    const newlyGrantedPrivileged = nextPermissions.some(
+      (p) => PRIVILEGED_PERMISSIONS.has(p) && !prevFlatPerms.includes(p)
+    );
+    if (newlyGrantedPrivileged && data.memberUid) {
+      const targetMfa = await getEnrolledFactorCounts(data.memberUid);
+      if (targetMfa.totalFactors === 0) {
+        return {
+          success: false,
+          error:
+            'Cannot promote this member to a privileged admin role until they enroll 2-Step Verification in Account Settings.',
+        };
+      }
+    }
+
     const nextOrgDocs = nextOrgIds
       .map((id) => affectedOrgMap.get(id))
       .filter((d): d is FirebaseFirestore.DocumentSnapshot => Boolean(d && d.exists));
 
-    const targetEmail = (data.email || '').toLowerCase().trim();
-    const permKey = `memberPermissions.${targetEmail.replace(/\./g, '__DOT__')}`;
+    const permKey = `memberPermissions.${escapeEmailFieldKey(targetEmail)}`;
 
-    await memberRef.update({
-      organizationIds: nextOrgIds,
-      organizationId: nextOrgIds[0],
-      accessMode,
-      permissions: nextPermissions,
-      orgPermissions: resolvedOrgPermissions,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+    // Atomically update teamMembers AND sync active org memberships against fresh state (prevents TOCTOU)
+    await adminDb.runTransaction(async (tx) => {
+      const freshSnap = await tx.get(memberRef);
+      if (!freshSnap.exists) {
+        throw new Error('Team member record not found.');
+      }
+      const freshData = freshSnap.data() || {};
+      const freshStatus = freshData.status;
+      const freshMemberUid = typeof freshData.memberUid === 'string' && freshData.memberUid ? freshData.memberUid : null;
 
-    // Only sync organization-level membership indexes for ACTIVE, UID-bound members.
-    // Editing a Pending invite updates ONLY the pending offer, never granting org visibility.
-    if (data.status === 'Active' && data.memberUid) {
-      const batch = adminDb.batch();
-      for (const oldId of removedOrgIds) {
-        const oldDoc = affectedOrgMap.get(oldId);
-        if (oldDoc?.exists) {
-          batch.update(oldDoc.ref, {
-            memberIds: FieldValue.arrayRemove(data.memberUid),
-            memberEmails: FieldValue.arrayRemove(targetEmail),
-            [permKey]: FieldValue.delete(),
+      tx.update(memberRef, {
+        organizationIds: nextOrgIds,
+        organizationId: nextOrgIds[0],
+        accessMode,
+        permissions: nextPermissions,
+        orgPermissions: resolvedOrgPermissions,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      if (freshStatus === 'Active' && freshMemberUid) {
+        for (const oldId of removedOrgIds) {
+          const oldDoc = affectedOrgMap.get(oldId);
+          if (oldDoc?.exists) {
+            tx.update(oldDoc.ref, {
+              memberIds: FieldValue.arrayRemove(freshMemberUid),
+              memberEmails: FieldValue.arrayRemove(targetEmail),
+              [permKey]: FieldValue.delete(),
+            });
+            tx.delete(oldDoc.ref.collection('members').doc(freshMemberUid));
+          }
+        }
+        for (const orgDoc of nextOrgDocs) {
+          const orgPerms = resolvedOrgPermissions[orgDoc.id] || nextPermissions;
+          tx.update(orgDoc.ref, {
+            memberIds: FieldValue.arrayUnion(freshMemberUid),
+            memberEmails: FieldValue.arrayUnion(targetEmail),
+            [permKey]: orgPerms,
           });
-          batch.delete(oldDoc.ref.collection('members').doc(data.memberUid));
+          tx.set(
+            orgDoc.ref.collection('members').doc(freshMemberUid),
+            {
+              uid: freshMemberUid,
+              email: targetEmail,
+              status: 'Active',
+              permissions: orgPerms,
+              accessMode,
+              updatedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          );
         }
       }
-      for (const orgDoc of nextOrgDocs) {
-        const orgPerms = resolvedOrgPermissions[orgDoc.id] || nextPermissions;
-        batch.update(orgDoc.ref, {
-          memberIds: FieldValue.arrayUnion(data.memberUid),
-          memberEmails: FieldValue.arrayUnion(targetEmail),
-          [permKey]: orgPerms,
-        });
-        batch.set(
-          orgDoc.ref.collection('members').doc(data.memberUid),
-          {
-            uid: data.memberUid,
-            email: targetEmail,
-            status: 'Active',
-            permissions: orgPerms,
-            accessMode,
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
-      }
-      await batch.commit();
-    }
+    });
+
+    await writeTeamAuditLog(allAffectedOrgIds, {
+      action: 'team.update_access',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetEmail,
+      targetUid: data.memberUid || null,
+      memberId,
+      details: {
+        beforeOrgIds: prevOrgIds,
+        afterOrgIds: nextOrgIds,
+        beforePermissions: prevFlatPerms,
+        afterPermissions: nextPermissions,
+      },
+    });
 
     if (targetEmail) {
       try {
@@ -638,7 +846,7 @@ export async function updateTeamMemberAccess(
             { label: 'Access Mode', value: accessMode === 'admin' ? 'Administrator' : 'Scoped Services' },
             { label: 'Updated By', value: caller.email || caller.name },
           ],
-          ctaUrl: 'https://app.revlet.me/account/home',
+          ctaUrl: `${getInviteBaseUrl()}/account/home`,
           ctaLabel: 'View Workspaces',
         });
       } catch {
@@ -653,9 +861,10 @@ export async function updateTeamMemberAccess(
 }
 
 /**
- * Permanently deletes a team member and revokes access across all allocated organizations.
+ * Permanently deletes a team member (or revokes their access from the organizations
+ * the caller administers when the record spans multiple organizations).
  */
-export async function deleteTeamMember(idToken: string, memberId: string) {
+export async function deleteTeamMember(idToken: string, memberId: string, stepUpToken?: string) {
   try {
     const caller = await verifyCaller(idToken);
     const memberRef = adminDb.collection('teamMembers').doc(memberId);
@@ -665,6 +874,13 @@ export async function deleteTeamMember(idToken: string, memberId: string) {
     }
 
     const data = memberDoc.data()!;
+    const targetEmail = (data.email || '').toLowerCase().trim();
+    if (data.memberUid === caller.uid || (caller.email && targetEmail === caller.email)) {
+      return { success: false, error: 'You cannot remove your own team membership here.' };
+    }
+
+    assertStepUpMfa(caller.uid, stepUpToken);
+
     const orgIds: string[] = Array.isArray(data.organizationIds)
       ? data.organizationIds
       : data.organizationId
@@ -679,34 +895,75 @@ export async function deleteTeamMember(idToken: string, memberId: string) {
         docSnap.exists ? callerHasOrgAdmin(docSnap.id, docSnap.data(), caller) : Promise.resolve(false)
       )
     );
-    const canManage = orgDocs.length > 0 && delAdminChecks.every(Boolean);
-    if (!canManage) {
-      return { success: false, error: 'Only an organization owner or Admin of all assigned organizations can remove team members.' };
+    const managedOrgIds = orgDocs
+      .filter((docSnap, idx) => docSnap.exists && delAdminChecks[idx])
+      .map((docSnap) => docSnap.id);
+
+    if (managedOrgIds.length === 0) {
+      return { success: false, error: 'Only an organization owner or Admin can remove team members.' };
     }
 
-    const targetEmail = (data.email || '').toLowerCase().trim();
-    const permKey = `memberPermissions.${targetEmail.replace(/\./g, '__DOT__')}`;
+    const permKey = `memberPermissions.${escapeEmailFieldKey(targetEmail)}`;
 
-    await memberRef.delete();
+    await adminDb.runTransaction(async (tx) => {
+      const freshSnap = await tx.get(memberRef);
+      if (!freshSnap.exists) return;
+      const fd = freshSnap.data() || {};
+      const freshOrgIds: string[] = Array.isArray(fd.organizationIds)
+        ? fd.organizationIds
+        : fd.organizationId
+        ? [fd.organizationId]
+        : [];
+      const remainingOrgIds = freshOrgIds.filter((oid) => !managedOrgIds.includes(oid));
+      const freshMemberUid = typeof fd.memberUid === 'string' && fd.memberUid ? fd.memberUid : null;
 
-    const batch = adminDb.batch();
-    for (const orgId of orgIds) {
-      const orgRef = adminDb.collection('organizations').doc(orgId);
-      batch.update(orgRef, {
-        memberEmails: FieldValue.arrayRemove(targetEmail),
-        ...(data.memberUid ? { memberIds: FieldValue.arrayRemove(data.memberUid) } : {}),
-        [permKey]: FieldValue.delete(),
-      });
-      if (data.memberUid) {
-        batch.delete(orgRef.collection('members').doc(data.memberUid));
+      if (remainingOrgIds.length === 0) {
+        tx.delete(memberRef);
+      } else {
+        const nextOrgPerms = { ...(fd.orgPermissions || {}) };
+        for (const removedId of managedOrgIds) {
+          delete nextOrgPerms[removedId];
+        }
+        const nextFlatPerms = Array.from(new Set(Object.values(nextOrgPerms).flat() as string[]));
+        tx.update(memberRef, {
+          organizationIds: remainingOrgIds,
+          organizationId: remainingOrgIds[0],
+          orgPermissions: nextOrgPerms,
+          permissions: nextFlatPerms,
+          accessMode: nextFlatPerms.includes(ORG_ADMIN_PERMISSION) ? 'admin' : 'services',
+          updatedAt: FieldValue.serverTimestamp(),
+        });
       }
-    }
-    await batch.commit();
+
+      // Only touch organization membership arrays/subdocs if this record was actually bound to a UID
+      // (prevents deleting an unbound Pending invite from corrupting an active member's metadata).
+      if (freshMemberUid) {
+        for (const orgId of managedOrgIds) {
+          const orgRef = adminDb.collection('organizations').doc(orgId);
+          tx.update(orgRef, {
+            memberEmails: FieldValue.arrayRemove(targetEmail),
+            memberIds: FieldValue.arrayRemove(freshMemberUid),
+            [permKey]: FieldValue.delete(),
+          });
+          tx.delete(orgRef.collection('members').doc(freshMemberUid));
+        }
+      }
+    });
+
+    await writeTeamAuditLog(managedOrgIds, {
+      action: 'team.delete',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetEmail,
+      targetUid: data.memberUid || null,
+      memberId,
+      details: { removedOrgIds: managedOrgIds, previousStatus: data.status },
+    });
 
     if (targetEmail) {
       try {
         const orgNames = orgDocs
-          .filter((d) => d.exists)
+          .filter((d) => d.exists && managedOrgIds.includes(d.id))
           .map((d) => String(d.data()?.name || d.data()?.domain || d.id))
           .join(', ') || 'Revlet Workspace';
         await sendRevletAlertEmail({
@@ -721,7 +978,7 @@ export async function deleteTeamMember(idToken: string, memberId: string) {
             { label: 'Organizations', value: orgNames },
             { label: 'Actioned By', value: caller.email || caller.name },
           ],
-          ctaUrl: 'https://app.revlet.me/support',
+          ctaUrl: `${getInviteBaseUrl()}/support`,
           ctaLabel: 'Contact Support',
         });
       } catch {
@@ -772,8 +1029,17 @@ export async function resendTeamInvitation(idToken: string, memberId: string) {
     await memberRef.update({
       inviteTokenHash,
       expiresAt,
+      expireAt: Timestamp.fromMillis(expiresAt),
       revoked: false,
       updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    await writeTeamAuditLog(orgIds, {
+      action: 'team.resend_invite',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetEmail: String(data.email || '').toLowerCase().trim(),
+      memberId,
     });
 
     let emailSent = false;
@@ -834,19 +1100,11 @@ export async function getInvitationByToken(rawToken: string) {
       return { success: true, data: { state: 'revoked' as const } };
     }
     if (d.status === 'Active') {
-      const orgId = d.organizationId || (Array.isArray(d.organizationIds) ? d.organizationIds[0] : undefined);
-      const perms: string[] = Array.isArray(d.orgPermissions?.[orgId])
-        ? d.orgPermissions[orgId]
-        : Array.isArray(d.permissions)
-        ? d.permissions
-        : [];
+      // Do not expose member email, orgId, or current live permissions to unauthenticated callers
       return {
         success: true,
         data: {
           state: 'accepted' as const,
-          orgId,
-          primaryPerms: perms,
-          email: String(d.email || '').toLowerCase().trim(),
         },
       };
     }
@@ -1086,19 +1344,20 @@ export async function acceptInvitationByToken(
         throw new Error('The inviter no longer has permission to grant access to this workspace.');
       }
 
-      // Keep inviteTokenHash on Active record so retrying the same link cleanly reopens the workspace.
-      // Clear expireAt so accepted memberships are never removed by pending-invite TTL.
+      // Clear inviteTokenHash and expireAt upon acceptance so old invite links cannot be replayed
+      // or queried to disclose live permissions, and accepted memberships are never TTL-deleted.
       tx.update(inviteRef, {
         status: 'Active',
         memberUid: caller.uid,
         organizationIds: authorizedOrgIds,
         organizationId: authorizedOrgIds[0],
+        inviteTokenHash: FieldValue.delete(),
         expireAt: FieldValue.delete(),
         activatedAt: FieldValue.serverTimestamp(),
         acceptedAt: FieldValue.serverTimestamp(),
       });
 
-      const permKey = `memberPermissions.${caller.email.replace(/\./g, '__DOT__')}`;
+      const permKey = `memberPermissions.${escapeEmailFieldKey(caller.email)}`;
       for (const orgId of authorizedOrgIds) {
         const orgRef = adminDb.collection('organizations').doc(orgId);
         const orgPerms = Array.isArray(d.orgPermissions?.[orgId])
@@ -1137,6 +1396,16 @@ export async function acceptInvitationByToken(
     });
 
     const { orgIds: acceptedOrgIds, primaryOrgId, primaryPerms } = txResult;
+
+    await writeTeamAuditLog(acceptedOrgIds, {
+      action: 'team.accept_invite',
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      targetEmail: caller.email,
+      targetUid: caller.uid,
+      memberId: inviteRef.id,
+      details: { orgIds: acceptedOrgIds, primaryPerms },
+    });
 
     return {
       success: true,
@@ -1252,81 +1521,102 @@ export async function acceptPendingInvitations(
       return { success: false, error: 'No pending invitations available to accept.' };
     }
 
-    // Require fresh MFA (and enrollment if zero factors) if any selected invitation grants a privileged role
-    const anyPrivileged = targetDocs.some((doc) => {
-      const d = doc.data();
-      const orgIds: string[] = Array.isArray(d.organizationIds)
-        ? d.organizationIds
-        : d.organizationId
-        ? [d.organizationId]
-        : [];
-      const allPerms = orgIds.flatMap((oid) =>
-        Array.isArray(d.orgPermissions?.[oid])
-          ? (d.orgPermissions[oid] as string[])
-          : Array.isArray(d.permissions)
-          ? (d.permissions as string[])
-          : []
-      );
-      return isPrivilegedGrant(allPerms);
-    });
-    const mfaCounts = anyPrivileged ? await getEnrolledFactorCounts(caller.uid) : null;
-    if (anyPrivileged && mfaCounts) {
-      if (mfaCounts.totalFactors === 0) {
-        return {
-          success: false,
-          error:
-            'MFA_ENROLLMENT_REQUIRED: Enable 2-Step Verification in Account Settings before accepting privileged workspace access.',
-        };
-      }
-      if (!verifyStepUpToken(stepUpToken, caller.uid)) {
-        return {
-          success: false,
-          error: 'MFA_STEP_UP_REQUIRED: Complete 2-Step Verification to accept privileged workspace access.',
-        };
-      }
-    }
+    // Pre-fetch enrolled MFA factor count once (immutable inside transaction)
+    const mfaCounts = await getEnrolledFactorCounts(caller.uid);
+    const hasValidStepUp = verifyStepUpToken(stepUpToken, caller.uid);
 
     const joinedOrgIds: string[] = [];
     let firstPerms: string[] = [];
 
     for (const docSnap of targetDocs) {
-      const preData = docSnap.data();
-      const inviterUid = String(preData.invitedByUid || preData.ownerId || '');
-      const candidateOrgIds: string[] = Array.isArray(preData.organizationIds)
-        ? preData.organizationIds
-        : preData.organizationId
-        ? [preData.organizationId]
-        : [];
-
-      const authorizedOrgIds: string[] = [];
-      for (const orgId of candidateOrgIds) {
-        const orgSnap = await adminDb.collection('organizations').doc(orgId).get();
-        if (!orgSnap.exists) continue;
-        if (await uidHasOrgAdmin(orgId, orgSnap.data(), inviterUid)) {
-          authorizedOrgIds.push(orgId);
-        }
-      }
-      if (authorizedOrgIds.length === 0) continue;
-
-      const claimed = await adminDb.runTransaction(async (tx) => {
+      const claimResult = await adminDb.runTransaction(async (tx) => {
         const fresh = await tx.get(docSnap.ref);
-        if (!fresh.exists) return [] as string[];
+        if (!fresh.exists) return { orgIds: [] as string[], primaryPerms: [] as string[] };
         const d = fresh.data() || {};
-        if (d.status !== 'Pending' || d.revoked === true) return [] as string[];
-        if (typeof d.expiresAt === 'number' && d.expiresAt < Date.now()) return [] as string[];
-        if ((d.email || '').toLowerCase().trim() !== caller.email) return [] as string[];
+        if (d.status !== 'Pending' || d.revoked === true) {
+          return { orgIds: [] as string[], primaryPerms: [] as string[] };
+        }
+        if (typeof d.expiresAt === 'number' && d.expiresAt < Date.now()) {
+          return { orgIds: [] as string[], primaryPerms: [] as string[] };
+        }
+        if ((d.email || '').toLowerCase().trim() !== caller.email) {
+          return { orgIds: [] as string[], primaryPerms: [] as string[] };
+        }
+
+        const candidateOrgIds: string[] = Array.isArray(d.organizationIds)
+          ? d.organizationIds
+          : d.organizationId
+          ? [d.organizationId]
+          : [];
+        const allPerms = candidateOrgIds.flatMap((oid) =>
+          Array.isArray(d.orgPermissions?.[oid])
+            ? (d.orgPermissions[oid] as string[])
+            : Array.isArray(d.permissions)
+            ? (d.permissions as string[])
+            : []
+        );
+
+        // Re-check privileged MFA requirements inside transaction against fresh permissions (prevents TOCTOU)
+        if (isPrivilegedGrant(allPerms)) {
+          if (mfaCounts.totalFactors === 0) {
+            throw new Error(
+              'MFA_ENROLLMENT_REQUIRED: Enable 2-Step Verification in Account Settings before accepting privileged workspace access.'
+            );
+          }
+          if (!hasValidStepUp) {
+            throw new Error(
+              'MFA_STEP_UP_REQUIRED: Complete 2-Step Verification to accept privileged workspace access.'
+            );
+          }
+        }
+
+        // Verify inviter authority inside the transaction using authoritative org & members/{inviterUid} docs
+        const inviterUid = String(d.invitedByUid || d.ownerId || '');
+        const orgSnaps = await Promise.all(
+          candidateOrgIds.map((oid) => tx.get(adminDb.collection('organizations').doc(oid)))
+        );
+        const inviterMemberSnaps = inviterUid
+          ? await Promise.all(
+              candidateOrgIds.map((oid) =>
+                tx.get(adminDb.collection('organizations').doc(oid).collection('members').doc(inviterUid))
+              )
+            )
+          : [];
+
+        const authorizedOrgIds: string[] = [];
+        for (let i = 0; i < candidateOrgIds.length; i++) {
+          const oid = candidateOrgIds[i];
+          const orgSnap = orgSnaps[i];
+          if (!orgSnap.exists) continue;
+          const orgData = orgSnap.data() || {};
+          let inviterAuthorized = Boolean(inviterUid && orgData.ownerId === inviterUid);
+          if (!inviterAuthorized && inviterMemberSnaps[i]?.exists) {
+            const imd = inviterMemberSnaps[i].data() || {};
+            const imPerms: string[] = Array.isArray(imd.permissions) ? imd.permissions : [];
+            if (imd.status === 'Active' && (imPerms.includes('*') || imPerms.includes(ORG_ADMIN_PERMISSION))) {
+              inviterAuthorized = true;
+            }
+          }
+          if (inviterAuthorized) {
+            authorizedOrgIds.push(oid);
+          }
+        }
+        if (authorizedOrgIds.length === 0) {
+          return { orgIds: [] as string[], primaryPerms: [] as string[] };
+        }
 
         tx.update(docSnap.ref, {
           status: 'Active',
           memberUid: caller.uid,
           organizationIds: authorizedOrgIds,
           organizationId: authorizedOrgIds[0],
+          inviteTokenHash: FieldValue.delete(),
           expireAt: FieldValue.delete(),
           activatedAt: FieldValue.serverTimestamp(),
           acceptedAt: FieldValue.serverTimestamp(),
         });
 
-        const permKey = `memberPermissions.${caller.email.replace(/\./g, '__DOT__')}`;
+        const permKey = `memberPermissions.${escapeEmailFieldKey(caller.email)}`;
         for (const orgId of authorizedOrgIds) {
           const orgRef = adminDb.collection('organizations').doc(orgId);
           const orgPerms = Array.isArray(d.orgPermissions?.[orgId])
@@ -1353,18 +1643,29 @@ export async function acceptPendingInvitations(
             { merge: true }
           );
         }
-        return authorizedOrgIds;
+
+        const primaryPerms: string[] = Array.isArray(d.orgPermissions?.[authorizedOrgIds[0]])
+          ? d.orgPermissions[authorizedOrgIds[0]]
+          : Array.isArray(d.permissions)
+          ? d.permissions
+          : [];
+        return { orgIds: authorizedOrgIds, primaryPerms };
       });
 
-      if (claimed.length > 0) {
+      if (claimResult.orgIds.length > 0) {
         if (firstPerms.length === 0) {
-          firstPerms = Array.isArray(preData.orgPermissions?.[claimed[0]])
-            ? preData.orgPermissions[claimed[0]]
-            : Array.isArray(preData.permissions)
-            ? preData.permissions
-            : [];
+          firstPerms = claimResult.primaryPerms;
         }
-        joinedOrgIds.push(...claimed);
+        joinedOrgIds.push(...claimResult.orgIds);
+        await writeTeamAuditLog(claimResult.orgIds, {
+          action: 'team.accept_pending_invite',
+          actorUid: caller.uid,
+          actorEmail: caller.email,
+          targetEmail: caller.email,
+          targetUid: caller.uid,
+          memberId: docSnap.id,
+          details: { orgIds: claimResult.orgIds, primaryPerms: claimResult.primaryPerms },
+        });
       }
     }
 
@@ -1402,8 +1703,11 @@ export async function checkAndClaimInvitations(idToken: string) {
       .limit(10)
       .get();
 
+    const nowMs = Date.now();
     const pendingOrgIds = snap.docs.flatMap((d) => {
       const data = d.data();
+      if (data.revoked === true) return [];
+      if (typeof data.expiresAt === 'number' && data.expiresAt < nowMs) return [];
       return Array.isArray(data.organizationIds)
         ? data.organizationIds
         : data.organizationId

@@ -305,6 +305,13 @@ export async function syncStalwartUserPrincipal(params: {
       }
     }
   }
+  if (params.isCatchAllTarget) {
+    aliasesMap[String(aliasIdx++)] = {
+      name: '',
+      domainId,
+      enable: !params.disabled,
+    };
+  }
 
   // Fail closed on create if a Stalwart principal already exists for this address
   // unless it matches this tenant's expectedPrincipalId (idempotent retry).
@@ -359,10 +366,9 @@ export async function syncStalwartUserPrincipal(params: {
   const updateFields: Record<string, unknown> = {
     description: params.displayName || existingAcc.description || localPart,
     aliases: aliasesMap,
+    enable: !params.disabled,
   };
-  if (params.disabled) {
-    updateFields.credentials = {};
-  } else if (params.plainPassword) {
+  if (!params.disabled && params.plainPassword) {
     updateFields.credentials = {
       '0': {
         '@type': 'Password',
@@ -404,7 +410,9 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
   if (!localPart || !domainPart) return;
 
   const domainId = await ensureStalwartDomainId(domainPart);
-  if (!domainId) return;
+  if (!domainId) {
+    throw new Error(`Could not resolve mail domain "${domainPart}" on provider.`);
+  }
 
   const mlResponses = await callStalwartJmap([
     ['x:MailingList/get', { accountId: 'b', ids: null }, 'mlList'],
@@ -431,7 +439,7 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
   const recipientsMap: Record<string, boolean> = Object.fromEntries(recipientsEntries);
 
   if (!existingMl) {
-    await callStalwartJmap([
+    const createRes = await callStalwartJmap([
       [
         'x:MailingList/set',
         {
@@ -448,8 +456,16 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
         'createSharedMl',
       ],
     ]);
+    const setResp = createRes.find((r) => r[0] === 'x:MailingList/set' && r[2] === 'createSharedMl')?.[1];
+    if (setResp?.notCreated?.ml0 || !setResp?.created?.ml0) {
+      const errDesc =
+        setResp?.notCreated?.ml0?.description ||
+        setResp?.notCreated?.ml0?.type ||
+        'Provider rejected shared mailbox creation.';
+      throw new Error(String(errDesc));
+    }
   } else {
-    await callStalwartJmap([
+    const updRes = await callStalwartJmap([
       [
         'x:MailingList/set',
         {
@@ -464,6 +480,14 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
         'updSharedMl',
       ],
     ]);
+    const updResp = updRes.find((r) => r[0] === 'x:MailingList/set' && r[2] === 'updSharedMl')?.[1];
+    if (updResp?.notUpdated?.[existingMl.id]) {
+      const errDesc =
+        updResp.notUpdated[existingMl.id]?.description ||
+        updResp.notUpdated[existingMl.id]?.type ||
+        'Provider rejected shared mailbox update.';
+      throw new Error(String(errDesc));
+    }
   }
 }
 
@@ -916,12 +940,8 @@ export async function isEmailAddressTakenInOrg(
   for (const doc of usersSnap.docs) {
     if (excludeUserId && doc.id === excludeUserId) continue;
     const d = doc.data();
-    // Skip permanently expired deleted accounts
-    if (d.status === 'deleted' && d.recoverableUntil) {
-      if (new Date(d.recoverableUntil).getTime() <= Date.now()) {
-        continue;
-      }
-    }
+    // Treat any existing mailUsers document (including soft-deleted/expired-but-unpurged
+    // or legal-hold accounts) as taken until actually purged from Firestore & Stalwart.
     if ((d.primaryEmail || '').toLowerCase() === normalized) {
       return `Address "${normalized}" is already assigned as a primary email account.`;
     }

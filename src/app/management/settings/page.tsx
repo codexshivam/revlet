@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import dynamic from "next/dynamic"
 import { useRouter } from "next/navigation"
 import { DashboardShell } from "@/components/layout/dashboard-shell"
@@ -15,16 +15,15 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Loader2, LogOut, Info, Download, Trash2 } from "lucide-react"
-import { exportPersonalAccountData, deletePersonalAccount } from "@/app/actions/account-privacy"
+import { exportPersonalAccountData, deletePersonalAccount, syncAccountProfile } from "@/app/actions/account-privacy"
 import { useUser, useAuth, useFirestore } from "@/firebase"
 import {
   updatePassword,
   updateProfile,
-  signOut,
   EmailAuthProvider,
   reauthenticateWithCredential,
-  verifyBeforeUpdateEmail,
 } from "firebase/auth"
+import { signOutSession } from "@/lib/session-signout"
 import { doc, setDoc } from "firebase/firestore"
 import { toast } from "@/hooks/use-toast"
 import {
@@ -107,7 +106,7 @@ export default function SettingsPage() {
         title: "Account deleted",
         description: "Your personal account and profile data have been permanently erased.",
       })
-      await signOut(auth).catch(() => {})
+      await signOutSession(auth).catch(() => {})
       router.replace("/login")
     } catch (err: any) {
       toast({
@@ -120,11 +119,13 @@ export default function SettingsPage() {
     }
   }
 
+  const nameInitializedRef = useRef(false)
   useEffect(() => {
-    if (user?.displayName && !name) {
+    if (!nameInitializedRef.current && user?.displayName) {
       setName(user.displayName)
+      nameInitializedRef.current = true
     }
-  }, [user?.displayName, name])
+  }, [user?.displayName])
 
   // Email state
   const [newEmail, setNewEmail] = useState("")
@@ -165,6 +166,13 @@ export default function SettingsPage() {
           },
           { merge: true }
         )
+      }
+
+      try {
+        const freshToken = await user.getIdToken(true)
+        await syncAccountProfile(freshToken, { displayName: name.trim() })
+      } catch {
+        // Non-blocking org ownerName sync
       }
 
       toast({
@@ -257,12 +265,23 @@ export default function SettingsPage() {
     }
   }
 
-  const handleUpdatePassword = async () => {
+  const [passwordStepUpOpen, setPasswordStepUpOpen] = useState(false)
+
+  const handleUpdatePassword = async (stepUpToken?: string) => {
     if (!user || !currentPassword || !newPassword || !confirmPassword) {
       toast({
         variant: "destructive",
         title: "Incomplete form",
         description: "Please fill in all password fields.",
+      })
+      return
+    }
+
+    if (!user.email) {
+      toast({
+        variant: "destructive",
+        title: "Password update unavailable",
+        description: "This account does not have an email/password credential attached.",
       })
       return
     }
@@ -287,7 +306,20 @@ export default function SettingsPage() {
 
     setIsUpdatingPassword(true)
     try {
-      const credential = EmailAuthProvider.credential(user.email!, currentPassword)
+      // Require Step-Up MFA before changing password whenever MFA is enrolled
+      if (!stepUpToken) {
+        const token = await user.getIdToken()
+        const mfaRes = await fetch("/api/auth/mfa", {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+        if (mfaRes?.ok && mfaRes.hasEnrolledMfa) {
+          setPasswordStepUpOpen(true)
+          return
+        }
+      }
+
+      const credential = EmailAuthProvider.credential(user.email, currentPassword)
       await reauthenticateWithCredential(user, credential)
 
       await updatePassword(user, newPassword)
@@ -336,13 +368,7 @@ export default function SettingsPage() {
   const handleLogout = async () => {
     setIsLoggingOut(true)
     try {
-      // Clear server-side MFA session cookie + workspace cookies alongside Firebase sign-out
-      await fetch("/api/auth/mfa", { method: "DELETE" }).catch(() => {})
-      if (typeof document !== "undefined") {
-        document.cookie = "revlet_session_hint=; path=/; max-age=0; samesite=lax"
-        document.cookie = "revlet_last_org=; path=/; max-age=0; samesite=lax"
-      }
-      await signOut(auth)
+      await signOutSession(auth)
       toast({
         title: "Signed out",
         description: "You have been signed out of your account.",
@@ -555,7 +581,7 @@ export default function SettingsPage() {
 
             <div className="pt-1 flex justify-start">
               <Button
-                onClick={handleUpdatePassword}
+                onClick={() => void handleUpdatePassword()}
                 disabled={
                   isUpdatingPassword ||
                   !currentPassword ||
@@ -583,7 +609,7 @@ export default function SettingsPage() {
               Data &amp; Privacy
             </CardTitle>
             <CardDescription className="text-xs text-slate-500">
-              Download a machine-readable copy of your personal account data or permanently erase your account. Organization-owned records require ownership transfer or organization deletion first.
+              Download a machine-readable copy of your personal account data or permanently erase your account. Delete any organizations you own from Account Home first.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -677,6 +703,15 @@ export default function SettingsPage() {
         }}
       />
 
+      <StepUpMfaDialog
+        open={passwordStepUpOpen}
+        onOpenChange={setPasswordStepUpOpen}
+        actionLabel="change your account password"
+        onVerified={(token) => {
+          void handleUpdatePassword(token)
+        }}
+      />
+
       <AlertDialog open={isDeleteAccountOpen} onOpenChange={setIsDeleteAccountOpen}>
         <AlertDialogContent className="bg-white border border-slate-200 rounded-xl max-w-md">
           <AlertDialogHeader>
@@ -686,7 +721,7 @@ export default function SettingsPage() {
             <AlertDialogDescription asChild>
               <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
                 <p>
-                  This permanently erases your personal Revlet profile, MFA factors, and memberships in shared workspaces. If you still own any organization, delete or transfer it first.
+                  This permanently erases your personal Revlet profile, MFA factors, and memberships in shared workspaces. If you still own any organization, delete it from Account Home first.
                 </p>
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium text-slate-700">

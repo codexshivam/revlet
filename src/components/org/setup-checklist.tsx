@@ -29,7 +29,7 @@ export function SetupChecklist() {
   const hasDomain = Boolean(activeOrg.domain)
   const hasDns = Boolean(activeOrg.cloudflareZoneId || activeOrg.dnsRequested)
   const hasMail = Boolean(activeOrg.mailServiceActive)
-  const hasTeam = Array.isArray(activeOrg.memberEmails) && activeOrg.memberEmails.length > 0
+  const hasTeam = Array.isArray(activeOrg.memberEmails) && activeOrg.memberEmails.length > 1
 
   const steps = [
     {

@@ -452,8 +452,13 @@ export default function EmailServiceAdminPage() {
       isCreateUserOpen ||
       Boolean(editingUser) ||
       Boolean(passwordTargetUser) ||
+      Boolean(mfaResetTargetUser) ||
       Boolean(aliasTargetUser) ||
       Boolean(deletingUser) ||
+      Boolean(createdMailboxHandoff) ||
+      Boolean(credentialStepUp) ||
+      Boolean(deactivationChallengeOrg) ||
+      Boolean(pendingSecurityPolicy) ||
       isCreateGroupOpen ||
       Boolean(editingGroup) ||
       Boolean(membersTargetGroup) ||
@@ -468,8 +473,13 @@ export default function EmailServiceAdminPage() {
     isCreateUserOpen,
     editingUser,
     passwordTargetUser,
+    mfaResetTargetUser,
     aliasTargetUser,
     deletingUser,
+    createdMailboxHandoff,
+    credentialStepUp,
+    deactivationChallengeOrg,
+    pendingSecurityPolicy,
     isCreateGroupOpen,
     editingGroup,
     membersTargetGroup,
@@ -478,7 +488,7 @@ export default function EmailServiceAdminPage() {
     isBulkImportOpen,
   ])
 
-  // Reset directory and DNS state immediately when switching organizations so stale or empty states never flash
+  // Reset directory, dialogs, handoff secrets, and DNS state immediately when switching organizations
   useEffect(() => {
     if (!selectedOrgId) return
     loadRequestSeqRef.current += 1
@@ -489,6 +499,27 @@ export default function EmailServiceAdminPage() {
     setMailPurgeScheduledAt(null)
     setSelectedUserOu("ALL")
     setSelectedGroupOu("ALL")
+    setUserSearchQuery("")
+    setGroupSearchQuery("")
+    setSuspendedSearchQuery("")
+    setCatchAllSyncStatus("active")
+    setIsOuModalOpen(false)
+    setIsCreateUserOpen(false)
+    setEditingUser(null)
+    setPasswordTargetUser(null)
+    setMfaResetTargetUser(null)
+    setAliasTargetUser(null)
+    setDeletingUser(null)
+    setCreatedMailboxHandoff(null)
+    setCredentialStepUp(null)
+    setDeactivationChallengeOrg(null)
+    setPendingSecurityPolicy(null)
+    setIsCreateGroupOpen(false)
+    setEditingGroup(null)
+    setMembersTargetGroup(null)
+    setDeletingGroup(null)
+    setIsDeactivateConfirmOpen(false)
+    setIsBulkImportOpen(false)
     setHasLoadedDirectory(false)
     setIsLoadingDirectory(true)
     setIsLoadingQuota(true)
@@ -801,10 +832,18 @@ export default function EmailServiceAdminPage() {
     }
   }, [authLoading, isLoadingOrgs, loadAllMailData])
 
-  const copyToClipboard = (value: string, key: string) => {
-    navigator.clipboard.writeText(value)
-    setCopiedKey(key)
-    setTimeout(() => setCopiedKey(null), 1800)
+  const copyToClipboard = async (value: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedKey(key)
+      setTimeout(() => setCopiedKey(null), 1800)
+    } catch {
+      toast({
+        variant: "destructive",
+        title: "Copy failed",
+        description: "Clipboard access was denied. Please select and copy the text manually.",
+      })
+    }
   }
 
   // Service activation / deactivation / DNS sync
@@ -909,14 +948,17 @@ export default function EmailServiceAdminPage() {
   // Catch-all handlers
   const handleCatchAllTargetChange = async (nextUserId: string | null) => {
     if (!user || !selectedOrgId) return
+    const targetOrgId = selectedOrgId
     setIsUpdatingCatchAll(true)
     try {
       const idToken = await user.getIdToken()
-      const res = await updateMailCatchAll(idToken, selectedOrgId, nextUserId)
+      const res = await updateMailCatchAll(idToken, targetOrgId, nextUserId)
+      if (lifecycleOrgRef.current !== targetOrgId) return
       if (!res.success) throw new Error(res.error)
 
       setCatchAllUserId(res.data?.catchAllUserId ?? null)
       setCatchAllEmail(res.data?.catchAllEmail ?? null)
+      setCatchAllSyncStatus("active")
       toast({
         title: nextUserId ? "Catch-all routing updated" : "Catch-all routing disabled",
         description: nextUserId
@@ -924,6 +966,7 @@ export default function EmailServiceAdminPage() {
           : `Unmatched mail to @${selectedOrg?.domain} will be rejected.`,
       })
     } catch (err: any) {
+      if (lifecycleOrgRef.current !== targetOrgId) return
       setCatchAllSyncStatus('failed')
       toast({
         variant: "destructive",
@@ -2164,89 +2207,91 @@ export default function EmailServiceAdminPage() {
                             {u.orgUnitPath}
                           </span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setAliasTargetUser(u)
-                              setNewAliasPrefix("")
-                              setEditingAliasOriginal(null)
-                              setEditingAliasPrefix("")
-                            }}
-                            className="h-8 px-2.5 text-xs font-medium border-slate-200 text-slate-700 rounded-lg"
-                          >
-                            <AtSign className="w-3.5 h-3.5 mr-1 text-slate-500" strokeWidth={1.5} />
-                            Aliases ({(u.aliases || []).length})
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setPasswordTargetUser(u)
-                              setNewPasswordValue("")
-                            }}
-                            className="h-8 px-2.5 text-xs font-medium border-slate-200 text-slate-700 rounded-lg"
-                          >
-                            <KeyRound className="w-3.5 h-3.5 mr-1 text-slate-500" strokeWidth={1.5} />
-                            Reset Password
-                          </Button>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="outline"
-                                size="icon"
-                                aria-label="More account actions"
-                                className="h-8 w-8 ml-auto border-slate-200 text-slate-600 rounded-lg"
-                              >
-                                <MoreVertical className="w-4 h-4" strokeWidth={1.5} />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                              align="end"
-                              className="w-52 bg-white border border-slate-200 shadow-md rounded-xl p-1"
+                        {canManageMailService && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setAliasTargetUser(u)
+                                setNewAliasPrefix("")
+                                setEditingAliasOriginal(null)
+                                setEditingAliasPrefix("")
+                              }}
+                              className="h-8 px-2.5 text-xs font-medium border-slate-200 text-slate-700 rounded-lg"
                             >
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  setEditingUser(u)
-                                  setEditUserForm({
-                                    firstName: u.firstName,
-                                    lastName: u.lastName,
-                                    orgUnitPath: u.orgUnitPath || "/",
-                                  })
-                                }}
-                                className="gap-2 py-2 text-xs cursor-pointer rounded-md"
+                              <AtSign className="w-3.5 h-3.5 mr-1 text-slate-500" strokeWidth={1.5} />
+                              Aliases ({(u.aliases || []).length})
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setPasswordTargetUser(u)
+                                setNewPasswordValue("")
+                              }}
+                              className="h-8 px-2.5 text-xs font-medium border-slate-200 text-slate-700 rounded-lg"
+                            >
+                              <KeyRound className="w-3.5 h-3.5 mr-1 text-slate-500" strokeWidth={1.5} />
+                              Reset Password
+                            </Button>
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  variant="outline"
+                                  size="icon"
+                                  aria-label="More account actions"
+                                  className="h-8 w-8 ml-auto border-slate-200 text-slate-600 rounded-lg"
+                                >
+                                  <MoreVertical className="w-4 h-4" strokeWidth={1.5} />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent
+                                align="end"
+                                className="w-52 bg-white border border-slate-200 shadow-md rounded-xl p-1"
                               >
-                                <UserPen className="w-4 h-4 text-slate-400" strokeWidth={1.5} />
-                                <span>Update Account Name</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => setMfaResetTargetUser(u)}
-                                className="gap-2 py-2 text-xs cursor-pointer rounded-md"
-                              >
-                                <ShieldOff className="w-4 h-4 text-slate-400" strokeWidth={1.5} />
-                                <span>Remove MFA Settings</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onSelect={() => handleSuspendOrReactivateUser(u, true)}
-                                className="gap-2 py-2 text-xs text-amber-700 cursor-pointer rounded-md"
-                              >
-                                <Ban className="w-4 h-4" strokeWidth={1.5} />
-                                <span>Suspend Account</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => setDeletingUser(u)}
-                                className="gap-2 py-2 text-xs text-destructive cursor-pointer rounded-md"
-                              >
-                                <Trash2 className="w-4 h-4" strokeWidth={1.5} />
-                                <span>Delete Email Account</span>
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
+                                <DropdownMenuItem
+                                  onSelect={() => {
+                                    setEditingUser(u)
+                                    setEditUserForm({
+                                      firstName: u.firstName,
+                                      lastName: u.lastName,
+                                      orgUnitPath: u.orgUnitPath || "/",
+                                    })
+                                  }}
+                                  className="gap-2 py-2 text-xs cursor-pointer rounded-md"
+                                >
+                                  <UserPen className="w-4 h-4 text-slate-400" strokeWidth={1.5} />
+                                  <span>Update Account Name</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onSelect={() => setMfaResetTargetUser(u)}
+                                  className="gap-2 py-2 text-xs cursor-pointer rounded-md"
+                                >
+                                  <ShieldOff className="w-4 h-4 text-slate-400" strokeWidth={1.5} />
+                                  <span>Remove MFA Settings</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  onSelect={() => handleSuspendOrReactivateUser(u, true)}
+                                  className="gap-2 py-2 text-xs text-amber-700 cursor-pointer rounded-md"
+                                >
+                                  <Ban className="w-4 h-4" strokeWidth={1.5} />
+                                  <span>Suspend Account</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onSelect={() => setDeletingUser(u)}
+                                  className="gap-2 py-2 text-xs text-destructive cursor-pointer rounded-md"
+                                >
+                                  <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                                  <span>Delete Email Account</span>
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -3497,11 +3542,26 @@ export default function EmailServiceAdminPage() {
                       variant="ghost"
                       size="sm"
                       onClick={() => {
-                        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*"
-                        const bytes = new Uint8Array(14)
+                        const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+                        const lower = "abcdefghijkmnopqrstuvwxyz"
+                        const digits = "23456789"
+                        const symbols = "!@#$%^&*"
+                        const all = upper + lower + digits + symbols
+                        const bytes = new Uint8Array(16)
                         crypto.getRandomValues(bytes)
-                        const generated = Array.from(bytes, (b) => chars[b % chars.length]).join("")
-                        setNewPasswordValue(generated)
+                        const required = [
+                          upper[bytes[0] % upper.length],
+                          lower[bytes[1] % lower.length],
+                          digits[bytes[2] % digits.length],
+                          symbols[bytes[3] % symbols.length],
+                        ]
+                        const rest = Array.from(bytes.slice(4), (b) => all[b % all.length])
+                        const pool = [...required, ...rest]
+                        for (let i = pool.length - 1; i > 0; i--) {
+                          const j = bytes[i % bytes.length] % (i + 1)
+                          ;[pool[i], pool[j]] = [pool[j], pool[i]]
+                        }
+                        setNewPasswordValue(pool.join(""))
                         setShowResetPassword(true)
                       }}
                       className="h-6 px-2 text-[11px] text-slate-600 hover:text-slate-900 gap-1"
@@ -4378,6 +4438,12 @@ export default function EmailServiceAdminPage() {
                 </div>
               )}
 
+              {parsedBulkRows.length > 200 && (
+                <p className="text-xs font-medium text-rose-700">
+                  Bulk import is limited to 200 accounts per batch ({parsedBulkRows.length} rows detected). Split your CSV into smaller batches.
+                </p>
+              )}
+
               <DialogFooter className="pt-2 gap-2">
                 <Button
                   type="button"
@@ -4389,7 +4455,7 @@ export default function EmailServiceAdminPage() {
                 </Button>
                 <Button
                   type="submit"
-                  disabled={isBulkImporting || parsedBulkRows.length === 0}
+                  disabled={isBulkImporting || parsedBulkRows.length === 0 || parsedBulkRows.length > 200}
                   className="h-9 px-4 bg-primary hover:bg-primary/95 text-white text-xs font-medium rounded-lg"
                 >
                   {isBulkImporting && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}

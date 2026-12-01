@@ -40,10 +40,11 @@ export function encryptToken(token: string): EncryptedPayload {
   ciphertext += cipher.final('hex');
   const tag = cipher.getAuthTag().toString('hex');
 
-  // Format masked preview: cf_••••••89aB
-  const prefix = cleanToken.slice(0, 3);
-  const suffix = cleanToken.slice(-4);
-  const masked = `${prefix}••••••${suffix}`;
+  // Format masked preview safely without overlapping/exposing short tokens
+  const masked =
+    cleanToken.length <= 10
+      ? '••••••••••'
+      : `${cleanToken.slice(0, 3)}••••••${cleanToken.slice(-4)}`;
 
   return {
     ciphertext,

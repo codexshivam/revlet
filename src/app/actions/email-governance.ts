@@ -50,6 +50,61 @@ export interface TransportRuleRecord {
   createdAt: string;
 }
 
+const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+const ALLOWED_DLP_PATTERN_TYPES = new Set<DlpRuleRecord['patternType']>([
+  'ssn',
+  'credit_card',
+  'api_key',
+  'keyword',
+  'regex',
+]);
+const ALLOWED_DLP_ACTIONS = new Set<DlpRuleRecord['action']>([
+  'quarantine',
+  'block',
+  'warn_audit',
+]);
+const ALLOWED_TRANSPORT_RULE_TYPES = new Set<TransportRuleRecord['ruleType']>([
+  'append_disclaimer',
+  'moderate_external',
+  'sandbox_urls',
+  'block_attachment_ext',
+]);
+
+function assertSafeDocId(id: string, label: string): string {
+  const clean = String(id || '').trim();
+  if (!clean || !SAFE_DOC_ID_RE.test(clean)) {
+    throw new Error(`Invalid ${label} identifier.`);
+  }
+  return clean;
+}
+
+function validateSafeRegex(pattern: string): void {
+  if (pattern.length > 256) {
+    throw new Error('Regex pattern must be 256 characters or fewer.');
+  }
+  // Reject nested quantifiers / catastrophic backtracking constructs (ReDoS).
+  if (/(\([^)]*[+*][^)]*\))[+*{]|\(\?[^)]*[+*][^)]*\)[+*{]|(\.\*){2,}|(\.\+){2,}/.test(pattern)) {
+    throw new Error('Regex pattern contains unsafe nested quantifiers that could cause catastrophic backtracking.');
+  }
+  try {
+    new RegExp(pattern, 'i');
+  } catch (err: any) {
+    throw new Error(`Invalid regular expression: ${err?.message || 'syntax error'}`);
+  }
+}
+
+function validateSharedMailboxLocalPart(raw: string): string {
+  const clean = String(raw || '').trim().toLowerCase().replace(/@.*$/, '');
+  if (!clean || clean.length > 64) {
+    throw new Error('Shared mailbox local part must be 1–64 characters.');
+  }
+  if (!/^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/.test(clean) || clean.includes('..')) {
+    throw new Error('Shared mailbox local part must start/end with a letter or digit and cannot contain consecutive dots.');
+  }
+  return clean;
+}
+
 export interface QuarantineItemRecord {
   id: string;
   sender: string;
@@ -59,7 +114,7 @@ export interface QuarantineItemRecord {
   reason: 'SPAM' | 'DLP' | 'PHISHING' | 'ATTACHMENT_POLICY';
   matchedRule: string;
   score: number;
-  status: 'quarantined' | 'released' | 'deleted';
+  status: 'quarantined' | 'release_pending' | 'release_failed' | 'released' | 'deleted';
   receivedAt: string;
 }
 
@@ -105,10 +160,10 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
       canComplianceAdmin
         ? orgRef.collection('mailLegalHolds').orderBy('createdAt', 'desc').get()
         : Promise.resolve(null),
-      canSecurityAdmin
+      canSecurityAdmin || canComplianceAdmin
         ? orgRef.collection('mailDlpRules').orderBy('createdAt', 'desc').get()
         : Promise.resolve(null),
-      canEmailAdmin || canSecurityAdmin
+      canEmailAdmin || canSecurityAdmin || canComplianceAdmin
         ? orgRef.collection('mailTransportRules').orderBy('createdAt', 'desc').get()
         : Promise.resolve(null),
       canEmailAdmin || canSecurityAdmin
@@ -263,7 +318,6 @@ export async function createLegalHold(
   try {
     const auth = await verifyUserOrgAccess(idToken, orgId, undefined, [
       COMPLIANCE_ADMIN_PERMISSION,
-      'Email: Admin',
     ]);
     assertStepUpMfa(auth.uid, stepUpToken);
 
@@ -327,23 +381,29 @@ export async function releaseLegalHold(
     ]);
     assertStepUpMfa(auth.uid, stepUpToken);
 
-    await adminDb
+    const safeHoldId = assertSafeDocId(holdId, 'legal hold');
+    const holdRef = adminDb
       .collection('organizations')
       .doc(orgId)
       .collection('mailLegalHolds')
-      .doc(holdId)
-      .update({
-        status: 'released',
-        releasedBy: auth.email || auth.uid,
-        releasedAt: new Date().toISOString(),
-      });
+      .doc(safeHoldId);
+    const holdSnap = await holdRef.get();
+    if (!holdSnap.exists) {
+      throw new Error('Legal Hold not found.');
+    }
+
+    await holdRef.update({
+      status: 'released',
+      releasedBy: auth.email || auth.uid,
+      releasedAt: new Date().toISOString(),
+    });
 
     await logMailAuditEvent({
       orgId,
       actorUid: auth.uid,
       actorEmail: auth.email,
       action: 'LEGAL_HOLD_RELEASED',
-      target: holdId,
+      target: safeHoldId,
     });
 
     return { success: true };
@@ -491,10 +551,24 @@ export async function saveDlpRule(
     if (!nameRes.isValid || !nameRes.sanitized) throw new Error(nameRes.error || 'Rule name is required.');
     const name = nameRes.sanitized.slice(0, 100);
 
+    if (!ALLOWED_DLP_PATTERN_TYPES.has(input.patternType)) {
+      throw new Error('Invalid DLP pattern type.');
+    }
+    if (!ALLOWED_DLP_ACTIONS.has(input.action)) {
+      throw new Error('Invalid DLP action.');
+    }
+    const patternValue = String(input.patternValue || '').trim().slice(0, 500);
+    if ((input.patternType === 'keyword' || input.patternType === 'regex') && !patternValue) {
+      throw new Error('Pattern value is required for keyword and regex rules.');
+    }
+    if (input.patternType === 'regex') {
+      validateSafeRegex(patternValue);
+    }
+
     const record: Omit<DlpRuleRecord, 'id'> = {
       name,
       patternType: input.patternType,
-      patternValue: (input.patternValue || '').trim(),
+      patternValue,
       action: input.action,
       enabled: true,
       createdAt: new Date().toISOString(),
@@ -534,19 +608,25 @@ export async function deleteDlpRule(
     ]);
     assertStepUpMfa(auth.uid, stepUpToken);
 
-    await adminDb
+    const safeRuleId = assertSafeDocId(ruleId, 'DLP rule');
+    const ruleRef = adminDb
       .collection('organizations')
       .doc(orgId)
       .collection('mailDlpRules')
-      .doc(ruleId)
-      .delete();
+      .doc(safeRuleId);
+    const ruleSnap = await ruleRef.get();
+    if (!ruleSnap.exists) {
+      throw new Error('DLP rule not found.');
+    }
+
+    await ruleRef.delete();
 
     await logMailAuditEvent({
       orgId,
       actorUid: auth.uid,
       actorEmail: auth.email,
       action: 'DLP_RULE_DELETED',
-      target: ruleId,
+      target: safeRuleId,
     });
     return { success: true };
   } catch (err: any) {
@@ -576,10 +656,20 @@ export async function saveTransportRule(
     if (!nameRes.isValid || !nameRes.sanitized) throw new Error(nameRes.error || 'Rule name is required.');
     const name = nameRes.sanitized.slice(0, 100);
 
+    if (!ALLOWED_TRANSPORT_RULE_TYPES.has(input.ruleType)) {
+      throw new Error('Invalid transport rule type.');
+    }
+    // Strip HTML tags from transport config values (e.g. disclaimers) so raw scripts cannot be injected.
+    const rawConfig = String(input.configValue || '').trim().slice(0, 1000);
+    const cleanConfig =
+      input.ruleType === 'append_disclaimer'
+        ? rawConfig.replace(/[<>]/g, '')
+        : rawConfig;
+
     const record: Omit<TransportRuleRecord, 'id'> = {
       name,
       ruleType: input.ruleType,
-      configValue: (input.configValue || '').trim(),
+      configValue: cleanConfig,
       enabled: true,
       createdAt: new Date().toISOString(),
     };
@@ -615,22 +705,29 @@ export async function deleteTransportRule(
     const auth = await verifyUserOrgAccess(idToken, orgId, undefined, [
       COMPLIANCE_ADMIN_PERMISSION,
       SECURITY_ADMIN_PERMISSION,
+      'Email: Admin',
     ]);
     assertStepUpMfa(auth.uid, stepUpToken);
 
-    await adminDb
+    const safeRuleId = assertSafeDocId(ruleId, 'transport rule');
+    const ruleRef = adminDb
       .collection('organizations')
       .doc(orgId)
       .collection('mailTransportRules')
-      .doc(ruleId)
-      .delete();
+      .doc(safeRuleId);
+    const ruleSnap = await ruleRef.get();
+    if (!ruleSnap.exists) {
+      throw new Error('Transport rule not found.');
+    }
+
+    await ruleRef.delete();
 
     await logMailAuditEvent({
       orgId,
       actorUid: auth.uid,
       actorEmail: auth.email,
       action: 'TRANSPORT_RULE_DELETED',
-      target: ruleId,
+      target: safeRuleId,
     });
     return { success: true };
   } catch (err: any) {
@@ -656,22 +753,23 @@ export async function resolveQuarantineItem(
     ]);
     assertStepUpMfa(auth.uid, stepUpToken);
 
+    if (decision !== 'released' && decision !== 'deleted') {
+      return { success: false, error: 'Invalid quarantine decision.' };
+    }
+    const safeItemId = assertSafeDocId(itemId, 'quarantine item');
     const itemRef = adminDb
       .collection('organizations')
       .doc(orgId)
       .collection('mailQuarantine')
-      .doc(itemId);
-    const itemSnap = await itemRef.get();
-    if (!itemSnap.exists) {
-      return { success: false, error: 'Quarantine item not found.' };
-    }
-    const itemData = itemSnap.data() || {};
+      .doc(safeItemId);
+
+    let auditSubject = '';
 
     if (decision === 'released') {
       const boundDomain = await assertActiveMailDomainBinding(orgId, auth.orgData);
 
-      // Atomically claim release_pending inside a transaction so concurrent release
-      // clicks cannot submit duplicate messages.
+      // Atomically claim release_pending inside a transaction and return all fields
+      // from the transactional snapshot so stale pre-reads are never used.
       const claimResult = await adminDb.runTransaction(async (tx) => {
         const freshSnap = await tx.get(itemRef);
         if (!freshSnap.exists) {
@@ -721,13 +819,33 @@ export async function resolveQuarantineItem(
           };
         }
 
+        const toList: string[] = fd.to
+          .map((r: unknown) => String(r || '').toLowerCase().trim())
+          .filter((r: string) => r.includes('@'));
+        const ccList: string[] = Array.isArray(fd.cc)
+          ? fd.cc.map((r: unknown) => String(r || '').toLowerCase().trim()).filter((r: string) => r.includes('@'))
+          : [];
+        const bccList: string[] = Array.isArray(fd.bcc)
+          ? fd.bcc.map((r: unknown) => String(r || '').toLowerCase().trim()).filter((r: string) => r.includes('@'))
+          : [];
+
         tx.update(itemRef, {
           status: 'release_pending',
           releaseAttemptedBy: auth.email || auth.uid,
           releaseAttemptedAt: new Date().toISOString(),
           releaseError: FieldValue.delete(),
         });
-        return { outcome: 'claimed' as const, senderEmail, recipients };
+        return {
+          outcome: 'claimed' as const,
+          senderEmail,
+          recipients,
+          toList,
+          ccList,
+          bccList,
+          subject: String(fd.subject || '(Released Message)'),
+          bodyText: String(fd.bodyText || fd.snippet || ''),
+          bodyHtml: typeof fd.bodyHtml === 'string' && fd.bodyHtml.trim() ? fd.bodyHtml : '',
+        };
       });
 
       if (claimResult.outcome === 'missing') return { success: false, error: 'Quarantine item not found.' };
@@ -746,7 +864,8 @@ export async function resolveQuarantineItem(
         return { success: false, error: claimResult.error };
       }
 
-      const { senderEmail, recipients } = claimResult;
+      const { senderEmail, toList, ccList, bccList, subject, bodyText, bodyHtml } = claimResult;
+      auditSubject = subject;
 
       let deliveryError: string | null = null;
       try {
@@ -766,17 +885,6 @@ export async function resolveQuarantineItem(
             mbList[0];
           const sentMailboxId = sentMb?.id || 'e';
           const identityId = idList[0]?.id || 'b';
-          const bodyText = String(itemData.bodyText || itemData.snippet || '');
-          const bodyHtml = typeof itemData.bodyHtml === 'string' && itemData.bodyHtml.trim() ? itemData.bodyHtml : '';
-          const toList: string[] = Array.isArray(itemData.to)
-            ? itemData.to.map((r: unknown) => String(r || '').toLowerCase().trim()).filter((r: string) => r.includes('@'))
-            : [];
-          const ccList: string[] = Array.isArray(itemData.cc)
-            ? itemData.cc.map((r: unknown) => String(r || '').toLowerCase().trim()).filter((r: string) => r.includes('@'))
-            : [];
-          const bccList: string[] = Array.isArray(itemData.bcc)
-            ? itemData.bcc.map((r: unknown) => String(r || '').toLowerCase().trim()).filter((r: string) => r.includes('@'))
-            : [];
           const envelopeRcpts = Array.from(new Set([...toList, ...ccList, ...bccList]));
           const jmapRes = await callStalwartJmap([
             [
@@ -792,7 +900,7 @@ export async function resolveQuarantineItem(
                     ...(ccList.length > 0
                       ? { cc: ccList.map((email) => ({ name: email.split('@')[0], email })) }
                       : {}),
-                    subject: String(itemData.subject || '(Released Message)'),
+                    subject,
                     bodyValues: bodyHtml
                       ? { text: { value: bodyText }, html: { value: bodyHtml } }
                       : { text: { value: bodyText } },
@@ -853,7 +961,7 @@ export async function resolveQuarantineItem(
           actorUid: auth.uid,
           actorEmail: auth.email,
           action: 'QUARANTINE_RELEASE_FAILED',
-          target: itemData.subject ? `${itemId} (${itemData.subject})` : itemId,
+          target: auditSubject ? `${safeItemId} (${auditSubject})` : safeItemId,
           metadata: { error: deliveryError },
         });
         return { success: false, error: `Failed to release quarantined message: ${deliveryError}` };
@@ -866,11 +974,29 @@ export async function resolveQuarantineItem(
         releaseError: FieldValue.delete(),
       });
     } else {
-      await itemRef.update({
-        status: 'deleted',
-        resolvedBy: auth.email || auth.uid,
-        resolvedAt: new Date().toISOString(),
+      const deleteOutcome = await adminDb.runTransaction(async (tx) => {
+        const freshSnap = await tx.get(itemRef);
+        if (!freshSnap.exists) return { outcome: 'missing' as const };
+        const fd = freshSnap.data() || {};
+        if (fd.status === 'released') return { outcome: 'released' as const };
+        if (fd.status === 'release_pending') return { outcome: 'in_progress' as const };
+        tx.update(itemRef, {
+          status: 'deleted',
+          resolvedBy: auth.email || auth.uid,
+          resolvedAt: new Date().toISOString(),
+        });
+        return { outcome: 'deleted' as const, subject: String(fd.subject || '') };
       });
+      if (deleteOutcome.outcome === 'missing') {
+        return { success: false, error: 'Quarantine item not found.' };
+      }
+      if (deleteOutcome.outcome === 'released') {
+        return { success: false, error: 'Released quarantine items cannot be deleted.' };
+      }
+      if (deleteOutcome.outcome === 'in_progress') {
+        return { success: false, error: 'Cannot delete while a release attempt is in progress.' };
+      }
+      auditSubject = deleteOutcome.subject;
     }
 
     await logMailAuditEvent({
@@ -878,7 +1004,7 @@ export async function resolveQuarantineItem(
       actorUid: auth.uid,
       actorEmail: auth.email,
       action: decision === 'released' ? 'QUARANTINE_RELEASED' : 'QUARANTINE_DELETED',
-      target: itemData.subject ? `${itemId} (${itemData.subject})` : itemId,
+      target: auditSubject ? `${safeItemId} (${auditSubject})` : safeItemId,
     });
 
     return { success: true };
@@ -898,23 +1024,21 @@ export async function createSharedMailbox(
     displayName: string;
     localPart: string;
     delegates: SharedMailboxDelegate[];
-  }
+  },
+  stepUpToken?: string
 ) {
   try {
     const auth = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
+    assertStepUpMfa(auth.uid, stepUpToken);
     const orgData = auth.orgData;
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
 
     const dnRes = validateAndSanitizeInput(input.displayName || '', 'Display name');
     const displayName = (dnRes.sanitized || '').slice(0, 80);
-    const localPart = input.localPart
-      .trim()
-      .toLowerCase()
-      .replace(/@.*$/, '')
-      .replace(/[^a-z0-9._-]/g, '');
-    if (!displayName || !localPart) {
-      throw new Error('Display name and email local part are required.');
+    if (!displayName) {
+      throw new Error('Display name is required.');
     }
+    const localPart = validateSharedMailboxLocalPart(input.localPart);
 
     const email = `${localPart}@${domain}`;
     const conflict = await isEmailAddressTakenInOrg(orgId, email);
@@ -1005,11 +1129,12 @@ export async function updateSharedMailboxDelegates(
     assertStepUpMfa(auth.uid, stepUpToken);
     const orgDomain = await assertActiveMailDomainBinding(orgId, auth.orgData);
 
+    const safeMailboxId = assertSafeDocId(mailboxId, 'shared mailbox');
     const docRef = adminDb
       .collection('organizations')
       .doc(orgId)
       .collection('mailSharedMailboxes')
-      .doc(mailboxId);
+      .doc(safeMailboxId);
     const snap = await docRef.get();
     if (!snap.exists) {
       throw new Error('Shared mailbox not found.');
@@ -1095,11 +1220,12 @@ export async function deleteSharedMailbox(
     assertStepUpMfa(auth.uid, stepUpToken);
     await assertActiveMailDomainBinding(orgId, auth.orgData);
 
+    const safeMailboxId = assertSafeDocId(mailboxId, 'shared mailbox');
     const docRef = adminDb
       .collection('organizations')
       .doc(orgId)
       .collection('mailSharedMailboxes')
-      .doc(mailboxId);
+      .doc(safeMailboxId);
     const snap = await docRef.get();
     const mailboxEmail = snap.exists ? String(snap.data()?.email || '').toLowerCase().trim() : '';
 
@@ -1206,7 +1332,7 @@ export async function exportSiemAuditLogs(
 
 export async function getOrganizationSecurityPolicy(idToken: string, orgId: string) {
   try {
-    await verifyUserOrgAccess(idToken, orgId, SECURITY_ADMIN_PERMISSION);
+    await verifyUserOrgAccess(idToken, orgId, undefined, [SECURITY_ADMIN_PERMISSION]);
     const snap = await adminDb.collection('organizations').doc(orgId).get();
     if (!snap.exists) return { success: false, error: 'Organization not found.' };
     const data = snap.data() || {};
@@ -1226,7 +1352,7 @@ export async function setOrganizationEnforceMfa(
   stepUpToken?: string
 ) {
   try {
-    const { uid, email } = await verifyUserOrgAccess(idToken, orgId, SECURITY_ADMIN_PERMISSION);
+    const { uid, email } = await verifyUserOrgAccess(idToken, orgId, undefined, [SECURITY_ADMIN_PERMISSION]);
     await assertStepUpMfa(uid, stepUpToken);
     await adminDb.collection('organizations').doc(orgId).set(
       {

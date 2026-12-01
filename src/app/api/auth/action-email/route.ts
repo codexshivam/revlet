@@ -221,18 +221,26 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 2. Verify Primary Account Email
+    // 2. Verify Primary Account Email (always bound to verified token email, rate-limited per UID)
     if (type === 'verify_email') {
-      const targetEmail =
-        typeof body.email === 'string' && body.email.includes('@')
-          ? body.email.trim().toLowerCase()
-          : currentEmail;
+      const targetEmail = currentEmail;
       if (!targetEmail) {
         return NextResponse.json(
           { ok: false, error: 'Account email is required.' },
           { status: 400 }
         );
       }
+
+      const privRef = getPrivateMfaRef(decoded.uid);
+      const privSnap = await privRef.get();
+      const lastVerifySentAt = Number(privSnap.data()?.lastVerifyEmailSentAt || 0);
+      if (Date.now() - lastVerifySentAt < 60_000) {
+        return NextResponse.json(
+          { ok: false, error: 'Please wait at least 60 seconds before requesting another verification email.' },
+          { status: 429 }
+        );
+      }
+      await privRef.set({ lastVerifyEmailSentAt: Date.now() }, { merge: true });
 
       const rawLink = await adminAuth.generateEmailVerificationLink(targetEmail, {
         url: `${baseUrl}/account/home`,
@@ -259,7 +267,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         sendResult.sent
           ? { ok: true, sent: true }
-          : { ok: false, sent: false, error: 'Failed to dispatch password reset email.' },
+          : { ok: false, sent: false, error: 'Failed to dispatch verification email.' },
         { status: sendResult.sent ? 200 : 502 }
       );
     }

@@ -13,6 +13,96 @@ import { adminDb } from '@/firebase/admin';
 import { encryptToken } from '@/lib/security/encryption';
 import { FieldValue } from 'firebase-admin/firestore';
 
+const ALLOWED_RECORD_TYPES = new Set([
+  'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA', 'PTR', 'SPF', 'TLSA', 'HTTPS', 'SVCB', 'URI', 'LOC', 'NAPTR',
+]);
+const PROXIABLE_RECORD_TYPES = new Set(['A', 'AAAA', 'CNAME']);
+
+async function logDnsAuditEvent(params: {
+  orgId: string;
+  actorUid: string;
+  actorEmail?: string | null;
+  action: string;
+  zoneId?: string | null;
+  target: string;
+  metadata?: Record<string, unknown>;
+}) {
+  try {
+    await adminDb
+      .collection('organizations')
+      .doc(params.orgId)
+      .collection('dnsAuditLogs')
+      .add({
+        actorUid: params.actorUid,
+        actorEmail: params.actorEmail || null,
+        action: params.action,
+        zoneId: params.zoneId || null,
+        target: params.target,
+        metadata: params.metadata || {},
+        createdAt: new Date().toISOString(),
+        timestamp: FieldValue.serverTimestamp(),
+      });
+  } catch (err) {
+    console.warn('[DNS Audit] Failed to write audit log:', err);
+  }
+}
+
+function validateAndNormalizeDnsRecord(record: any): Record<string, any> {
+  const type = String(record?.type || '').toUpperCase().trim();
+  if (!ALLOWED_RECORD_TYPES.has(type)) {
+    throw new Error(`Unsupported DNS record type "${type || 'unknown'}".`);
+  }
+  const name = String(record?.name || '').trim();
+  if (!name || name.length > 255) {
+    throw new Error('DNS record name is required and must be 255 characters or fewer.');
+  }
+  const content = String(record?.content || '').trim();
+  if (!content && !(record?.data && typeof record.data === 'object')) {
+    throw new Error('DNS record content is required.');
+  }
+
+  let ttl = 1;
+  if (record?.ttl !== undefined && record?.ttl !== null && record?.ttl !== 'Auto' && record?.ttl !== '1' && record?.ttl !== 1) {
+    const parsedTtl = parseInt(String(record.ttl), 10);
+    if (Number.isNaN(parsedTtl) || parsedTtl < 60 || parsedTtl > 86400) {
+      throw new Error('TTL must be Auto (1) or between 60 and 86400 seconds.');
+    }
+    ttl = parsedTtl;
+  }
+
+  const proxied = PROXIABLE_RECORD_TYPES.has(type) ? Boolean(record?.proxied) : false;
+
+  const payload: Record<string, any> = {
+    type,
+    name,
+    ttl,
+    proxied,
+  };
+  if (record?.data && typeof record.data === 'object' && !Array.isArray(record.data)) {
+    payload.data = record.data;
+  } else {
+    payload.content = content;
+  }
+
+  if (type === 'MX' || type === 'SRV') {
+    const rawPrio = record?.priority;
+    const parsedPriority =
+      rawPrio === undefined || rawPrio === null || rawPrio === ''
+        ? 10
+        : parseInt(String(rawPrio), 10);
+    if (Number.isNaN(parsedPriority) || parsedPriority < 0 || parsedPriority > 65535) {
+      throw new Error('Priority must be an integer between 0 and 65535.');
+    }
+    payload.priority = parsedPriority;
+  }
+
+  if (typeof record?.comment === 'string' && record.comment.trim()) {
+    payload.comment = record.comment.trim().slice(0, 200);
+  }
+
+  return payload;
+}
+
 async function claimZoneBindingTransaction(params: {
   zoneId: string;
   orgId: string;
@@ -21,14 +111,25 @@ async function claimZoneBindingTransaction(params: {
   uid: string;
   accountId?: string;
   orgUpdate: Record<string, any>;
+  secretWrite?: Record<string, any>;
 }) {
   const bindingRef = adminDb.collection('system_zone_bindings').doc(params.zoneId);
   const orgRef = adminDb.collection('organizations').doc(params.orgId);
 
   await adminDb.runTransaction(async (tx) => {
-    const bindingSnap = await tx.get(bindingRef);
+    const [bindingSnap, orgSnap] = await Promise.all([tx.get(bindingRef), tx.get(orgRef)]);
     if (bindingSnap.exists && bindingSnap.data()?.orgId && bindingSnap.data()?.orgId !== params.orgId) {
       throw new Error('This Cloudflare zone is already bound to another Revlet organization.');
+    }
+
+    // Release any previous zone binding owned by this org if re-binding to a different zone
+    const prevZoneId = orgSnap.exists ? orgSnap.data()?.cloudflareZoneId : null;
+    if (prevZoneId && prevZoneId !== params.zoneId) {
+      const prevBindingRef = adminDb.collection('system_zone_bindings').doc(String(prevZoneId));
+      const prevBindingSnap = await tx.get(prevBindingRef);
+      if (prevBindingSnap.exists && prevBindingSnap.data()?.orgId === params.orgId) {
+        tx.delete(prevBindingRef);
+      }
     }
 
     tx.set(
@@ -45,6 +146,9 @@ async function claimZoneBindingTransaction(params: {
       { merge: true }
     );
     tx.update(orgRef, params.orgUpdate);
+    if (params.secretWrite) {
+      tx.set(orgRef.collection('secrets').doc('cloudflare'), params.secretWrite);
+    }
   });
 }
 
@@ -107,6 +211,7 @@ export async function listDNSRecords(idToken: string, orgId: string, zoneId: str
 
     return {
       success: true,
+      isComplete: page > totalPages,
       data: allRecords.map((r: any) => {
         const item: any = {
           id: r.id,
@@ -131,25 +236,23 @@ export async function createDNSRecord(idToken: string, orgId: string, zoneId: st
   if (!zoneId) return { success: false, error: 'No Zone ID provided' };
   try {
     const verified = await verifyUserOrgAccess(idToken, orgId, zoneId, ['DNS: Edit', 'DNS: Admin']);
-
-    const payload: any = {
-      type: record.type,
-      name: record.name,
-      content: record.content,
-      ttl: record.ttl === 'Auto' ? 1 : parseInt(String(record.ttl), 10),
-      proxied: !!record.proxied,
-    };
-
-    // Ensure priority is an integer for MX and SRV records
-    if (record.type === 'MX' || record.type === 'SRV') {
-      const parsedPriority = parseInt(String(record.priority ?? 10), 10);
-      payload.priority = isNaN(parsedPriority) ? 10 : parsedPriority;
-    }
+    const payload = validateAndNormalizeDnsRecord(record);
 
     const data = await cfFetch(`/zones/${zoneId}/dns_records`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }, verified.cfToken);
+
+    await logDnsAuditEvent({
+      orgId,
+      actorUid: verified.uid,
+      actorEmail: verified.email,
+      action: 'DNS_RECORD_CREATED',
+      zoneId,
+      target: `${payload.type} ${payload.name}`,
+      metadata: { recordId: data.result?.id, ttl: payload.ttl, proxied: payload.proxied },
+    });
+
     return { success: true, data: data.result };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to apply domain setting' };
@@ -194,24 +297,23 @@ export async function updateDNSRecord(
       }
     }
 
-    const payload: any = {
-      type: record.type,
-      name: record.name,
-      content: record.content,
-      ttl: record.ttl === 'Auto' ? 1 : parseInt(String(record.ttl), 10),
-      proxied: !!record.proxied,
-    };
-
-    // Ensure priority is an integer for MX and SRV records
-    if (record.type === 'MX' || record.type === 'SRV') {
-      const parsedPriority = parseInt(String(record.priority ?? 10), 10);
-      payload.priority = isNaN(parsedPriority) ? 10 : parsedPriority;
-    }
+    const payload = validateAndNormalizeDnsRecord(record);
 
     const data = await cfFetch(`/zones/${zoneId}/dns_records/${recordId}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }, verified.cfToken);
+
+    await logDnsAuditEvent({
+      orgId,
+      actorUid: verified.uid,
+      actorEmail: verified.email,
+      action: 'DNS_RECORD_UPDATED',
+      zoneId,
+      target: `${payload.type} ${payload.name}`,
+      metadata: { recordId, ttl: payload.ttl, proxied: payload.proxied },
+    });
+
     return { success: true, data: data.result };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to update domain setting' };
@@ -227,26 +329,60 @@ export async function deleteDNSRecord(idToken: string, orgId: string, zoneId: st
       method: 'DELETE',
     }, verified.cfToken);
 
+    await logDnsAuditEvent({
+      orgId,
+      actorUid: verified.uid,
+      actorEmail: verified.email,
+      action: 'DNS_RECORD_DELETED',
+      zoneId,
+      target: recordId,
+    });
+
     return { success: true, data: data.result };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to remove domain setting' };
   }
 }
 
-export async function createZone(idToken: string, orgId: string, domainName: string) {
+export async function createZone(
+  idToken: string,
+  orgId: string,
+  domainName: string,
+  stepUpToken?: string
+) {
   if (!domainName) return { success: false, error: 'No domain name provided' };
   try {
     const verified = await verifyUserOrgAccess(idToken, orgId, undefined, ['DNS: Admin']);
+    if (!verified.isOwner) {
+      return { success: false, error: 'Only organization owners can provision managed DNS zones.' };
+    }
+    assertStepUpMfa(verified.uid, stepUpToken);
+
+    if (verified.orgData?.dnsMode === 'byot' || verified.orgData?.cloudflareTokenAudit?.zoneId) {
+      return {
+        success: false,
+        error: 'Disconnect your existing Cloudflare BYOT token before activating managed DNS.',
+      };
+    }
+
     const targetDomain = verified.orgData?.domain?.toLowerCase()?.trim();
-    if (targetDomain && targetDomain !== domainName.toLowerCase().trim()) {
+    if (!targetDomain) {
+      throw new Error('Organization does not have a primary domain configured.');
+    }
+    if (targetDomain !== domainName.toLowerCase().trim()) {
       throw new Error(`Domain "${domainName}" does not match the active organization domain.`);
+    }
+
+    const platformToken = (process.env.CLOUDFLARE_DNS_TOKEN || '').trim();
+    if (!platformToken) {
+      throw new Error('Platform Cloudflare DNS token is not configured.');
     }
 
     // 1. Resolve Account ID from environment or Cloudflare API
     let accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
     if (!accountId) {
       try {
-        const accountsData = await cfFetch('/accounts', {}, verified.cfToken);
+        const accountsData = await cfFetch('/accounts', {}, platformToken);
         accountId = accountsData.result?.[0]?.id;
       } catch {
         // Scoped tokens might not have permission to list accounts directly
@@ -279,7 +415,7 @@ export async function createZone(idToken: string, orgId: string, domainName: str
       });
     };
 
-    const existingRes = await cfFetch(`/zones?name=${encodeURIComponent(cleanDomain)}`, {}, verified.cfToken);
+    const existingRes = await cfFetch(`/zones?name=${encodeURIComponent(cleanDomain)}`, {}, platformToken);
     const existingZone = Array.isArray(existingRes.result)
       ? existingRes.result.find((z: any) => z.name?.toLowerCase().trim() === cleanDomain)
       : null;
@@ -300,6 +436,14 @@ export async function createZone(idToken: string, orgId: string, domainName: str
 
       const ns = existingZone.name_servers || [];
       await persistManagedBinding(existingZone.id, ns);
+      await logDnsAuditEvent({
+        orgId,
+        actorUid: verified.uid,
+        actorEmail: verified.email,
+        action: 'DNS_ZONE_LINKED_MANAGED',
+        zoneId: existingZone.id,
+        target: cleanDomain,
+      });
       return {
         success: true,
         data: {
@@ -317,10 +461,18 @@ export async function createZone(idToken: string, orgId: string, domainName: str
         account: { id: accountId },
         type: 'full'
       }),
-    }, verified.cfToken);
+    }, platformToken);
 
     const createdNs = zoneData.result.name_servers || [];
     await persistManagedBinding(zoneData.result.id, createdNs);
+    await logDnsAuditEvent({
+      orgId,
+      actorUid: verified.uid,
+      actorEmail: verified.email,
+      action: 'DNS_ZONE_CREATED_MANAGED',
+      zoneId: zoneData.result.id,
+      target: cleanDomain,
+    });
 
     return {
       success: true,
@@ -400,10 +552,21 @@ export async function verifyAndConnectCloudflareToken(
       };
     }
 
+    // Step 2b: Verify the token actually has DNS Read permissions on this zone before persisting
+    try {
+      await cfFetch(`/zones/${matchedZone.id}/dns_records?per_page=1`, {}, cleanToken);
+    } catch {
+      return {
+        success: false,
+        error:
+          'This token can see the zone but lacks "Zone: DNS (Read/Edit)" permission. Update the token permissions in Cloudflare and try again.',
+      };
+    }
+
     // Step 3: Envelope Encryption using AES-256-GCM
     const encrypted = encryptToken(cleanToken);
 
-    // Step 4: Transactionally claim zone binding, store encrypted token in server-only secrets subcollection
+    // Step 4: Transactionally claim zone binding, release any prior binding, and store encrypted secret atomically
     const orgRef = adminDb.collection('organizations').doc(orgId);
     const verifiedAt = new Date().toISOString();
     const tokenAuditMeta = {
@@ -432,13 +595,22 @@ export async function verifyAndConnectCloudflareToken(
         dnsRequested: true,
         updatedAt: verifiedAt,
       },
+      secretWrite: {
+        ciphertext: encrypted.ciphertext,
+        iv: encrypted.iv,
+        tag: encrypted.tag,
+        ...tokenAuditMeta,
+      },
     });
 
-    await orgRef.collection('secrets').doc('cloudflare').set({
-      ciphertext: encrypted.ciphertext,
-      iv: encrypted.iv,
-      tag: encrypted.tag,
-      ...tokenAuditMeta,
+    await logDnsAuditEvent({
+      orgId,
+      actorUid: verified.uid,
+      actorEmail: verified.email,
+      action: 'DNS_BYOT_TOKEN_CONNECTED',
+      zoneId: matchedZone.id,
+      target: matchedZone.name || domain,
+      metadata: { masked: encrypted.masked },
     });
 
     // Step 5: Automatically create a complete paginated baseline snapshot with zone metadata
@@ -527,6 +699,15 @@ export async function disconnectCloudflareToken(
         nameservers: FieldValue.delete(),
         updatedAt: new Date().toISOString(),
       });
+    });
+
+    await logDnsAuditEvent({
+      orgId,
+      actorUid: verified.uid,
+      actorEmail: verified.email,
+      action: 'DNS_SERVICE_DISCONNECTED',
+      zoneId: verified.orgData?.cloudflareZoneId || null,
+      target: verified.orgData?.cloudflareZoneName || verified.orgData?.domain || orgId,
     });
 
     return { success: true };
@@ -681,6 +862,16 @@ export async function createZoneSnapshot(idToken: string, orgId: string, zoneId:
       createdById: verified.uid
     });
 
+    await logDnsAuditEvent({
+      orgId,
+      actorUid: verified.uid,
+      actorEmail: verified.email,
+      action: 'DNS_SNAPSHOT_CREATED',
+      zoneId,
+      target: snapshotDoc.id,
+      metadata: { reason, recordCount: records.length, isComplete },
+    });
+
     return { success: true, data: { id: snapshotDoc.id, recordCount: records.length, isComplete, createdAt } };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to create snapshot.' };
@@ -692,21 +883,27 @@ export async function createZoneSnapshot(idToken: string, orgId: string, zoneId:
  */
 export async function listZoneSnapshots(idToken: string, orgId: string) {
   try {
-    await verifyUserOrgAccess(idToken, orgId, undefined, ['DNS: Read', 'DNS: Edit', 'DNS: Admin']);
+    const verified = await verifyUserOrgAccess(idToken, orgId, undefined, ['DNS: Read', 'DNS: Edit', 'DNS: Admin']);
+    const activeZoneId = verified.orgData?.cloudflareZoneId || null;
     const snap = await adminDb.collection('organizations').doc(orgId).collection('dns_snapshots')
       .orderBy('createdAt', 'desc')
-      .limit(10)
+      .limit(25)
       .get();
 
-    const snapshots = snap.docs.map(d => {
-      const data = d.data();
-      return {
-        id: d.id,
-        createdAt: data.createdAt,
-        reason: data.reason || 'Snapshot',
-        recordCount: data.recordCount || (data.records ? data.records.length : 0)
-      };
-    });
+    const snapshots = snap.docs
+      .map(d => {
+        const data = d.data();
+        return {
+          id: d.id,
+          createdAt: data.createdAt,
+          reason: data.reason || 'Snapshot',
+          zoneId: data.zoneId || null,
+          isComplete: data.isComplete !== false,
+          recordCount: data.recordCount || (data.records ? data.records.length : 0)
+        };
+      })
+      .filter((s) => !activeZoneId || !s.zoneId || s.zoneId === activeZoneId)
+      .slice(0, 10);
 
     return { success: true, data: snapshots };
   } catch (error: any) {
@@ -714,12 +911,24 @@ export async function listZoneSnapshots(idToken: string, orgId: string) {
   }
 }
 
+function canonicalizeRecordData(data: any): string {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return '';
+  const sortedKeys = Object.keys(data).sort();
+  const normalized: Record<string, unknown> = {};
+  for (const k of sortedKeys) {
+    if (data[k] !== undefined) normalized[k] = data[k];
+  }
+  return JSON.stringify(normalized);
+}
+
 function recordSignature(r: any): string {
-  const ttlNorm = r.ttl === 'Auto' || r.ttl === 1 || r.ttl === '1' ? 1 : parseInt(String(r.ttl || 1), 10) || 1;
-  const prioNorm =
-    r.type === 'MX' || r.type === 'SRV'
-      ? String(parseInt(String(r.priority ?? 10), 10) || 10)
-      : '';
+  const ttlRaw = r.ttl === 'Auto' || r.ttl === 1 || r.ttl === '1' ? 1 : parseInt(String(r.ttl ?? 1), 10);
+  const ttlNorm = Number.isNaN(ttlRaw) || ttlRaw < 1 ? 1 : ttlRaw;
+  let prioNorm = '';
+  if (r.type === 'MX' || r.type === 'SRV') {
+    const parsedPrio = parseInt(String(r.priority ?? 10), 10);
+    prioNorm = String(Number.isNaN(parsedPrio) ? 10 : parsedPrio);
+  }
   return [
     String(r.type || '').toUpperCase(),
     String(r.name || '').toLowerCase(),
@@ -727,6 +936,7 @@ function recordSignature(r: any): string {
     String(ttlNorm),
     r.proxied ? '1' : '0',
     prioNorm,
+    canonicalizeRecordData(r.data),
   ].join('|');
 }
 
@@ -767,95 +977,142 @@ export async function rollbackZoneSnapshot(
     }
     const targetRecords: any[] = snapData?.records || [];
 
-    // 2. Fetch complete live records directly from Cloudflare
-    const { records: currentRecords, isComplete: liveIsComplete } = await fetchAllZoneRecords(zoneId, verified.cfToken);
-    if (!liveIsComplete) {
-      return {
-        success: false,
-        error: 'Live zone exceeds the 1,000-record safety cap for automated rollback. Perform targeted updates instead.',
-      };
-    }
-
-    // 3. Pre-rollback safety backup of current state (with zoneId + completeness)
-    const cleanCurrentRecords = sanitizeDNSRecordsForFirestore(currentRecords);
-    await adminDb.collection('organizations').doc(orgId).collection('dns_snapshots').add({
-      createdAt: new Date().toISOString(),
-      reason: `Pre-rollback backup before restoring snapshot (${snapData?.reason || snapshotId.slice(0, 6)})`,
-      zoneId,
-      domain: verified.orgData?.cloudflareZoneName || verified.orgData?.domain || '',
-      schemaVersion: 2,
-      isComplete: true,
-      recordCount: cleanCurrentRecords.length,
-      records: cleanCurrentRecords,
-      createdById: verified.uid
+    // Acquire per-org rollback lease to prevent concurrent rollbacks from colliding
+    const orgRef = adminDb.collection('organizations').doc(orgId);
+    const leaseMs = Date.now();
+    await adminDb.runTransaction(async (tx) => {
+      const orgSnap = await tx.get(orgRef);
+      const activeLockUntil = Number(orgSnap.data()?.dnsRollbackLockUntil || 0);
+      if (activeLockUntil > leaseMs) {
+        throw new Error('Another DNS rollback is currently in progress for this organization. Please wait and try again.');
+      }
+      tx.update(orgRef, { dnsRollbackLockUntil: leaseMs + 60_000 });
     });
 
-    // 4. Compute exact full-field diff (type, name, content, TTL, proxied, priority)
-    const targetSigCounts = new Map<string, number>();
-    for (const t of targetRecords) {
-      const sig = recordSignature(t);
-      targetSigCounts.set(sig, (targetSigCounts.get(sig) || 0) + 1);
-    }
-
-    const deletes: Array<{ id: string }> = [];
-    const matchedSigCounts = new Map<string, number>();
-    for (const cur of currentRecords) {
-      const sig = recordSignature(cur);
-      const needed = targetSigCounts.get(sig) || 0;
-      const alreadyMatched = matchedSigCounts.get(sig) || 0;
-      if (alreadyMatched < needed) {
-        matchedSigCounts.set(sig, alreadyMatched + 1);
-      } else if (cur.id) {
-        deletes.push({ id: cur.id });
-      }
-    }
-
-    const posts: any[] = [];
-    const createdSigCounts = new Map<string, number>(matchedSigCounts);
-    for (const target of targetRecords) {
-      const sig = recordSignature(target);
-      const have = createdSigCounts.get(sig) || 0;
-      const needed = targetSigCounts.get(sig) || 0;
-      if (have < needed) {
-        createdSigCounts.set(sig, have + 1);
-        const payload: any = {
-          type: target.type,
-          name: target.name,
-          content: target.content,
-          ttl: target.ttl === 'Auto' || target.ttl === 1 ? 1 : parseInt(String(target.ttl), 10) || 1,
-          proxied: Boolean(target.proxied),
+    try {
+      // 2. Fetch complete live records directly from Cloudflare
+      const { records: currentRecords, isComplete: liveIsComplete } = await fetchAllZoneRecords(zoneId, verified.cfToken);
+      if (!liveIsComplete) {
+        return {
+          success: false,
+          error: 'Live zone exceeds the 1,000-record safety cap for automated rollback. Perform targeted updates instead.',
         };
-        if (target.type === 'MX' || target.type === 'SRV') {
-          const p = parseInt(String(target.priority ?? 10), 10);
-          payload.priority = isNaN(p) ? 10 : p;
+      }
+
+      // 3. Pre-rollback safety backup of current state (with zoneId + completeness)
+      const cleanCurrentRecords = sanitizeDNSRecordsForFirestore(currentRecords);
+      await orgRef.collection('dns_snapshots').add({
+        createdAt: new Date().toISOString(),
+        reason: `Pre-rollback backup before restoring snapshot (${snapData?.reason || snapshotId.slice(0, 6)})`,
+        zoneId,
+        domain: verified.orgData?.cloudflareZoneName || verified.orgData?.domain || '',
+        schemaVersion: 2,
+        isComplete: true,
+        recordCount: cleanCurrentRecords.length,
+        records: cleanCurrentRecords,
+        createdById: verified.uid
+      });
+
+      // 4. Compute exact full-field diff (type, name, content, TTL, proxied, priority, data)
+      const targetSigCounts = new Map<string, number>();
+      for (const t of targetRecords) {
+        const sig = recordSignature(t);
+        targetSigCounts.set(sig, (targetSigCounts.get(sig) || 0) + 1);
+      }
+
+      const deletes: Array<{ id: string }> = [];
+      const matchedSigCounts = new Map<string, number>();
+      for (const cur of currentRecords) {
+        const sig = recordSignature(cur);
+        const needed = targetSigCounts.get(sig) || 0;
+        const alreadyMatched = matchedSigCounts.get(sig) || 0;
+        if (alreadyMatched < needed) {
+          matchedSigCounts.set(sig, alreadyMatched + 1);
+        } else if (cur.id) {
+          deletes.push({ id: cur.id });
         }
-        posts.push(payload);
       }
-    }
 
-    if (deletes.length > 0 || posts.length > 0) {
-      await cfFetch(
-        `/zones/${zoneId}/dns_records/batch`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            ...(deletes.length > 0 ? { deletes } : {}),
-            ...(posts.length > 0 ? { posts } : {}),
-          }),
-        },
-        verified.cfToken
-      );
-    }
-
-    return {
-      success: true,
-      data: {
-        restoredCount: posts.length,
-        deletedCount: deletes.length,
-        snapshotReason: snapData?.reason,
-        snapshotDate: snapData?.createdAt
+      const posts: any[] = [];
+      const createdSigCounts = new Map<string, number>(matchedSigCounts);
+      for (const target of targetRecords) {
+        const sig = recordSignature(target);
+        const have = createdSigCounts.get(sig) || 0;
+        const needed = targetSigCounts.get(sig) || 0;
+        if (have < needed) {
+          createdSigCounts.set(sig, have + 1);
+          const ttlParsed = target.ttl === 'Auto' || target.ttl === 1 || target.ttl === '1'
+            ? 1
+            : parseInt(String(target.ttl), 10);
+          const payload: any = {
+            type: target.type,
+            name: target.name,
+            ttl: Number.isNaN(ttlParsed) || ttlParsed < 1 ? 1 : ttlParsed,
+            proxied: PROXIABLE_RECORD_TYPES.has(String(target.type || '').toUpperCase())
+              ? Boolean(target.proxied)
+              : false,
+          };
+          if (target.data && typeof target.data === 'object' && !Array.isArray(target.data)) {
+            payload.data = target.data;
+          } else {
+            payload.content = target.content;
+          }
+          if (target.type === 'MX' || target.type === 'SRV') {
+            const p = parseInt(String(target.priority ?? 10), 10);
+            payload.priority = Number.isNaN(p) ? 10 : p;
+          }
+          if (typeof target.comment === 'string' && target.comment.trim()) {
+            payload.comment = target.comment.trim();
+          }
+          posts.push(payload);
+        }
       }
-    };
+
+      // Chunk batch operations (<= 200 ops/request) so large rollbacks stay within Cloudflare batch limits
+      const BATCH_LIMIT = 200;
+      for (let i = 0; i < deletes.length; i += BATCH_LIMIT) {
+        await cfFetch(
+          `/zones/${zoneId}/dns_records/batch`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ deletes: deletes.slice(i, i + BATCH_LIMIT) }),
+          },
+          verified.cfToken
+        );
+      }
+      for (let i = 0; i < posts.length; i += BATCH_LIMIT) {
+        await cfFetch(
+          `/zones/${zoneId}/dns_records/batch`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ posts: posts.slice(i, i + BATCH_LIMIT) }),
+          },
+          verified.cfToken
+        );
+      }
+
+      await logDnsAuditEvent({
+        orgId,
+        actorUid: verified.uid,
+        actorEmail: verified.email,
+        action: 'DNS_SNAPSHOT_ROLLED_BACK',
+        zoneId,
+        target: snapshotId,
+        metadata: { restoredCount: posts.length, deletedCount: deletes.length },
+      });
+
+      return {
+        success: true,
+        data: {
+          restoredCount: posts.length,
+          deletedCount: deletes.length,
+          snapshotReason: snapData?.reason,
+          snapshotDate: snapData?.createdAt
+        }
+      };
+    } finally {
+      await orgRef.update({ dnsRollbackLockUntil: FieldValue.delete() }).catch(() => {});
+    }
   } catch (error: any) {
     return { success: false, error: error.message || 'Rollback failed.' };
   }
@@ -980,14 +1237,18 @@ export async function importZoneFileRecords(
   if (!zoneId || !zoneFileText?.trim()) {
     return { success: false, error: 'Zone file is empty.' };
   }
+  if (zoneFileText.length > 262_144) {
+    return { success: false, error: 'Zone file exceeds the 256 KB safety limit. Split the file into smaller imports.' };
+  }
   try {
     const verified = await verifyUserOrgAccess(idToken, orgId, zoneId, ['DNS: Edit', 'DNS: Admin']);
     assertStepUpMfa(verified.uid, stepUpToken);
 
-    let currentOrigin = (verified.orgData?.cloudflareZoneName || verified.orgData?.domain || '')
+    const boundOrigin = (verified.orgData?.cloudflareZoneName || verified.orgData?.domain || '')
       .toLowerCase()
       .replace(/\.$/, '')
       .trim();
+    let currentOrigin = boundOrigin;
     let defaultTtl = 1;
     let lastOwnerName = currentOrigin;
 
@@ -1001,7 +1262,20 @@ export async function importZoneFileRecords(
 
       const directive = tokens[0].toUpperCase();
       if (directive === '$ORIGIN' && tokens[1]) {
-        currentOrigin = tokens[1].replace(/\.$/, '').trim();
+        const candidateOrigin = tokens[1].toLowerCase().replace(/\.$/, '').trim();
+        if (
+          boundOrigin &&
+          candidateOrigin !== boundOrigin &&
+          !candidateOrigin.endsWith(`.${boundOrigin}`)
+        ) {
+          diagnostics.push({
+            line: lineNum,
+            status: 'error',
+            message: `Rejected out-of-zone $ORIGIN "${candidateOrigin}" (bound zone is "${boundOrigin}").`,
+          });
+          continue;
+        }
+        currentOrigin = candidateOrigin;
         lastOwnerName = currentOrigin;
         continue;
       }
@@ -1073,16 +1347,28 @@ export async function importZoneFileRecords(
           payload.priority = 10;
           payload.content = expandBindName(rest[0], currentOrigin);
         }
-      } else if (type === 'SRV' && rest.length >= 4) {
+      } else if (type === 'SRV') {
+        if (rest.length < 4) {
+          diagnostics.push({ line: lineNum, status: 'error', message: 'Malformed SRV record (expected priority weight port target).' });
+          continue;
+        }
+        const srvPrio = parseInt(rest[0], 10);
+        const srvWeight = parseInt(rest[1], 10);
+        const srvPort = parseInt(rest[2], 10);
         payload.data = {
-          priority: parseInt(rest[0], 10) || 10,
-          weight: parseInt(rest[1], 10) || 0,
-          port: parseInt(rest[2], 10) || 0,
+          priority: Number.isNaN(srvPrio) ? 10 : srvPrio,
+          weight: Number.isNaN(srvWeight) ? 0 : srvWeight,
+          port: Number.isNaN(srvPort) ? 0 : srvPort,
           target: expandBindName(rest[3], currentOrigin),
         };
-      } else if (type === 'CAA' && rest.length >= 3) {
+      } else if (type === 'CAA') {
+        if (rest.length < 3) {
+          diagnostics.push({ line: lineNum, status: 'error', message: 'Malformed CAA record (expected flags tag value).' });
+          continue;
+        }
+        const caaFlags = parseInt(rest[0], 10);
         payload.data = {
-          flags: parseInt(rest[0], 10) || 0,
+          flags: Number.isNaN(caaFlags) ? 0 : caaFlags,
           tag: rest[1].replace(/^"|"$/g, ''),
           value: rest.slice(2).join(' ').replace(/^"|"$/g, ''),
         };
@@ -1107,6 +1393,32 @@ export async function importZoneFileRecords(
         error: 'No valid DNS records found in zone file.',
         data: { created: 0, failed: 0, diagnostics },
       };
+    }
+    if (posts.length > 500) {
+      return {
+        success: false,
+        error: `Zone file contains ${posts.length} records, exceeding the 500-record per-import safety limit.`,
+        data: { created: 0, failed: 0, diagnostics: diagnostics.slice(0, 50) },
+      };
+    }
+
+    // Create a pre-import safety snapshot before applying bulk records
+    try {
+      const { records: liveBefore, isComplete: beforeComplete } = await fetchAllZoneRecords(zoneId, verified.cfToken);
+      const cleanBefore = sanitizeDNSRecordsForFirestore(liveBefore);
+      await adminDb.collection('organizations').doc(orgId).collection('dns_snapshots').add({
+        createdAt: new Date().toISOString(),
+        reason: `Pre-import backup (${posts.length} records queued)`,
+        zoneId,
+        domain: boundOrigin,
+        schemaVersion: 2,
+        isComplete: beforeComplete,
+        recordCount: cleanBefore.length,
+        records: cleanBefore,
+        createdById: verified.uid,
+      });
+    } catch (snapErr) {
+      console.warn('[DNS Import] Pre-import snapshot warning:', snapErr);
     }
 
     let created = 0;
@@ -1143,6 +1455,16 @@ export async function importZoneFileRecords(
       }
     }
 
+    await logDnsAuditEvent({
+      orgId,
+      actorUid: verified.uid,
+      actorEmail: verified.email,
+      action: 'DNS_ZONE_FILE_IMPORTED',
+      zoneId,
+      target: boundOrigin || zoneId,
+      metadata: { created, failed, totalParsed: posts.length },
+    });
+
     return {
       success: created > 0 || failed === 0,
       data: {
@@ -1158,11 +1480,29 @@ export async function importZoneFileRecords(
   }
 }
 
-export async function autoConfigureEmailDNS(idToken: string, orgId: string, zoneId: string, domainName: string) {
+export async function autoConfigureEmailDNS(
+  idToken: string,
+  orgId: string,
+  zoneId: string,
+  domainName: string,
+  stepUpToken?: string
+) {
   if (!zoneId || !domainName) return { success: false, error: 'Missing parameters' };
   try {
-    await verifyUserOrgAccess(idToken, orgId, zoneId, ['DNS: Admin']);
+    const verified = await verifyUserOrgAccess(idToken, orgId, zoneId, ['DNS: Admin']);
+    assertStepUpMfa(verified.uid, stepUpToken);
+
     const normalizedDomain = domainName.toLowerCase().replace(/\.$/, '').trim();
+    const boundDomain = (verified.orgData?.cloudflareZoneName || verified.orgData?.domain || '')
+      .toLowerCase()
+      .replace(/\.$/, '')
+      .trim();
+    if (!boundDomain || normalizedDomain !== boundDomain) {
+      return {
+        success: false,
+        error: `Domain "${domainName}" does not match this organization's bound DNS zone (${boundDomain || 'unset'}).`,
+      };
+    }
     const spfInclude = 'include:_spf.mx.revlet.me';
 
     // Automatically snapshot before auto-configuring email DNS
@@ -1247,6 +1587,15 @@ export async function autoConfigureEmailDNS(idToken: string, orgId: string, zone
     if (failures.length > 0) {
       return { success: false, error: failures[0] };
     }
+
+    await logDnsAuditEvent({
+      orgId,
+      actorUid: verified.uid,
+      actorEmail: verified.email,
+      action: 'DNS_EMAIL_AUTO_CONFIGURED',
+      zoneId,
+      target: normalizedDomain,
+    });
 
     return { success: true };
   } catch (error: any) {

@@ -123,8 +123,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const orgId = typeof body.orgId === 'string' ? body.orgId.trim() : '';
     const type = body.type as 'audit' | 'quarantine';
-    if (!orgId || !type) {
-      return NextResponse.json({ ok: false, error: 'orgId and type are required.' }, { status: 400 });
+    if (!orgId || !/^[a-zA-Z0-9_-]{1,128}$/.test(orgId) || !type) {
+      return NextResponse.json({ ok: false, error: 'Valid orgId and type are required.' }, { status: 400 });
     }
 
     if (type === 'audit') {
@@ -141,6 +141,9 @@ export async function POST(req: NextRequest) {
 
     if (type === 'quarantine') {
       const orgSnap = await adminDb.collection('organizations').doc(orgId).get();
+      if (!orgSnap.exists) {
+        return NextResponse.json({ ok: false, error: 'Organization not found.' }, { status: 404 });
+      }
       const orgDomain = String(orgSnap.data()?.domain || '').toLowerCase().trim();
       const senderEmail = typeof body.sender === 'string' ? body.sender.toLowerCase().trim() : '';
       const rawBodyText = typeof body.bodyText === 'string' ? body.bodyText : '';

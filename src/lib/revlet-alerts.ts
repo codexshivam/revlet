@@ -450,10 +450,22 @@ async function sendViaAwsSesSmtp(params: {
   html: string;
   text: string;
 }): Promise<boolean> {
-  const host = (process.env.AWS_SES_SMTP_HOST || 'email-smtp.ap-south-1.amazonaws.com').trim();
-  const port = Number.parseInt((process.env.AWS_SES_SMTP_PORT || '587').trim(), 10) || 587;
-  const user = (process.env.AWS_SES_SMTP_USER || '').trim();
-  const password = (process.env.AWS_SES_SMTP_PASSWORD || '').trim();
+  const host = (
+    process.env.REVLET_AWS_SES_SMTP_HOST ||
+    process.env.AWS_SES_SMTP_HOST ||
+    'email-smtp.ap-south-1.amazonaws.com'
+  ).trim();
+  const port =
+    Number.parseInt(
+      (process.env.REVLET_AWS_SES_SMTP_PORT || process.env.AWS_SES_SMTP_PORT || '587').trim(),
+      10
+    ) || 587;
+  const user = (process.env.REVLET_AWS_SES_SMTP_USER || process.env.AWS_SES_SMTP_USER || '').trim();
+  const password = (
+    process.env.REVLET_AWS_SES_SMTP_PASSWORD ||
+    process.env.AWS_SES_SMTP_PASSWORD ||
+    ''
+  ).trim();
 
   const safeFromAddress = stripHeaderInjection(params.fromAddress);
   const safeSubject = stripHeaderInjection(params.subject);

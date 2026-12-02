@@ -1001,6 +1001,11 @@ export default function TeamManagementPage() {
                                   <Switch
                                     checked={member.status === "Active"}
                                     disabled={busyMemberId === member.id}
+                                    aria-label={
+                                      member.status === "Active"
+                                        ? `Suspend access for ${member.email}`
+                                        : `Restore access for ${member.email}`
+                                    }
                                     onCheckedChange={() => void handleToggleStatus(member)}
                                     title={
                                       member.status === "Active"
@@ -1109,6 +1114,11 @@ export default function TeamManagementPage() {
                             <Switch
                               checked={member.status === "Active"}
                               disabled={busyMemberId === member.id}
+                              aria-label={
+                                member.status === "Active"
+                                  ? `Suspend access for ${member.email}`
+                                  : `Restore access for ${member.email}`
+                              }
                               onCheckedChange={() => void handleToggleStatus(member)}
                               className="scale-90"
                             />

@@ -16,6 +16,12 @@ export function PublicSupportView() {
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between font-body text-slate-900 selection:bg-zinc-200 selection:text-zinc-950">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-3.5 focus:py-2 focus:rounded-lg focus:bg-primary focus:text-white focus:text-xs focus:font-medium focus:shadow-md focus:outline-none"
+      >
+        Skip to main content
+      </a>
       {/* Top Header */}
       <header className="w-full bg-white border-b border-slate-200/80 sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">

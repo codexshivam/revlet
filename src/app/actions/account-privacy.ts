@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { assertStepUpMfa } from './auth-helper';
+import { escapeEmailFieldKey } from '@/lib/team-permissions';
 import { getEnrolledFactorCounts } from '@/lib/mfa-store';
 
 /**
@@ -186,7 +187,7 @@ export async function deletePersonalAccount(
       userRef.collection('mfaChallenges').get(),
     ]);
 
-    const permKey = `memberPermissions.${email.replace(/\./g, '__DOT__')}`;
+    const permKey = `memberPermissions.${escapeEmailFieldKey(email)}`;
     const ops: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
 
     for (const orgDoc of memberOrgsSnap.docs) {
@@ -298,8 +299,8 @@ export async function syncAccountProfile(
         adminDb.collection('organizations').where('memberIds', 'array-contains', uid).get(),
         adminDb.collection('teamMembers').where('memberUid', '==', uid).get(),
       ]);
-      const oldEscaped = prevEmail.replace(/\./g, '__DOT__');
-      const newEscaped = currentEmail.replace(/\./g, '__DOT__');
+      const oldEscaped = escapeEmailFieldKey(prevEmail);
+      const newEscaped = escapeEmailFieldKey(currentEmail);
       const oldKey = `memberPermissions.${oldEscaped}`;
       const newKey = `memberPermissions.${newEscaped}`;
 

@@ -76,14 +76,15 @@ const ToastClose = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Close
     ref={ref}
+    aria-label="Close notification"
     className={cn(
-      "absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 transition-all duration-150 hover:text-white hover:scale-110 active:scale-95 focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-slate-500 group-[.destructive]:text-red-200 group-[.destructive]:hover:text-white",
+      "absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-all duration-150 hover:text-white hover:bg-white/10 active:scale-95 focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-slate-500 group-[.destructive]:text-red-200 group-[.destructive]:hover:text-white group-[.destructive]:hover:bg-white/10",
       className
     )}
     toast-close=""
     {...props}
   >
-    <X className="h-3.5 w-3.5" />
+    <X className="h-3.5 w-3.5" aria-hidden="true" />
   </ToastPrimitives.Close>
 ))
 ToastClose.displayName = ToastPrimitives.Close.displayName
@@ -94,7 +95,7 @@ const ToastTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Title
     ref={ref}
-    className={cn("text-xs font-semibold leading-snug text-white", className)}
+    className={cn("text-sm font-semibold leading-snug text-white", className)}
     {...props}
   />
 ))
@@ -106,7 +107,7 @@ const ToastDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Description
     ref={ref}
-    className={cn("text-[11px] text-slate-300 group-[.destructive]:text-red-100 leading-snug", className)}
+    className={cn("text-xs text-slate-300 group-[.destructive]:text-red-100 leading-snug", className)}
     {...props}
   />
 ))

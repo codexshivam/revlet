@@ -9,10 +9,14 @@ export interface PrivateMfaState {
   totpPendingSecret?: string | null;
   totpPendingSecretEncrypted?: EncryptedPayload | null;
   secondaryEmail?: string;
+  pendingSecondaryEmail?: string;
   secondaryEmailVerified?: boolean;
   secondaryOtpHash?: string | null;
   secondaryOtpExpiresAt?: number | null;
+  secondaryOtpSentAt?: number | null;
   lastPasswordAlertAt?: number;
+  lastTotpStep?: number;
+  mfaSessionVersion?: number;
 }
 
 export function encryptMfaSecret(secret: string): EncryptedPayload {

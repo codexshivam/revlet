@@ -53,11 +53,6 @@ export function generateTotpCodeForCounter(secret: string, counter: number): str
   return String(code % 1_000_000).padStart(6, '0');
 }
 
-export function generateTotpCode(secret: string, counterOffset = 0, stepSeconds = 30): string {
-  const counter = Math.floor(Date.now() / 1000 / stepSeconds) + counterOffset;
-  return generateTotpCodeForCounter(secret, counter);
-}
-
 /**
  * Verifies a 6-digit TOTP code and returns the matched integer time-step counter
  * so callers can persist `lastTotpStep` and reject replays within the 90s window.
@@ -84,10 +79,6 @@ export function verifyTotpCodeStep(
     }
   }
   return null;
-}
-
-export function verifyTotpCode(secret: string, code: string, window = 1): boolean {
-  return verifyTotpCodeStep(secret, code, window) !== null;
 }
 
 export function buildOtpAuthUri(accountEmail: string, secret: string, issuer = 'Revlet'): string {
@@ -181,10 +172,6 @@ export function createStepUpToken(
   ttlSeconds = 300
 ): string {
   return signToken(payload, 'step_up', ttlSeconds);
-}
-
-export function verifyAnyStepUpToken(token: string | undefined | null): StepUpTokenPayload | null {
-  return verifyTokenWithPurpose(token, 'step_up');
 }
 
 export function verifyStepUpToken(token: string | undefined | null, expectedUid: string): StepUpTokenPayload | null {

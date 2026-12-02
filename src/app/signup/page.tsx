@@ -37,25 +37,6 @@ export default function SignupPage() {
     password: "",
   })
 
-  useEffect(() => {
-    if (typeof window === "undefined") return
-    try {
-      const raw = sessionStorage.getItem("revlet_prefill_signup")
-      if (!raw) return
-      const parsed = JSON.parse(raw)
-      if (parsed && (parsed.email || parsed.password)) {
-        setUserFormData((prev) => ({
-          ...prev,
-          email: typeof parsed.email === "string" ? parsed.email : prev.email,
-          password: typeof parsed.password === "string" ? parsed.password : prev.password,
-        }))
-      }
-      sessionStorage.removeItem("revlet_prefill_signup")
-    } catch {
-      // Ignore malformed prefill payload
-    }
-  }, [])
-
   // Stored state for created auth credentials across steps
   const [createdUserData, setCreatedUserData] = useState<{
     uid: string
@@ -148,6 +129,7 @@ export default function SignupPage() {
       })
       const verifyData = await verifyRes.json().catch(() => ({}))
       if (!verifyRes.ok || !verifyData.ok) {
+        setTurnstileToken(null)
         setTurnstileResetKey((k) => k + 1)
         toast({
           variant: "destructive",
@@ -157,26 +139,15 @@ export default function SignupPage() {
         return
       }
 
-      const checkRes = await fetch("/api/auth/check-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: userFormData.email.trim() }),
-      })
-      if (checkRes.ok) {
-        const checkData = await checkRes.json().catch(() => ({}))
-        if (checkData.ok && checkData.exists === true) {
-          toast({
-            variant: "destructive",
-            title: "Email already registered",
-            description: "This email is already registered. Try signing in instead.",
-          })
-          return
-        }
-      }
-
       setStep(2)
     } catch {
-      setStep(2)
+      setTurnstileToken(null)
+      setTurnstileResetKey((k) => k + 1)
+      toast({
+        variant: "destructive",
+        title: "Security verification error",
+        description: "Unable to verify security check. Please try again.",
+      })
     } finally {
       orgSubmittingRef.current = false
       setIsLoading(false)
@@ -346,12 +317,18 @@ export default function SignupPage() {
       let friendlyError = error?.message || "We could not complete registration. Please check your details and try again."
       if (error?.code === "auth/email-already-in-use") {
         friendlyError = "This email is already registered. Try signing in instead."
+        setTurnstileToken(null)
+        setTurnstileResetKey((k) => k + 1)
         setStep(1)
       } else if (error?.code === "auth/invalid-email") {
         friendlyError = "Please enter a valid email address."
+        setTurnstileToken(null)
+        setTurnstileResetKey((k) => k + 1)
         setStep(1)
       } else if (error?.code === "auth/weak-password") {
         friendlyError = "Your password must be at least 12 characters long."
+        setTurnstileToken(null)
+        setTurnstileResetKey((k) => k + 1)
         setStep(1)
       }
       toast({

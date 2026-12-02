@@ -10,8 +10,8 @@ const nextConfig: NextConfig = {
   experimental: {
     serverActions: {
       allowedOrigins: isProd
-        ? ['app.revlet.me', 'revlet.me', '*.revlet.me']
-        : ['app.revlet.me', 'revlet.me', '*.revlet.me', 'localhost:9002', 'localhost:3000'],
+        ? ['app.revlet.me', 'revlet.me', '*.revlet.me', '*.amplifyapp.com']
+        : ['app.revlet.me', 'revlet.me', '*.revlet.me', '*.amplifyapp.com', 'localhost:9002', 'localhost:3000'],
     },
   },
   async headers() {

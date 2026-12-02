@@ -1,4 +1,4 @@
-import { adminAuth, adminDb } from '@/firebase/admin';
+import { adminAuth, adminDb, isFirebaseAdminConfigured } from '@/firebase/admin';
 import { decryptToken } from '@/lib/security/encryption';
 import { verifyStepUpToken } from '@/lib/mfa';
 
@@ -44,10 +44,10 @@ export async function verifyUserOrgAccess(
     throw new Error("Unauthorized: Missing credentials.");
   }
 
-  // Pre-flight check: ensure Firebase Admin has credentials in production
-  if (!process.env.FIREBASE_SERVICE_ACCOUNT_KEY && !process.env.FIREBASE_CLIENT_EMAIL) {
-    console.error("[Auth Helper] Missing FIREBASE_SERVICE_ACCOUNT_KEY in environment variables.");
-    throw new Error("Configuration Error: FIREBASE_SERVICE_ACCOUNT_KEY is missing in your deployment environment variables.");
+  // Pre-flight check: ensure Firebase Admin has credentials configured
+  if (!isFirebaseAdminConfigured) {
+    console.error("[Auth Helper] Missing Firebase Admin credentials in environment variables.");
+    throw new Error("Configuration Error: Firebase Admin credentials are missing in your deployment environment variables.");
   }
 
   let decodedToken;

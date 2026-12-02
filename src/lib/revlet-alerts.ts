@@ -76,6 +76,7 @@ export async function callAwsSesV2Api(
       },
       body: method === 'POST' || method === 'PUT' ? bodyStr : undefined,
       cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
     });
     const data = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, data };
@@ -150,12 +151,41 @@ const BADGE_DETAIL_LABELS = new Set([
   'severity',
 ]);
 
+const STRICT_EMAIL_RE = /^[^\s@,;<>()[\]\\]+@[^\s@,;<>()[\]\\]+\.[^\s@,;<>()[\]\\]{2,}$/;
+
+function stripHeaderInjection(value: string): string {
+  return String(value || '')
+    .replace(/[\r\n\0]+/g, ' ')
+    .trim();
+}
+
+function sanitizeCtaUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    if (
+      parsed.protocol === 'http:' &&
+      process.env.NODE_ENV !== 'production' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
 function buildInstitutionalEmailContent(
   params: RevletEmailPayload,
   senderBadge: string,
   defaultCta?: { url: string; label: string }
 ): { html: string; text: string } {
-  const ctaUrl = params.ctaUrl || defaultCta?.url || '';
+  const ctaUrl = sanitizeCtaUrl(params.ctaUrl || defaultCta?.url || '');
   const ctaLabel = params.ctaLabel || defaultCta?.label || '';
   const supportEmail = (
     process.env.REVLET_SUPPORT_EMAIL || 'hello@revlet.me'
@@ -351,7 +381,7 @@ function buildInstitutionalEmailContent(
                 <a href="https://revlet.me/about/" style="color:#52525b;text-decoration:none;font-weight:500;">About</a>
               </div>
               <div style="margin-top:10px;font-size:11px;color:#a1a1aa;">
-                Revlet Platform &middot; Developed &amp; Managed by Shivam Yadav.
+                Revlet Platform &middot; Sovereign Cloud &amp; Mail Infrastructure.
               </div>
             </td>
           </tr>
@@ -377,7 +407,7 @@ function buildInstitutionalEmailContent(
     '',
     '---',
     footerNote,
-    'Revlet Platform · Developed & Managed by Shivam Yadav.',
+    'Revlet Platform · Sovereign Cloud & Mail Infrastructure.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -413,17 +443,23 @@ async function sendViaAwsSesSmtp(params: {
   const user = (process.env.AWS_SES_SMTP_USER || '').trim();
   const password = (process.env.AWS_SES_SMTP_PASSWORD || '').trim();
 
-  if (!host || !user || !password || params.recipients.length === 0) {
+  const safeFromAddress = stripHeaderInjection(params.fromAddress);
+  const safeSubject = stripHeaderInjection(params.subject);
+  const safeRecipients = params.recipients
+    .map((addr) => stripHeaderInjection(addr).toLowerCase())
+    .filter((addr) => addr.length <= 254 && STRICT_EMAIL_RE.test(addr));
+  const envelopeFrom = stripHeaderInjection(extractEmailAddress(safeFromAddress));
+
+  if (!host || !user || !password || safeRecipients.length === 0 || !STRICT_EMAIL_RE.test(envelopeFrom)) {
     return false;
   }
 
-  const envelopeFrom = extractEmailAddress(params.fromAddress);
   const boundary = `revlet_${crypto.randomBytes(12).toString('hex')}`;
   const messageId = `<${crypto.randomUUID()}@revlet.me>`;
   const mimePayload = [
-    `From: ${params.fromAddress}`,
-    `To: ${params.recipients.join(', ')}`,
-    `Subject: ${encodeMimeHeader(params.subject)}`,
+    `From: ${safeFromAddress}`,
+    `To: ${safeRecipients.join(', ')}`,
+    `Subject: ${encodeMimeHeader(safeSubject)}`,
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: ${messageId}`,
     `MIME-Version: 1.0`,
@@ -467,6 +503,8 @@ async function sendViaAwsSesSmtp(params: {
 
       socket.setTimeout(12000, () => finish(false));
       socket.on('error', () => finish(false));
+      socket.on('close', () => finish(false));
+      socket.on('end', () => finish(false));
 
       let buffer = '';
       let stage = useImplicitTls ? 'greeting' : 'plain_greeting';
@@ -497,18 +535,29 @@ async function sendViaAwsSesSmtp(params: {
               writeLine('STARTTLS');
             } else if (stage === 'starttls' && code === 220) {
               stage = 'greeting_tls';
-              const upgraded = tls.connect({
-                socket: sock as net.Socket,
-                servername: host,
-                rejectUnauthorized: true,
-              });
+              sock.removeAllListeners('data');
+              sock.removeAllListeners('timeout');
+              sock.removeAllListeners('close');
+              sock.removeAllListeners('end');
+              sock.setTimeout(0);
+              buffer = '';
+              const upgraded = tls.connect(
+                {
+                  socket: sock as net.Socket,
+                  servername: host,
+                  rejectUnauthorized: true,
+                },
+                () => {
+                  stage = 'ehlo';
+                  writeLine('EHLO app.revlet.me');
+                }
+              );
               upgraded.setTimeout(12000, () => finish(false));
               upgraded.on('error', () => finish(false));
+              upgraded.on('close', () => finish(false));
+              upgraded.on('end', () => finish(false));
               socket = upgraded;
-              buffer = '';
               attachDataHandler(upgraded);
-              stage = 'ehlo';
-              writeLine('EHLO app.revlet.me');
               return;
             } else if (stage === 'greeting' && code === 220) {
               stage = 'ehlo';
@@ -528,11 +577,11 @@ async function sendViaAwsSesSmtp(params: {
             } else if (stage === 'mail_from' && code === 250) {
               stage = 'rcpt_to';
               rcptIndex = 0;
-              writeLine(`RCPT TO:<${params.recipients[rcptIndex]}>`);
+              writeLine(`RCPT TO:<${safeRecipients[rcptIndex]}>`);
             } else if (stage === 'rcpt_to' && (code === 250 || code === 251)) {
               rcptIndex += 1;
-              if (rcptIndex < params.recipients.length) {
-                writeLine(`RCPT TO:<${params.recipients[rcptIndex]}>`);
+              if (rcptIndex < safeRecipients.length) {
+                writeLine(`RCPT TO:<${safeRecipients[rcptIndex]}>`);
               } else {
                 stage = 'data';
                 writeLine('DATA');
@@ -569,10 +618,13 @@ async function dispatchRevletSesEmail(params: {
   defaultCta?: { url: string; label: string };
 }): Promise<{ sent: boolean; status: number }> {
   const recipients = (Array.isArray(params.payload.to) ? params.payload.to : [params.payload.to])
-    .map((addr) => addr.trim().toLowerCase())
-    .filter((addr) => addr.includes('@'));
+    .map((addr) => stripHeaderInjection(addr).toLowerCase())
+    .filter((addr) => addr.length <= 254 && STRICT_EMAIL_RE.test(addr));
 
-  if (recipients.length === 0) {
+  const safeFromAddress = stripHeaderInjection(params.fromAddress);
+  const safeSubject = stripHeaderInjection(params.payload.subject);
+
+  if (recipients.length === 0 || !STRICT_EMAIL_RE.test(extractEmailAddress(safeFromAddress))) {
     return { sent: false, status: 400 };
   }
 
@@ -584,13 +636,13 @@ async function dispatchRevletSesEmail(params: {
 
   // Try AWS SES v2 API first, then fallback to authenticated AWS SES SMTP relay
   const apiRes = await callAwsSesV2Api('POST', '/v2/email/outbound-emails', {
-    FromEmailAddress: params.fromAddress,
+    FromEmailAddress: safeFromAddress,
     Destination: {
       ToAddresses: recipients,
     },
     Content: {
       Simple: {
-        Subject: { Data: params.payload.subject, Charset: 'UTF-8' },
+        Subject: { Data: safeSubject, Charset: 'UTF-8' },
         Body: {
           Html: { Data: html, Charset: 'UTF-8' },
           Text: { Data: text, Charset: 'UTF-8' },
@@ -609,22 +661,22 @@ async function dispatchRevletSesEmail(params: {
 
   console.error('[revlet-alerts] SES v2 API failed:', {
     status: apiRes.status,
-    from: params.fromAddress,
+    from: safeFromAddress,
     to: recipients,
     error: apiRes.data,
   });
 
   const smtpOk = await sendViaAwsSesSmtp({
-    fromAddress: params.fromAddress,
+    fromAddress: safeFromAddress,
     recipients,
-    subject: params.payload.subject,
+    subject: safeSubject,
     html,
     text,
   });
 
   if (!smtpOk) {
     console.error('[revlet-alerts] SES SMTP fallback also failed:', {
-      from: params.fromAddress,
+      from: safeFromAddress,
       to: recipients,
     });
   }
@@ -668,7 +720,7 @@ export async function sendRevletAlertEmail(params: {
 }
 
 /**
- * Sends a branded Revlet Authentication / MFA Security email from `account@revlet.me` (no-reply).
+ * Sends a branded Revlet Authentication / MFA Security email from `accounts@revlet.me` (no-reply).
  */
 export async function sendRevletAccountEmail(
   params: RevletEmailPayload & { from?: string; senderBadge?: string }

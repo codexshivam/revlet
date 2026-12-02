@@ -16,10 +16,12 @@ const serviceAccountKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
 const googleAppCredsPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
 const firebaseClientEmail = process.env.FIREBASE_CLIENT_EMAIL;
 const firebasePrivateKey = process.env.FIREBASE_PRIVATE_KEY;
-const firebaseProjectId = process.env.FIREBASE_PROJECT_ID || 'revlet';
+const firebaseProjectId =
+  process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'revlet';
 
 const apps = getApps();
 let app;
+let initializedWithCredentials = Boolean(apps.length);
 
 if (!apps.length) {
   if (serviceAccountKey) {
@@ -40,6 +42,7 @@ if (!apps.length) {
         credential: cert(credentials),
         projectId: credentials.project_id || firebaseProjectId,
       });
+      initializedWithCredentials = true;
     } catch (e) {
       console.warn("Could not parse FIREBASE_SERVICE_ACCOUNT_KEY, trying fallback credentials", e);
     }
@@ -52,6 +55,7 @@ if (!apps.length) {
         credential: cert(credentials),
         projectId: credentials.project_id || firebaseProjectId,
       });
+      initializedWithCredentials = true;
     } catch (e) {
       console.warn("Could not initialize Firebase Admin from GOOGLE_APPLICATION_CREDENTIALS", e);
     }
@@ -68,6 +72,7 @@ if (!apps.length) {
           privateKey: formattedKey,
         })
       });
+      initializedWithCredentials = true;
     } catch (e) {
       console.warn("Could not initialize Firebase Admin with individual credentials, trying ADC", e);
     }
@@ -83,6 +88,8 @@ if (!apps.length) {
   app = apps[0];
 }
 
+export const isFirebaseAdminConfigured =
+  initializedWithCredentials || Boolean(googleAppCredsPath || process.env.K_SERVICE);
 export const adminAuth = getAuth(app);
 export const adminDb = getFirestore(app);
 try {

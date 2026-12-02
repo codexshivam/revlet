@@ -8,9 +8,15 @@ interface AuthFrameProps {
 
 export function AuthFrame({ children, className }: AuthFrameProps) {
   return (
-    <div className="min-h-screen min-h-[100dvh] bg-slate-50 flex flex-col justify-between selection:bg-slate-200 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+    <div className="min-h-screen min-h-[100dvh] bg-slate-50 flex flex-col justify-between selection:bg-slate-200 pb-[env(safe-area-inset-bottom)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-3.5 focus:py-2 focus:rounded-lg focus:bg-primary focus:text-white focus:text-xs focus:font-medium focus:shadow-md focus:outline-none"
+      >
+        Skip to main content
+      </a>
       {/* Top Header */}
-      <header className="w-full bg-white border-b border-slate-200 px-4 sm:px-8 lg:px-12 h-14 flex items-center justify-between shrink-0">
+      <header className="w-full bg-white border-b border-slate-200 px-4 sm:px-8 lg:px-12 pt-[env(safe-area-inset-top)] min-h-14 flex items-center justify-between shrink-0">
         <a
           href="https://revlet.me/"
           aria-label="Revlet Platform"
@@ -53,7 +59,8 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
       {/* Main Content Area */}
       <main
         id="main-content"
-        className={`flex-1 flex items-center justify-center p-4 sm:p-6 md:p-8 ${className || ""}`}
+        tabIndex={-1}
+        className={`flex-1 flex items-center justify-center p-4 sm:p-6 md:p-8 focus:outline-none ${className || ""}`}
       >
         {children}
       </main>

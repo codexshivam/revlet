@@ -148,13 +148,30 @@ export async function dispatchStalwartApi(
     const emailTarget = decodeURIComponent(endpoint.replace('/api/principal/', ''))
       .toLowerCase()
       .trim();
-    const matched = await findStalwartAccountByEmail(emailTarget);
-    if (matched?.id) {
-      await callStalwartJmap([
+    try {
+      const matched = await findStalwartAccountByEmail(emailTarget);
+      if (!matched?.id) {
+        return { ok: true, status: 200 };
+      }
+      const delRes = await callStalwartJmap([
         ['x:Account/set', { accountId: 'b', destroy: [matched.id] }, 'del'],
       ]);
+      const setResp = delRes.find((r) => r[0] === 'x:Account/set' && r[2] === 'del')?.[1];
+      const destroyed: string[] = Array.isArray(setResp?.destroyed) ? setResp.destroyed : [];
+      const notDestroyedErr = setResp?.notDestroyed?.[matched.id];
+      if (destroyed.includes(matched.id) || notDestroyedErr?.type === 'notFound') {
+        return { ok: true, status: 200 };
+      }
+      console.error('[Stalwart Delete] Failed to destroy principal:', {
+        email: emailTarget,
+        id: matched.id,
+        error: notDestroyedErr || setResp || 'no response',
+      });
+      return { ok: false, status: 502 };
+    } catch (err) {
+      console.error('[Stalwart Delete] Exception destroying principal:', { email: emailTarget, err });
+      return { ok: false, status: 503 };
     }
-    return { ok: true, status: 200 };
   }
 
   return { ok: true, status: 200 };
@@ -622,16 +639,40 @@ export async function purgeExpiredMailData(): Promise<{
         const sharedSnap = await orgDoc.ref.collection('mailSharedMailboxes').get();
         const ousSnap = await orgDoc.ref.collection('mailOrgUnits').get();
 
-        // Re-check fresh organization state and legal holds immediately before
-        // destructive Stalwart/Firestore deletion so reactivation or a newly placed hold wins.
-        const [freshOrgSnap, preDeleteHolds] = await Promise.all([
-          orgDoc.ref.get(),
-          orgDoc.ref.collection('mailLegalHolds').where('status', '==', 'active').limit(1).get(),
-        ]);
-        const freshOrgData = freshOrgSnap.data() || {};
-        if (!freshOrgSnap.exists || freshOrgData.mailServiceActive === true || !freshOrgData.mailPurgeScheduledAt) {
+        // Atomically claim the organization for purge inside a transaction so
+        // concurrent cron runs cannot double-purge or race with reactivation.
+        const claimedForPurge = await adminDb.runTransaction(async (tx) => {
+          const freshOrgSnap = await tx.get(orgDoc.ref);
+          const freshOrgData = freshOrgSnap.data() || {};
+          if (
+            !freshOrgSnap.exists ||
+            freshOrgData.mailServiceActive === true ||
+            !freshOrgData.mailPurgeScheduledAt ||
+            freshOrgData.mailLifecycleState === 'purging' ||
+            freshOrgData.mailLifecycleState === 'purged'
+          ) {
+            return false;
+          }
+          const freshScheduledMs = new Date(freshOrgData.mailPurgeScheduledAt).getTime();
+          if (Number.isNaN(freshScheduledMs) || freshScheduledMs > nowMs) {
+            return false;
+          }
+          tx.update(orgDoc.ref, {
+            mailLifecycleState: 'purging',
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          return true;
+        });
+        if (!claimedForPurge) {
           continue;
         }
+
+        // Re-check legal holds immediately after claiming so a newly placed hold still wins.
+        const preDeleteHolds = await orgDoc.ref
+          .collection('mailLegalHolds')
+          .where('status', '==', 'active')
+          .limit(1)
+          .get();
         if (!preDeleteHolds.empty) {
           await orgDoc.ref.update({ mailLifecycleState: 'held', updatedAt: FieldValue.serverTimestamp() });
           await logMailAuditEvent({
@@ -644,18 +685,21 @@ export async function purgeExpiredMailData(): Promise<{
           continue;
         }
 
-        await orgDoc.ref.update({ mailLifecycleState: 'purging', updatedAt: FieldValue.serverTimestamp() });
-
-        // Remove user principals from Stalwart
+        // Remove user principals from Stalwart first; abort Firestore deletion if any fail
+        // so the next cron run can retry cleanly without orphaning Stalwart accounts.
+        let stalwartCleanupFailed = false;
         for (const uDoc of usersSnap.docs) {
           const primaryEmail = (uDoc.data().primaryEmail || '').toLowerCase().trim();
           if (primaryEmail) {
-            await dispatchStalwartApi('DELETE', `/api/principal/${encodeURIComponent(primaryEmail)}`);
+            const delRes = await dispatchStalwartApi('DELETE', `/api/principal/${encodeURIComponent(primaryEmail)}`);
+            if (!delRes.ok) {
+              stalwartCleanupFailed = true;
+            }
           }
         }
 
         // Remove mailing lists & domain from Stalwart
-        if (domain) {
+        if (domain && !stalwartCleanupFailed) {
           try {
             const mlRes = await callStalwartJmap([
               ['x:MailingList/get', { accountId: 'b', ids: null }, 'mlList'],
@@ -666,9 +710,13 @@ export async function purgeExpiredMailData(): Promise<{
               .map((m) => m.id)
               .filter(Boolean);
             if (domainMls.length > 0) {
-              await callStalwartJmap([
+              const delMlRes = await callStalwartJmap([
                 ['x:MailingList/set', { accountId: 'b', destroy: domainMls }, 'delMls'],
               ]);
+              const mlSetResp = delMlRes.find((r) => r[0] === 'x:MailingList/set' && r[2] === 'delMls')?.[1];
+              if (mlSetResp?.notDestroyed && Object.keys(mlSetResp.notDestroyed).length > 0) {
+                stalwartCleanupFailed = true;
+              }
             }
             const domRes = await callStalwartJmap([
               ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
@@ -676,13 +724,26 @@ export async function purgeExpiredMailData(): Promise<{
             const domList: any[] = domRes.find((r) => r[0] === 'x:Domain/get')?.[1]?.list || [];
             const matchedDom = domList.find((d) => (d.name || '').toLowerCase() === domain);
             if (matchedDom?.id) {
-              await callStalwartJmap([
+              const delDomRes = await callStalwartJmap([
                 ['x:Domain/set', { accountId: 'b', destroy: [matchedDom.id] }, 'delDom'],
               ]);
+              const domSetResp = delDomRes.find((r) => r[0] === 'x:Domain/set' && r[2] === 'delDom')?.[1];
+              if (domSetResp?.notDestroyed?.[matchedDom.id] && domSetResp.notDestroyed[matchedDom.id]?.type !== 'notFound') {
+                stalwartCleanupFailed = true;
+              }
             }
           } catch (stalwartErr) {
-            console.warn('[Stalwart Purge] Domain cleanup warning:', stalwartErr);
+            console.error('[Stalwart Purge] Domain cleanup failed; deferring Firestore purge:', stalwartErr);
+            stalwartCleanupFailed = true;
           }
+        }
+
+        if (stalwartCleanupFailed) {
+          await orgDoc.ref.update({
+            mailLifecycleState: 'deactivated',
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+          continue;
         }
 
         // Delete Firestore subcollections in batches
@@ -836,6 +897,14 @@ export async function purgeExpiredMailData(): Promise<{
             ownerEmail = await resolveOrganizationOwnerEmail(orgData);
           }
 
+          // Remove Stalwart principal before deleting Firestore record so failed cleanups retry next run
+          if (userEmail) {
+            const delRes = await dispatchStalwartApi('DELETE', `/api/principal/${encodeURIComponent(userEmail)}`);
+            if (!delRes.ok) {
+              continue;
+            }
+          }
+
           await uDoc.ref.delete();
           // Purge mailbox-scoped settings and MFA state so reused addresses never inherit prior data
           await Promise.all([
@@ -847,9 +916,6 @@ export async function purgeExpiredMailData(): Promise<{
               ? orgDoc.ref.collection('mailUserMfa').doc(encodeURIComponent(userEmail)).delete().catch(() => null)
               : Promise.resolve(),
           ]);
-          if (userEmail) {
-            await dispatchStalwartApi('DELETE', `/api/principal/${encodeURIComponent(userEmail)}`);
-          }
 
           await logMailAuditEvent({
             orgId,

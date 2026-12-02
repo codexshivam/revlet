@@ -11,7 +11,7 @@ import {
   deleteDNSRecord,
 } from './dns-service';
 import { validateAndSanitizeInput, stripScripts } from '@/lib/security/sanitize';
-import { hashMailPassword, hashMailPasswordAsync } from '@/lib/security/mail-crypto';
+import { hashMailPasswordAsync } from '@/lib/security/mail-crypto';
 import { encryptToken, decryptToken } from '@/lib/security/encryption';
 import {
   assertActiveMailDomainBinding,
@@ -1458,7 +1458,7 @@ export async function createMailUser(
       lastName,
       displayName,
       primaryEmail,
-      passwordHash: hashMailPassword(payload.password),
+      passwordHash: await hashMailPasswordAsync(payload.password),
       stalwartAccountId: stalwartAccountId || null,
       aliases: [],
       orgUnitPath,
@@ -1637,7 +1637,7 @@ export async function resetMailUserPassword(
     });
 
     await userRef.update({
-      passwordHash: hashMailPassword(newPassword),
+      passwordHash: await hashMailPasswordAsync(newPassword),
       updatedAt: nowIso,
       passwordUpdatedAt: nowIso,
       passwordUpdatedBy: email,
@@ -1687,10 +1687,14 @@ export async function resetMailUserMfa(
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    await orgRef
+    const resetBatch = adminDb.batch();
+    const mfaCollection = orgRef.collection('mailUserMfa');
+    const legacyRef = mfaCollection.doc(encodeURIComponent(targetEmail));
+    if (legacyRef.id !== userId) resetBatch.delete(legacyRef);
+    resetBatch.set(orgRef
       .collection('mailUserMfa')
-      .doc(encodeURIComponent(targetEmail))
-      .set({
+      .doc(userId), {
+        version: nowMs,
         email: targetEmail,
         totpEnabled: false,
         totpSecret: null,
@@ -1707,11 +1711,12 @@ export async function resetMailUserMfa(
         adminResetBy: email,
       });
 
-    await userRef.update({
+    resetBatch.update(userRef, {
       sessionRevokedAt: nowMs,
       sessionsRevokedAt: nowMs,
       updatedAt: nowIso,
     });
+    await resetBatch.commit();
 
     await logMailAuditEvent({
       orgId,

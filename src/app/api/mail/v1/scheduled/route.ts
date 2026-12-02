@@ -3,6 +3,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 
+const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const MAX_DISPATCH_ATTEMPTS = 5;
+
 function verifyInternalServiceSecret(req: NextRequest): boolean {
   const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
   if (!configuredSecret) return false;
@@ -33,16 +36,29 @@ export async function GET(req: NextRequest) {
       const queue = adminDb.collectionGroup('mailScheduledMessages');
       const [ready, expired] = await Promise.all([
         queue.where('status', '==', 'scheduled').where('sendAt', '<=', nowIso).limit(8).get(),
-        queue.where('status', '==', 'dispatching').where('sendAt', '<=', nowIso).limit(8).get(),
+        queue.where('status', '==', 'dispatching').where('sendAt', '<=', nowIso).limit(4).get(),
       ]);
-      const candidates = [...expired.docs, ...ready.docs].slice(0, 8);
+      // Reserve at least 4 slots for fresh `ready` jobs so stuck retries cannot starve new sends
+      const expiredDocs = expired.docs.slice(0, 4);
+      const readyDocs = ready.docs.slice(0, 8 - expiredDocs.length);
+      const candidates = [...expiredDocs, ...readyDocs];
       const claimed = (await Promise.all(candidates.map(({ ref }) => adminDb.runTransaction(async (tx) => {
         const fresh = await tx.get(ref);
         const d = fresh.data();
         if (!d || !['scheduled', 'dispatching'].includes(d.status) || d.sendAt > nowIso) return null;
+        const prevAttempts = Number(d.attempts || 0);
+        if (prevAttempts >= MAX_DISPATCH_ATTEMPTS) {
+          tx.update(ref, {
+            status: 'failed',
+            claimId: FieldValue.delete(),
+            error: 'Max dispatch attempts exceeded',
+            updatedAt: nowIso,
+          });
+          return null;
+        }
         const claimId = crypto.randomUUID();
         const requestedSendAt = d.requestedSendAt || d.sendAt;
-        const attempts = Number(d.attempts || 0) + 1;
+        const attempts = prevAttempts + 1;
         tx.update(ref, {
           status: 'dispatching',
           claimId,
@@ -59,8 +75,8 @@ export async function GET(req: NextRequest) {
     const orgId = (req.nextUrl.searchParams.get('orgId') || '').trim();
     const ownerEmail = (req.nextUrl.searchParams.get('ownerEmail') || '').toLowerCase().trim();
     const actorUid = (req.nextUrl.searchParams.get('actorUid') || '').trim();
-    if (!orgId || !ownerEmail || !actorUid) {
-      return NextResponse.json({ ok: false, error: 'Missing mailbox identity.' }, { status: 400 });
+    if (!orgId || !SAFE_DOC_ID_RE.test(orgId) || !ownerEmail || !actorUid) {
+      return NextResponse.json({ ok: false, error: 'Missing or invalid mailbox identity.' }, { status: 400 });
     }
 
     const snap = await adminDb
@@ -105,8 +121,8 @@ export async function POST(req: NextRequest) {
     const actorUid = String(body.actorUid || '').trim();
     const id = crypto.createHash('sha256').update(JSON.stringify([ownerEmail, actorUid, submissionId])).digest('hex');
 
-    if (!orgId || !ownerEmail || !actorUid) {
-      return NextResponse.json({ ok: false, error: 'orgId and ownerEmail are required.' }, { status: 400 });
+    if (!orgId || !SAFE_DOC_ID_RE.test(orgId) || !ownerEmail || !actorUid) {
+      return NextResponse.json({ ok: false, error: 'Valid orgId and ownerEmail are required.' }, { status: 400 });
     }
 
     const nowIso = new Date().toISOString();
@@ -165,8 +181,8 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json();
     const orgId = String(body.orgId || '').trim();
     const id = String(body.id || '').trim();
-    if (!orgId || !id) {
-      return NextResponse.json({ ok: false, error: 'orgId and id are required.' }, { status: 400 });
+    if (!orgId || !SAFE_DOC_ID_RE.test(orgId) || !id || !SAFE_DOC_ID_RE.test(id)) {
+      return NextResponse.json({ ok: false, error: 'Valid orgId and id are required.' }, { status: 400 });
     }
 
     const docRef = adminDb
@@ -268,8 +284,8 @@ export async function DELETE(req: NextRequest) {
     const id = (req.nextUrl.searchParams.get('id') || '').trim();
     const ownerEmail = (req.nextUrl.searchParams.get('ownerEmail') || '').toLowerCase().trim();
     const actorUid = (req.nextUrl.searchParams.get('actorUid') || '').trim();
-    if (!orgId || !id || !ownerEmail || !actorUid) {
-      return NextResponse.json({ ok: false, error: 'orgId, id, and ownerEmail are required.' }, { status: 400 });
+    if (!orgId || !SAFE_DOC_ID_RE.test(orgId) || !id || !SAFE_DOC_ID_RE.test(id) || !ownerEmail || !actorUid) {
+      return NextResponse.json({ ok: false, error: 'Valid orgId, id, and ownerEmail are required.' }, { status: 400 });
     }
 
     const docRef = adminDb

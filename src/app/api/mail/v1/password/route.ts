@@ -1,11 +1,12 @@
 import crypto from 'crypto';
+import { FieldValue } from 'firebase-admin/firestore';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 import {
   verifyMailPasswordHash,
-  hashMailPassword,
+  hashMailPasswordAsync,
 } from '@/lib/security/mail-crypto';
-import { syncStalwartUserPrincipal } from '@/lib/mail-internal';
+import { logMailAuditEvent, syncStalwartUserPrincipal } from '@/lib/mail-internal';
 import { sendRevletAccountEmail } from '@/lib/revlet-alerts';
 
 function verifyInternalServiceSecret(req: NextRequest): boolean {
@@ -32,6 +33,9 @@ function verifyInternalServiceSecret(req: NextRequest): boolean {
  * Verifies current password against Firestore scrypt hash, updates hash,
  * and synchronizes new credentials to Stalwart Mail Server.
  */
+export const maxDuration = 60;
+const PASSWORD_CHANGE_LEASE_MS = 5 * 60_000;
+
 export async function POST(req: NextRequest) {
   if (!verifyInternalServiceSecret(req)) {
     return NextResponse.json(
@@ -47,7 +51,7 @@ export async function POST(req: NextRequest) {
     const currentPassword = typeof body.currentPassword === 'string' ? body.currentPassword : '';
     const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
 
-    if (!orgId || !userId || !currentPassword || !newPassword) {
+    if (!orgId || !userId || !currentPassword || currentPassword.length > 1024 || !newPassword) {
       return NextResponse.json(
         { ok: false, error: 'Missing required parameters.' },
         { status: 400 }
@@ -91,6 +95,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (String(orgDoc.get('status')).toLowerCase() === 'suspended' || orgDoc.get('mailServiceActive') !== true) {
+      return NextResponse.json({ ok: false, error: 'Organization mail service is unavailable.' }, { status: 403 });
+    }
     const userRef = orgRef.collection('mailUsers').doc(userId);
     const userDoc = await userRef.get();
 
@@ -116,8 +123,10 @@ export async function POST(req: NextRequest) {
     }
 
     // Verify current password
-    const isCurrentValid = verifyMailPasswordHash(currentPassword, userData.passwordHash);
+    const isCurrentValid = await verifyMailPasswordHash(currentPassword, userData.passwordHash);
+    const audit = { orgId, actorUid: userId, actorEmail: userData.primaryEmail, target: userId };
     if (!isCurrentValid) {
+      await logMailAuditEvent({ ...audit, action: 'MAIL_PASSWORD_CHANGE_FAILED' });
       return NextResponse.json(
         { ok: false, error: 'Current password is incorrect.' },
         { status: 400 }
@@ -128,36 +137,67 @@ export async function POST(req: NextRequest) {
     const orgData = orgDoc.data() || {};
     const domain = (orgData.domain || '').toLowerCase().trim();
 
+    const newHash = await hashMailPasswordAsync(newPassword);
+    const writer = crypto.randomUUID();
+    const acquired = await adminDb.runTransaction(async tx => {
+      const fresh = await tx.get(userRef);
+      if (!fresh.exists || fresh.get('status') !== 'active' || fresh.get('passwordHash') !== userData.passwordHash ||
+          (fresh.get('passwordChangeWriter') && Number(fresh.get('passwordChangeExpiresAt') || 0) > Date.now())) return false;
+      tx.update(userRef, { passwordChangeWriter: writer, passwordChangeExpiresAt: Date.now() + PASSWORD_CHANGE_LEASE_MS });
+      return true;
+    });
+    if (!acquired) return NextResponse.json({ ok: false, error: 'A password update is already in progress.' }, { status: 409 });
+
+    const providerMailbox = {
+      primaryEmail: userData.primaryEmail,
+      displayName: userData.displayName || userData.firstName,
+      orgUnitPath: userData.orgUnitPath || '/',
+      aliases: Array.isArray(userData.aliases) ? userData.aliases : [],
+      domain,
+      isCatchAllTarget: orgData.mailCatchAllUserId === userId,
+      requireExisting: true,
+      expectedPrincipalId: userData.stalwartAccountId || null,
+    };
+    let nowMs = Date.now();
+    let nowIso = new Date(nowMs).toISOString();
+    let safeToRelease = false;
     try {
-      await syncStalwartUserPrincipal({
-        primaryEmail: userData.primaryEmail,
-        displayName: userData.displayName || userData.firstName,
-        orgUnitPath: userData.orgUnitPath || '/',
-        aliases: Array.isArray(userData.aliases) ? userData.aliases : [],
-        domain,
-        isCatchAllTarget: orgData.mailCatchAllUserId === userId,
-        plainPassword: newPassword,
-        expectedPrincipalId: userData.stalwartAccountId || null,
+      const updatedPrincipal = await syncStalwartUserPrincipal({ ...providerMailbox, plainPassword: newPassword });
+      if (!updatedPrincipal) throw new Error('Mail server did not confirm the password update.');
+      nowMs = Date.now();
+      nowIso = new Date(nowMs).toISOString();
+      await adminDb.runTransaction(async tx => {
+        const fresh = await tx.get(userRef);
+        if (fresh.get('passwordChangeWriter') !== writer || fresh.get('passwordChangeExpiresAt') <= Date.now() || fresh.get('passwordHash') !== userData.passwordHash)
+          throw new Error('Mailbox credentials changed while updating the password.');
+        tx.update(userRef, {
+          passwordHash: newHash, updatedAt: nowIso, passwordUpdatedAt: nowIso,
+          sessionRevokedAt: nowMs, sessionsRevokedAt: nowMs, passwordChangeWriter: FieldValue.delete(), passwordChangeExpiresAt: FieldValue.delete(),
+        });
       });
-    } catch (stalwartErr: any) {
-      console.error('Failed to sync updated password to Stalwart:', stalwartErr);
-      return NextResponse.json(
-        { ok: false, error: 'Could not update mailbox password on the mail server. Please try again.' },
-        { status: 502 }
-      );
+    } catch {
+      // A failed response may follow a successful commit. Read the authoritative
+      // hash before attempting to restore the provider password.
+      const fresh = await userRef.get().catch(() => null);
+      if (fresh?.get('passwordHash') !== newHash) {
+        if (fresh?.get('passwordHash') === userData.passwordHash && fresh?.get('passwordChangeWriter') === writer && fresh.get('passwordChangeExpiresAt') > Date.now()) {
+          try {
+            safeToRelease = Boolean(await syncStalwartUserPrincipal({ ...providerMailbox, plainPassword: currentPassword }));
+          } catch {
+            console.error('[Mail password] Provider rollback requires reconciliation.', { orgId, userId });
+          }
+        }
+        await logMailAuditEvent({ ...audit, action: 'MAIL_PASSWORD_CHANGE_FAILED', metadata: { rollbackConfirmed: safeToRelease } });
+        return NextResponse.json({ ok: false, error: safeToRelease ? 'Password change failed. Your previous password was restored.' : 'Password change requires reconciliation.' }, { status: 502 });
+      }
+    } finally {
+      if (safeToRelease) await adminDb.runTransaction(async tx => {
+        const fresh = await tx.get(userRef);
+        if (fresh.get('passwordChangeWriter') === writer) tx.update(userRef, { passwordChangeWriter: FieldValue.delete(), passwordChangeExpiresAt: FieldValue.delete() });
+      }).catch(() => console.error('[Mail password] Could not clear password writer.', { orgId, userId }));
     }
 
-    // Commit password hash in Firestore and revoke prior webmail sessions only after provider sync succeeds
-    const newHash = hashMailPassword(newPassword);
-    const nowMs = Date.now();
-    const nowIso = new Date(nowMs).toISOString();
-    await userRef.update({
-      passwordHash: newHash,
-      updatedAt: nowIso,
-      passwordUpdatedAt: nowIso,
-      sessionRevokedAt: nowMs,
-      sessionsRevokedAt: nowMs,
-    });
+    await logMailAuditEvent({ ...audit, action: 'MAIL_PASSWORD_CHANGED' });
 
     // Send branded security notification email from accounts@revlet.me
     const targetEmail = (userData.primaryEmail || '').trim().toLowerCase();
@@ -190,11 +230,12 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      sessionsRevokedAt: nowMs,
       message: 'Password updated successfully.',
     });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to update password.' },
+      { ok: false, error: 'Failed to update password.' },
       { status: 500 }
     );
   }

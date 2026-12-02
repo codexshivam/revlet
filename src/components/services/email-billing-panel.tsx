@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useUser } from '@/firebase';
 import { Button } from '@/components/ui/button';
-import { useToast } from '@/hooks/use-toast';
+import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import {
   MAIL_CAPABILITY_MATRIX,
@@ -53,7 +53,6 @@ export function EmailBillingPanel({
   onPlanSynced,
 }: EmailBillingPanelProps) {
   const { user } = useUser();
-  const { toast } = useToast();
 
   const [interval, setInterval] = useState<RevletBillingInterval>('annual');
   const [snapshot, setSnapshot] = useState<OrgBillingSnapshot | null>(null);
@@ -129,7 +128,7 @@ export function EmailBillingPanel({
         setSyncing(false);
       }
     },
-    [user, orgId, orgName, onPlanSynced, toast]
+    [user, orgId, orgName, onPlanSynced]
   );
 
   const effectiveTier: RevletMailPlanTier = useMemo(() => {
@@ -176,8 +175,8 @@ export function EmailBillingPanel({
 
     if (!snapshot?.configured) {
       toast({
-        title: 'RevenueCat API key not set',
-        description: 'Set NEXT_PUBLIC_REVENUECAT_API_KEY in Vercel / .env.local to enable Test Store or Paddle checkout.',
+        title: 'Billing checkout unavailable',
+        description: 'Online plan upgrades are temporarily unavailable. Please try again later or contact support.',
         variant: 'destructive',
       });
       return;
@@ -186,8 +185,8 @@ export function EmailBillingPanel({
     const pkg = getPackageFor(tier, interval);
     if (!pkg) {
       toast({
-        title: 'Package unavailable',
-        description: `Could not find ${tier}_${interval} in your current RevenueCat offering.`,
+        title: 'Plan unavailable',
+        description: 'The selected billing plan is not currently available. Please try again later or contact support.',
         variant: 'destructive',
       });
       return;

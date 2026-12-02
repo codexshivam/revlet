@@ -182,11 +182,12 @@ export function StepUpMfaDialog({
       if (!cred) throw new Error("Passkey verification cancelled")
       const resp = cred.response as AuthenticatorAssertionResponse
 
+      const freshToken = await user.getIdToken()
       const verifyRes = await fetch("/api/auth/mfa", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${freshToken}`,
         },
         body: JSON.stringify({
           action: "step_up_verify",
@@ -323,9 +324,10 @@ export function StepUpMfaDialog({
                     <Label className="text-xs">6-Digit Authenticator Code</Label>
                     <Input
                       value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value)}
+                      onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                       placeholder="123456"
-                      maxLength={6}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
                       className="font-mono tracking-widest text-center"
                     />
                   </div>
@@ -389,9 +391,10 @@ export function StepUpMfaDialog({
                       <Label className="text-xs">6-Digit Email Code</Label>
                       <Input
                         value={emailCode}
-                        onChange={(e) => setEmailCode(e.target.value)}
+                        onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                         placeholder="123456"
-                        maxLength={6}
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
                         className="font-mono tracking-widest text-center"
                       />
                       <Button
@@ -402,6 +405,16 @@ export function StepUpMfaDialog({
                       >
                         {submitting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
                         Verify Email Code
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={handleSendSecondaryEmailCode}
+                        disabled={submitting}
+                        className="w-full text-xs text-muted-foreground"
+                      >
+                        Resend Verification Code
                       </Button>
                     </div>
                   )}

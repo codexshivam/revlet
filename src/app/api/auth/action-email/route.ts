@@ -1,18 +1,24 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { adminAuth } from '@/firebase/admin';
+import { FieldValue } from 'firebase-admin/firestore';
+import { adminAuth, adminDb } from '@/firebase/admin';
 import { verifyStepUpToken } from '@/lib/mfa';
 import { getEnrolledFactorCounts, getPrivateMfaRef, readPrivateMfaState } from '@/lib/mfa-store';
 import { sendRevletAccountEmail } from '@/lib/revlet-alerts';
+import { verifyTurnstileToken } from '@/lib/turnstile';
+
+const STRICT_EMAIL_REGEX = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
 
 function resolveActionBaseUrl(req: NextRequest): string {
   const configured = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/$/, '');
   if (configured && configured.startsWith('https://')) {
     return configured;
   }
-  const host = req.headers.get('x-forwarded-host') || req.headers.get('host') || 'app.revlet.me';
-  const proto = req.headers.get('x-forwarded-proto') || (host.includes('localhost') ? 'http' : 'https');
-  if (host.includes('localhost') || host.includes('127.0.0.1')) {
-    return `${proto}://${host}`;
+  if (process.env.NODE_ENV !== 'production') {
+    const host = (req.headers.get('host') || '').trim();
+    if (/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
+      return `http://${host}`;
+    }
   }
   return 'https://app.revlet.me';
 }
@@ -45,46 +51,86 @@ export async function POST(req: NextRequest) {
     const type = typeof body.type === 'string' ? body.type : '';
     const baseUrl = resolveActionBaseUrl(req);
 
-    // 1. Password Reset Email (Public, initiated from /login)
+    // 1. Password Reset Email (Public, initiated from /login — Turnstile + per-email cooldown + non-enumerating)
     if (type === 'password_reset') {
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-      if (!email || !email.includes('@')) {
+      if (!email || email.length > 254 || !STRICT_EMAIL_REGEX.test(email)) {
         return NextResponse.json(
           { ok: false, error: 'Please provide a valid email address.' },
           { status: 400 }
         );
       }
 
-      const rawLink = await adminAuth.generatePasswordResetLink(email, {
-        url: `${baseUrl}/login`,
-        handleCodeInApp: false,
-      });
-      const actionUrl = rewriteFirebaseActionLink(rawLink, baseUrl, 'resetPassword', '/login');
+      const turnstileToken = typeof body.turnstileToken === 'string' ? body.turnstileToken.trim() : '';
+      if (process.env.TURNSTILE_SECRET_KEY || process.env.CLOUDFLARE_TURNSTILE_SECRET_KEY) {
+        if (!turnstileToken) {
+          return NextResponse.json(
+            { ok: false, error: 'Please complete the security verification challenge.' },
+            { status: 400 }
+          );
+        }
+        const clientIp =
+          (req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for') || '')
+            .split(',')[0]
+            ?.trim() || undefined;
+        const tsCheck = await verifyTurnstileToken({
+          token: turnstileToken,
+          clientIp,
+          expectedAction: 'password_reset',
+        });
+        if (!tsCheck.ok) {
+          return NextResponse.json(
+            { ok: false, error: 'Security verification failed. Please retry.' },
+            { status: 403 }
+          );
+        }
+      }
 
-      const sendResult = await sendRevletAccountEmail({
-        to: email,
-        subject: 'Reset your Revlet account password',
-        title: 'Password Reset Request',
-        subtitle: `A password reset was requested for your Revlet administrative account (${email}).`,
-        summaryLines: [
-          'Click the button below to choose a new password for your Revlet account.',
-          'For your security, this single-use link expires in 1 hour. If you did not request a password reset, no changes have been made to your account.',
-        ],
-        ctaLabel: 'Reset Account Password',
-        ctaUrl: actionUrl,
-        details: [
-          { label: 'Account Email', value: email },
-          { label: 'Action Type', value: 'Password Reset' },
-          { label: 'Portal', value: 'app.revlet.me' },
-        ],
-      });
+      // Per-email 60-second cooldown to prevent inbox bombing / SES exhaustion
+      const emailHash = crypto.createHash('sha256').update(email).digest('hex').slice(0, 32);
+      const rateRef = adminDb.collection('system').doc('authRateLimits').collection('passwordReset').doc(emailHash);
+      const nowMs = Date.now();
+      const rateSnap = await rateRef.get();
+      const lastSentAt = Number(rateSnap.data()?.lastSentAt) || 0;
+      if (nowMs - lastSentAt < 60_000) {
+        // Return generic 200 to avoid leaking whether an email exists
+        return NextResponse.json({ ok: true, sent: true });
+      }
+      await rateRef.set({ lastSentAt: nowMs, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
 
-      return NextResponse.json(
-        sendResult.sent
-          ? { ok: true, sent: true }
-          : { ok: false, sent: false, error: 'Failed to dispatch password reset email.' },
-        { status: sendResult.sent ? 200 : 502 }
-      );
+      try {
+        const rawLink = await adminAuth.generatePasswordResetLink(email, {
+          url: `${baseUrl}/login`,
+          handleCodeInApp: false,
+        });
+        const actionUrl = rewriteFirebaseActionLink(rawLink, baseUrl, 'resetPassword', '/login');
+
+        await sendRevletAccountEmail({
+          to: email,
+          subject: 'Reset your Revlet account password',
+          title: 'Password Reset Request',
+          subtitle: `A password reset was requested for your Revlet administrative account (${email}).`,
+          summaryLines: [
+            'Click the button below to choose a new password for your Revlet account.',
+            'For your security, this single-use link expires in 1 hour. If you did not request a password reset, no changes have been made to your account.',
+          ],
+          ctaLabel: 'Reset Account Password',
+          ctaUrl: actionUrl,
+          details: [
+            { label: 'Account Email', value: email },
+            { label: 'Action Type', value: 'Password Reset' },
+            { label: 'Portal', value: 'app.revlet.me' },
+          ],
+        });
+      } catch (resetErr: any) {
+        const errCode = resetErr?.errorInfo?.code || resetErr?.code || '';
+        if (errCode !== 'auth/user-not-found') {
+          console.error('[action-email] password_reset dispatch error:', errCode || resetErr?.message);
+        }
+      }
+
+      // Always return 200 to prevent account enumeration
+      return NextResponse.json({ ok: true, sent: true });
     }
 
     // 1b. Password Updated Confirmation Email (Requires recent auth_time or recent password reset, deduplicated)
@@ -108,13 +154,19 @@ export async function POST(req: NextRequest) {
       } else {
         const requestedEmail =
           typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-        if (!requestedEmail || !requestedEmail.includes('@')) {
+        if (!requestedEmail || requestedEmail.length > 254 || !STRICT_EMAIL_REGEX.test(requestedEmail)) {
           return NextResponse.json(
-            { ok: false, error: 'Valid account email is required.' },
-            { status: 400 }
+            { ok: false, error: 'Unauthorized' },
+            { status: 401 }
           );
         }
-        const userRecord = await adminAuth.getUserByEmail(requestedEmail);
+        let userRecord;
+        try {
+          userRecord = await adminAuth.getUserByEmail(requestedEmail);
+        } catch {
+          // Return identical 401 to prevent unauthenticated account enumeration
+          return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+        }
         const validAfterMs = userRecord.tokensValidAfterTime
           ? Date.parse(userRecord.tokensValidAfterTime)
           : 0;
@@ -132,12 +184,19 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // Deduplicate password-updated alerts within a 2-minute window
+      // Deduplicate password-updated alerts within a 2-minute window and bump mfaSessionVersion
+      // so existing MFA session cookies on other devices are invalidated after a password change.
       const state = await readPrivateMfaState(targetUid);
       if (state.lastPasswordAlertAt && Date.now() - state.lastPasswordAlertAt < 2 * 60 * 1000) {
         return NextResponse.json({ ok: true, sent: true, deduplicated: true });
       }
-      await getPrivateMfaRef(targetUid).set({ lastPasswordAlertAt: Date.now() }, { merge: true });
+      await getPrivateMfaRef(targetUid).set(
+        {
+          lastPasswordAlertAt: Date.now(),
+          mfaSessionVersion: FieldValue.increment(1),
+        },
+        { merge: true }
+      );
 
       const sendResult = await sendRevletAccountEmail({
         to: targetEmail,
@@ -175,13 +234,9 @@ export async function POST(req: NextRequest) {
     const decoded = await adminAuth.verifyIdToken(idToken, true);
     const currentEmail = (decoded.email || '').trim().toLowerCase();
 
-    // 2a. Welcome Email on Account Creation
+    // 2a. Welcome Email on Account Creation (one-time per UID, strictly bound to verified token email)
     if (type === 'welcome') {
-      const targetEmail =
-        currentEmail ||
-        (typeof body.email === 'string' && body.email.includes('@')
-          ? body.email.trim().toLowerCase()
-          : '');
+      const targetEmail = currentEmail;
       if (!targetEmail) {
         return NextResponse.json(
           { ok: false, error: 'Account email is required.' },
@@ -189,10 +244,18 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const displayName =
-        typeof body.displayName === 'string' && body.displayName.trim()
-          ? body.displayName.trim()
-          : (typeof decoded.name === 'string' && decoded.name.trim()) || targetEmail;
+      const privRef = getPrivateMfaRef(decoded.uid);
+      const privSnap = await privRef.get();
+      if (privSnap.data()?.welcomeEmailSentAt) {
+        return NextResponse.json({ ok: true, sent: true, deduplicated: true });
+      }
+      await privRef.set({ welcomeEmailSentAt: Date.now() }, { merge: true });
+
+      const displayName = (
+        (typeof body.displayName === 'string' && body.displayName.trim()) ||
+        (typeof decoded.name === 'string' && decoded.name.trim()) ||
+        targetEmail
+      ).slice(0, 120);
 
       const sendResult = await sendRevletAccountEmail({
         to: targetEmail,
@@ -276,10 +339,21 @@ export async function POST(req: NextRequest) {
     if (type === 'change_email') {
       const newEmail =
         typeof body.newEmail === 'string' ? body.newEmail.trim().toLowerCase() : '';
-      if (!newEmail || !newEmail.includes('@') || !currentEmail) {
+      if (!newEmail || newEmail.length > 254 || !STRICT_EMAIL_REGEX.test(newEmail) || !currentEmail) {
         return NextResponse.json(
           { ok: false, error: 'A valid new email address is required.' },
           { status: 400 }
+        );
+      }
+
+      // Per-UID 60-second cooldown
+      const privRef = getPrivateMfaRef(decoded.uid);
+      const privSnap = await privRef.get();
+      const lastChangeSentAt = Number(privSnap.data()?.lastChangeEmailSentAt || 0);
+      if (Date.now() - lastChangeSentAt < 60_000) {
+        return NextResponse.json(
+          { ok: false, error: 'Please wait at least 60 seconds before requesting another email change.' },
+          { status: 429 }
         );
       }
 
@@ -303,6 +377,8 @@ export async function POST(req: NextRequest) {
           );
         }
       }
+
+      await privRef.set({ lastChangeEmailSentAt: Date.now() }, { merge: true });
 
       const rawLink = await adminAuth.generateVerifyAndChangeEmailLink(
         currentEmail,

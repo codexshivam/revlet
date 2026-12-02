@@ -190,16 +190,24 @@ export default function JoinWorkspaceInvitePage() {
         { merge: true }
       )
       const idToken = await cred.user.getIdToken(true)
-      await fetch("/api/auth/action-email", {
+      const verifyRes = await fetch("/api/auth/action-email", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({ type: "verify_email", email: offer.email }),
       })
-      setVerificationSent(true)
-      toast({
-        title: "Account created — verify your email",
-        description: `We sent a verification link to ${offer.email}. Verify it, then click Check again to join automatically.`,
-      })
+      if (!verifyRes.ok) {
+        toast({
+          variant: "destructive",
+          title: "Account created — email delivery failed",
+          description: `Your account was created, but we couldn't send the verification link to ${offer.email}. Click Resend verification email to try again.`,
+        })
+      } else {
+        setVerificationSent(true)
+        toast({
+          title: "Account created — verify your email",
+          description: `We sent a verification link to ${offer.email}. Verify it, then click Check again to join automatically.`,
+        })
+      }
     } catch (err: any) {
       const msg =
         err?.code === "auth/email-already-in-use"
@@ -216,11 +224,20 @@ export default function JoinWorkspaceInvitePage() {
     setBusy(true)
     try {
       const idToken = await user.getIdToken(true)
-      await fetch("/api/auth/action-email", {
+      const resendRes = await fetch("/api/auth/action-email", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({ type: "verify_email", email: user.email }),
       })
+      if (!resendRes.ok) {
+        const errData = await resendRes.json().catch(() => ({}))
+        toast({
+          variant: "destructive",
+          title: "Could not send email",
+          description: errData?.error || "Please try again in a moment.",
+        })
+        return
+      }
       setVerificationSent(true)
       toast({ title: "Verification email sent", description: `Check ${user.email} for the confirmation link.` })
     } catch {
@@ -253,6 +270,12 @@ export default function JoinWorkspaceInvitePage() {
           description: "Please click the verification link in your email inbox, then check again.",
         })
       }
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Verification check failed",
+        description: err?.message || "Could not refresh your verification status. Please try again.",
+      })
     } finally {
       setBusy(false)
     }

@@ -84,7 +84,7 @@ export async function callStalwartJmap(
   methodCalls: [string, Record<string, unknown>, string][]
 ): Promise<any[]> {
   const { baseUrl, authHeader, enabled } = getStalwartConfig();
-  if (!enabled) return [];
+  if (!enabled) throw new Error('Stalwart is unavailable.');
 
   const bodyStr = JSON.stringify({
     using: [
@@ -97,7 +97,7 @@ export async function callStalwartJmap(
   });
 
   const { ok, data } = await stalwartJsonRequest(`${baseUrl}/jmap/`, authHeader, bodyStr, 6000);
-  if (!ok) return [];
+  if (!ok || !Array.isArray(data?.methodResponses)) throw new Error('Stalwart JMAP request failed.');
   return Array.isArray(data?.methodResponses) ? data.methodResponses : [];
 }
 
@@ -129,7 +129,8 @@ export async function findStalwartAccountByEmail(cleanEmail: string): Promise<an
   const fallbackRes = await callStalwartJmap([
     ['x:Account/get', { accountId: 'b', ids: null, properties: ['id', 'emailAddress', 'name', 'aliases', 'description'] }, 'accList'],
   ]);
-  const accList: any[] = fallbackRes.find((r) => r[0] === 'x:Account/get')?.[1]?.list || [];
+  const accList = fallbackRes.find((r) => r[0] === 'x:Account/get')?.[1]?.list;
+  if (!Array.isArray(accList)) throw new Error('Could not verify mailbox principals.');
   return accList.find((a) => (a.emailAddress || '').toLowerCase() === cleanEmail) || null;
 }
 
@@ -140,7 +141,7 @@ export async function dispatchStalwartApi(
 ): Promise<{ ok: boolean; status: number }> {
   const { enabled } = getStalwartConfig();
   if (!enabled) {
-    return { ok: true, status: 200 };
+    return { ok: false, status: 503 };
   }
 
   // If deleting a user principal, also remove via Stalwart JMAP x:Account/set
@@ -274,6 +275,7 @@ export async function syncStalwartUserPrincipal(params: {
   domain: string;
   isCatchAllTarget: boolean;
   plainPassword?: string;
+  requireExisting?: boolean;
   isCreate?: boolean;
   expectedPrincipalId?: string | null;
   disabled?: boolean;
@@ -294,6 +296,7 @@ export async function syncStalwartUserPrincipal(params: {
     existingAcc = await findStalwartAccountByEmail(cleanEmail);
   }
 
+  if (params.requireExisting && !existingAcc) throw new Error('Existing mailbox could not be verified.');
   // Never create a brand-new Stalwart mailbox when suspending or deleting an account
   // that no longer exists on the mail server.
   if (!existingAcc && params.disabled) {
@@ -308,6 +311,15 @@ export async function syncStalwartUserPrincipal(params: {
     if (cleanAlias && cleanAlias !== cleanEmail && cleanAlias !== existingPrimaryEmail) {
       const [aLocal, aDomain] = cleanAlias.split('@');
       if (aLocal && aDomain) {
+        if (aDomain !== domainPart) {
+          const [primaryBinding, aliasBinding] = await Promise.all(
+            [domainPart, aDomain].map(name => adminDb.collection('mailDomainBindings').doc(name).get())
+          );
+          const orgId = primaryBinding.get('orgId');
+          if (!orgId || aliasBinding.get('orgId') !== orgId) {
+            throw new Error('Alias domain is not owned by this mailbox organization.');
+          }
+        }
         const aDomId =
           aDomain === domainPart
             ? domainId
@@ -407,10 +419,10 @@ export async function syncStalwartUserPrincipal(params: {
     ],
   ]);
   const updResp = updRes.find((r) => r[0] === 'x:Account/set' && r[2] === 'updUsr')?.[1];
-  if (updResp?.notUpdated?.[existingAcc.id]) {
+  if (!Object.prototype.hasOwnProperty.call(updResp?.updated || {}, existingAcc.id)) {
     const errDesc =
-      updResp.notUpdated[existingAcc.id]?.description ||
-      updResp.notUpdated[existingAcc.id]?.type ||
+      updResp?.notUpdated?.[existingAcc.id]?.description ||
+      updResp?.notUpdated?.[existingAcc.id]?.type ||
       'Provider rejected mailbox update.';
     throw new Error(String(errDesc));
   }
@@ -498,10 +510,10 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
       ],
     ]);
     const updResp = updRes.find((r) => r[0] === 'x:MailingList/set' && r[2] === 'updSharedMl')?.[1];
-    if (updResp?.notUpdated?.[existingMl.id]) {
+    if (!Object.hasOwn(updResp?.updated || {}, existingMl.id)) {
       const errDesc =
-        updResp.notUpdated[existingMl.id]?.description ||
-        updResp.notUpdated[existingMl.id]?.type ||
+        updResp?.notUpdated?.[existingMl.id]?.description ||
+        updResp?.notUpdated?.[existingMl.id]?.type ||
         'Provider rejected shared mailbox update.';
       throw new Error(String(errDesc));
     }
@@ -515,17 +527,21 @@ export async function deleteStalwartSharedMailboxPrincipal(email: string) {
     const mlRes = await callStalwartJmap([
       ['x:MailingList/get', { accountId: 'b', ids: null }, 'mlList'],
     ]);
-    const mlList: any[] = mlRes.find((r) => r[0] === 'x:MailingList/get')?.[1]?.list || [];
+    const mlList = mlRes.find((r) => r[0] === 'x:MailingList/get')?.[1]?.list;
+    if (!Array.isArray(mlList)) throw new Error('Could not list shared mailbox principals.');
     const targetMl = mlList.find(
       (m) => (m.emailAddress || '').toLowerCase() === cleanEmail
     );
     if (targetMl?.id) {
-      await callStalwartJmap([
+      const response = await callStalwartJmap([
         ['x:MailingList/set', { accountId: 'b', destroy: [targetMl.id] }, 'delSharedMl'],
       ]);
+      const result = response.find(item => item[0] === 'x:MailingList/set' && item[2] === 'delSharedMl')?.[1];
+      if (!result?.destroyed?.includes(targetMl.id) && result?.notDestroyed?.[targetMl.id]?.type !== 'notFound')
+        throw new Error('Provider did not confirm shared mailbox deletion.');
     }
   } catch (err) {
-    console.warn('[Stalwart Shared Mailbox Delete] Warning:', err);
+    throw err;
   }
 }
 
@@ -704,7 +720,8 @@ export async function purgeExpiredMailData(): Promise<{
             const mlRes = await callStalwartJmap([
               ['x:MailingList/get', { accountId: 'b', ids: null }, 'mlList'],
             ]);
-            const mlList: any[] = mlRes.find((r) => r[0] === 'x:MailingList/get')?.[1]?.list || [];
+            const mlList = mlRes.find((r) => r[0] === 'x:MailingList/get' && r[2] === 'mlList')?.[1]?.list;
+            if (!Array.isArray(mlList)) throw new Error('Could not verify organization mailing lists.');
             const domainMls = mlList
               .filter((m) => (m.emailAddress || '').toLowerCase().endsWith(`@${domain}`))
               .map((m) => m.id)
@@ -714,21 +731,22 @@ export async function purgeExpiredMailData(): Promise<{
                 ['x:MailingList/set', { accountId: 'b', destroy: domainMls }, 'delMls'],
               ]);
               const mlSetResp = delMlRes.find((r) => r[0] === 'x:MailingList/set' && r[2] === 'delMls')?.[1];
-              if (mlSetResp?.notDestroyed && Object.keys(mlSetResp.notDestroyed).length > 0) {
+              if (domainMls.some(id => !mlSetResp?.destroyed?.includes(id) && mlSetResp?.notDestroyed?.[id]?.type !== 'notFound')) {
                 stalwartCleanupFailed = true;
               }
             }
             const domRes = await callStalwartJmap([
               ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
             ]);
-            const domList: any[] = domRes.find((r) => r[0] === 'x:Domain/get')?.[1]?.list || [];
+            const domList = domRes.find((r) => r[0] === 'x:Domain/get' && r[2] === 'domList')?.[1]?.list;
+            if (!Array.isArray(domList)) throw new Error('Could not verify organization domain.');
             const matchedDom = domList.find((d) => (d.name || '').toLowerCase() === domain);
             if (matchedDom?.id) {
               const delDomRes = await callStalwartJmap([
                 ['x:Domain/set', { accountId: 'b', destroy: [matchedDom.id] }, 'delDom'],
               ]);
               const domSetResp = delDomRes.find((r) => r[0] === 'x:Domain/set' && r[2] === 'delDom')?.[1];
-              if (domSetResp?.notDestroyed?.[matchedDom.id] && domSetResp.notDestroyed[matchedDom.id]?.type !== 'notFound') {
+              if (!domSetResp?.destroyed?.includes(matchedDom.id) && domSetResp?.notDestroyed?.[matchedDom.id]?.type !== 'notFound') {
                 stalwartCleanupFailed = true;
               }
             }
@@ -747,7 +765,11 @@ export async function purgeExpiredMailData(): Promise<{
         }
 
         // Delete Firestore subcollections in batches
+        const privateRecords = await Promise.all(
+          ['mailUserMfa', 'mailUserSettings'].map(name => orgDoc.ref.collection(name).get())
+        );
         const allRefs = [
+          ...privateRecords.flatMap(snapshot => snapshot.docs.map(doc => doc.ref)),
           ...usersSnap.docs.map((d) => d.ref),
           ...groupsSnap.docs.map((d) => d.ref),
           ...sharedSnap.docs.map((d) => d.ref),
@@ -838,10 +860,8 @@ export async function purgeExpiredMailData(): Promise<{
         let orgWideHold = false;
         const heldEmails = new Set<string>();
         for (const hDoc of activeHoldsSnap.docs) {
-          const custodians: string[] = Array.isArray(hDoc.data().custodians)
-            ? hDoc.data().custodians.map((c: string) => String(c).toLowerCase().trim())
-            : [];
-          if (custodians.length === 0 || custodians.includes('*')) {
+          const custodians: string[] = (hDoc.get('custodianEmails') ?? hDoc.get('custodians') ?? []).map((c: string) => String(c).toLowerCase().trim());
+          if (hDoc.get('holdAllMailboxes') === true || custodians.length === 0 || custodians.includes('*')) {
             orgWideHold = true;
           } else {
             custodians.forEach((c) => heldEmails.add(c));
@@ -905,17 +925,19 @@ export async function purgeExpiredMailData(): Promise<{
             }
           }
 
-          await uDoc.ref.delete();
           // Purge mailbox-scoped settings and MFA state so reused addresses never inherit prior data
-          await Promise.all([
-            orgDoc.ref.collection('mailUserSettings').doc(uDoc.id).delete().catch(() => null),
-            userEmail
-              ? orgDoc.ref.collection('mailUserSettings').doc(encodeURIComponent(userEmail)).delete().catch(() => null)
-              : Promise.resolve(),
-            userEmail
-              ? orgDoc.ref.collection('mailUserMfa').doc(encodeURIComponent(userEmail)).delete().catch(() => null)
-              : Promise.resolve(),
-          ]);
+          const batch = adminDb.batch();
+          const recordIds = new Set([uDoc.id, ...(userEmail ? [encodeURIComponent(userEmail)] : [])]);
+          for (const name of ['mailUserMfa', 'mailUserSettings']) {
+            for (const id of recordIds) batch.delete(orgDoc.ref.collection(name).doc(id));
+          }
+          batch.delete(uDoc.ref);
+          try {
+            await batch.commit();
+          } catch (error) {
+            console.warn('[Mail retention] Mailbox records could not be purged:', error);
+            continue;
+          }
 
           await logMailAuditEvent({
             orgId,

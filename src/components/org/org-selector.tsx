@@ -124,6 +124,7 @@ export function OrgSelector({
           variant="outline"
           role="combobox"
           aria-expanded={open}
+          aria-label="Select organization"
           disabled={loading}
           className={cn(
             "justify-between h-9 text-xs font-bold border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 hover:text-black transition-all shadow-sm rounded-lg text-slate-800",
@@ -145,7 +146,7 @@ export function OrgSelector({
       </PopoverTrigger>
       <PopoverContent 
         className={cn(
-          "p-0 shadow-xl border-slate-200 bg-white overflow-hidden rounded-lg", 
+          "p-0 shadow-xl border-slate-200 bg-white overflow-hidden rounded-lg max-w-[calc(100vw-1.5rem)]", 
           compact ? "w-[260px] sm:w-[280px]" : "w-[calc(100vw-2rem)] sm:w-[450px]"
         )}
         align="start"
@@ -153,7 +154,7 @@ export function OrgSelector({
         <Command className="bg-white">
           <CommandInput 
             placeholder="Search organizations..." 
-            className="h-9 text-xs text-slate-800 placeholder:text-slate-400 bg-transparent outline-none focus:ring-0" 
+            className="h-9 text-base sm:text-xs text-slate-800 placeholder:text-slate-400 bg-transparent outline-none focus:ring-0" 
           />
           <CommandList className="border-t border-slate-100 max-h-[300px]">
             <CommandEmpty className="text-xs py-4 text-slate-400 text-center">No organizations found.</CommandEmpty>
@@ -266,7 +267,7 @@ export function OrgSelector({
                     setNewOrgName(e.target.value)
                     if (formError) setFormError("")
                   }}
-                  className="h-9 text-xs border-slate-200 font-medium"
+                  className="h-9 text-base sm:text-xs border-slate-200 font-medium"
                   required
                 />
               </div>
@@ -283,7 +284,7 @@ export function OrgSelector({
                     setNewOrgDomain(e.target.value)
                     if (formError) setFormError("")
                   }}
-                  className="h-9 text-xs border-slate-200 font-medium"
+                  className="h-9 text-base sm:text-xs border-slate-200 font-medium"
                   required
                 />
                 <p className="text-[10px] text-slate-400">

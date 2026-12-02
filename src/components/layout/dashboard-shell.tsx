@@ -215,7 +215,7 @@ function DashboardShellInner({
 
   return (
     <InsidePersistentShellContext.Provider value={true}>
-      <div className="h-screen h-[100dvh] w-full flex bg-slate-50 overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <div className="h-screen h-[100dvh] w-full flex bg-slate-50 overflow-hidden pt-[env(safe-area-inset-top)]">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-3.5 focus:py-2 focus:rounded-lg focus:bg-primary focus:text-white focus:text-xs focus:font-medium focus:shadow-md focus:outline-none"
@@ -319,25 +319,34 @@ function DashboardShellInner({
                 label: "Overview",
                 icon: LayoutDashboard,
                 href: "/account/home",
-                active: pathname === "/account/home" || /^\/orgs\/[^/]+\/overview/.test(pathname || ""),
+                active: pathname === "/account/home" || /^\/orgs\/[^/]+\/overview(?:\/|$)/.test(pathname || ""),
               },
               {
                 label: "DNS",
                 icon: Globe,
                 href: "/services/dns",
-                active: (pathname || "").includes("/dns"),
+                active:
+                  pathname === "/services/dns" ||
+                  (pathname || "").startsWith("/services/dns/") ||
+                  /^\/orgs\/[^/]+\/dns(?:\/|$)/.test(pathname || ""),
               },
               {
                 label: "Email",
                 icon: Mail,
                 href: "/services/email",
-                active: (pathname || "").includes("/email"),
+                active:
+                  pathname === "/services/email" ||
+                  (pathname || "").startsWith("/services/email/") ||
+                  /^\/orgs\/[^/]+\/email(?:\/|$)/.test(pathname || ""),
               },
               {
                 label: "Team",
                 icon: Users,
                 href: "/management/team",
-                active: (pathname || "").includes("/team") || (pathname || "").includes("/settings"),
+                active:
+                  pathname === "/management/team" ||
+                  (pathname || "").startsWith("/management/team/") ||
+                  /^\/orgs\/[^/]+\/team(?:\/|$)/.test(pathname || ""),
               },
             ].map((item) => (
               <Link

@@ -8,6 +8,10 @@ import {
   sendRevletMailerDaemonEmail,
 } from '@/lib/revlet-alerts';
 
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+const SAFE_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const snsCertCache = new Map<string, string>();
 
 const AWS_SNS_HOSTS = new Map<string, string>([
@@ -111,7 +115,12 @@ async function verifyAwsSnsSignature(msg: Record<string, any>): Promise<boolean>
 
   let pem = snsCertCache.get(safeCertUrl);
   if (!pem) {
-    const certRes = await fetch(safeCertUrl, { method: 'GET', cache: 'force-cache' });
+    const certRes = await fetch(safeCertUrl, {
+      method: 'GET',
+      cache: 'force-cache',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5_000),
+    });
     if (!certRes.ok) return false;
     pem = await certRes.text();
     if (!pem.includes('BEGIN CERTIFICATE')) return false;
@@ -134,7 +143,12 @@ async function verifyAwsSnsSignature(msg: Record<string, any>): Promise<boolean>
 export async function POST(req: NextRequest) {
   try {
     const rawBody = await req.text();
-    const body = JSON.parse(rawBody || '{}');
+    let body: Record<string, any>;
+    try {
+      body = JSON.parse(rawBody || '{}');
+    } catch {
+      return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
+    }
 
     const signatureValid = await verifyAwsSnsSignature(body);
     if (!signatureValid) {
@@ -157,7 +171,15 @@ export async function POST(req: NextRequest) {
       if (!safeSubUrl) {
         return NextResponse.json({ ok: false, error: 'Invalid SubscribeURL' }, { status: 400 });
       }
-      await fetch(safeSubUrl, { method: 'GET', cache: 'no-store' });
+      const subRes = await fetch(safeSubUrl, {
+        method: 'GET',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!subRes.ok) {
+        return NextResponse.json({ ok: false, error: 'Failed to confirm SNS subscription' }, { status: 502 });
+      }
       return NextResponse.json({ ok: true, confirmed: true });
     }
 
@@ -177,9 +199,9 @@ export async function POST(req: NextRequest) {
     }
 
     const sourceEmail: string = (sesEvent.mail?.source || sesEvent.fromEmail || '').toLowerCase().trim();
-    const domain = sourceEmail.includes('@') ? sourceEmail.split('@')[1] : '';
-    if (!domain) {
-      return NextResponse.json({ ok: false, error: 'Missing source domain' }, { status: 400 });
+    const domain = sourceEmail.includes('@') ? sourceEmail.split('@')[1]?.trim() || '' : '';
+    if (!domain || domain.length > 253 || !SAFE_DOMAIN_RE.test(domain)) {
+      return NextResponse.json({ ok: false, error: 'Missing or invalid source domain' }, { status: 400 });
     }
 
     // Resolve organization authoritatively via mailDomainBindings/{domain} first
@@ -299,6 +321,7 @@ export async function POST(req: NextRequest) {
           messageId,
           notificationType,
           processedAt: FieldValue.serverTimestamp(),
+          expireAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
         });
       }
 
@@ -396,9 +419,10 @@ export async function POST(req: NextRequest) {
     const { orgData: _orgData, wasAlreadyPaused: _wasAlreadyPaused, ...publicResult } = result;
     return NextResponse.json({ ok: true, ...publicResult });
   } catch (err: any) {
+    console.error('[sns-bounce] Processing error:', err);
     return NextResponse.json(
       { ok: false, error: err?.message || 'Failed to process SNS bounce webhook' },
-      { status: 400 }
+      { status: 500 }
     );
   }
 }

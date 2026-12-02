@@ -14,82 +14,130 @@ export async function reconcileEphemeralMail() {
   };
   const orgs = await adminDb.collection('organizations').where('mailRetentionPolicy', '==', POLICY).get();
   for (const org of orgs.docs) {
-    const orgData = org.data();
-    if (orgData.mailServiceActive !== true || orgData.status === 'suspended') continue;
-    const domain = String(orgData.mailDomain || orgData.domain || '').toLowerCase().trim();
-    const binding = domain ? await adminDb.collection('mailDomainBindings').doc(domain).get() : null;
-    if (binding?.data()?.orgId !== org.id) continue;
-    report.organizations++;
+    try {
+      const orgData = org.data();
+      if (orgData.mailServiceActive !== true || orgData.status === 'suspended') continue;
+      const domain = String(orgData.mailDomain || orgData.domain || '').toLowerCase().trim();
+      const binding = domain ? await adminDb.collection('mailDomainBindings').doc(domain).get() : null;
+      if (binding?.data()?.orgId !== org.id) continue;
+      report.organizations++;
 
-    const holds = org.ref.collection('mailLegalHolds').where('status', '==', 'active').limit(1);
-    if (!(await holds.get()).empty) {
-      // Preserve the entire tenant when an active hold exists.
-      report.heldOrganizations++;
-      continue;
-    }
-    const mailboxes = await org.ref.collection('mailUsers').where('status', '==', 'active').get();
-    for (const mailbox of mailboxes.docs) {
-      report.mailboxes++;
-      const { primaryEmail, stalwartAccountId } = mailbox.data();
-      if (typeof primaryEmail !== 'string' || typeof stalwartAccountId !== 'string') {
-        report.failedMailboxes++;
+      const holds = org.ref.collection('mailLegalHolds').where('status', '==', 'active').limit(1);
+      if (!(await holds.get()).empty) {
+        // Preserve the entire tenant when an active hold exists.
+        report.heldOrganizations++;
         continue;
       }
-      const account = await findStalwartAccountById(stalwartAccountId);
-      if (String(account?.emailAddress || '').toLowerCase() !== primaryEmail.toLowerCase()) {
-        report.failedMailboxes++;
-        continue;
-      }
-      const accountId = stalwartAccountId;
-      const responses = await callStalwartJmap([
-        ['Email/query', { accountId, filter: {
-          operator: 'AND',
-          conditions: [
-            { before: cutoff, notKeyword: '$flagged' },
-            { notKeyword: '$draft' },
-          ],
-        }, limit: MAX_MESSAGES_PER_MAILBOX, calculateTotal: true }, 'q'],
-        ['Email/get', { accountId,
-          '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-          properties: ['id', 'keywords', 'receivedAt'],
-        }, 'g'],
-      ]);
-      const query = responses.find(([method, , call]) => method === 'Email/query' && call === 'q')?.[1];
-      const details = responses.find(([method, , call]) => method === 'Email/get' && call === 'g')?.[1];
-      if (!Array.isArray(query?.ids) || !Array.isArray(details?.list) || typeof details.state !== 'string') {
-        report.failedMailboxes++;
-        continue;
-      }
-      const eligibleIds = details.list.filter((item: any) =>
-        typeof item.id === 'string' && !item.keywords?.$flagged && !item.keywords?.$draft &&
-        typeof item.receivedAt === 'string' && Date.parse(item.receivedAt) < Date.parse(cutoff)
-      ).map((item: any) => item.id);
-      report.candidates += eligibleIds.length;
-      if (query.total > query.ids.length || query.ids.length === MAX_MESSAGES_PER_MAILBOX) report.morePending++;
-      if (dryRun || eligibleIds.length === 0) continue;
+      const mailboxes = await org.ref.collection('mailUsers').where('status', '==', 'active').get();
+      for (const mailbox of mailboxes.docs) {
+        report.mailboxes++;
+        try {
+          const { primaryEmail, stalwartAccountId } = mailbox.data();
+          if (typeof primaryEmail !== 'string' || typeof stalwartAccountId !== 'string') {
+            report.failedMailboxes++;
+            continue;
+          }
+          const account = await findStalwartAccountById(stalwartAccountId);
+          if (String(account?.emailAddress || '').toLowerCase() !== primaryEmail.toLowerCase()) {
+            report.failedMailboxes++;
+            continue;
+          }
+          const accountId = stalwartAccountId;
 
-      const [currentOrg, currentMailbox, currentHolds, currentBinding] = await Promise.all([
-        org.ref.get(), mailbox.ref.get(), holds.get(), binding!.ref.get(),
-      ]);
-      const updated = currentOrg.data();
-      const current = currentMailbox.data();
-      if (!currentHolds.empty || updated?.mailServiceActive !== true ||
-          updated?.status === 'suspended' || updated?.mailRetentionPolicy !== POLICY ||
-          currentBinding.data()?.orgId !== org.id || current?.status !== 'active' ||
-          current.stalwartAccountId !== accountId || current.primaryEmail !== primaryEmail) continue;
+          const runMailboxAttempt = async () => {
+            const responses = await callStalwartJmap([
+              ['Email/query', {
+                accountId,
+                filter: {
+                  operator: 'AND',
+                  conditions: [
+                    { before: cutoff, notKeyword: '$flagged' },
+                    { notKeyword: '$draft' },
+                  ],
+                },
+                sort: [{ property: 'receivedAt', isAscending: true }],
+                limit: MAX_MESSAGES_PER_MAILBOX,
+                calculateTotal: true,
+              }, 'q'],
+              ['Email/get', {
+                accountId,
+                '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
+                properties: ['id', 'keywords', 'receivedAt'],
+              }, 'g'],
+            ]);
+            const query = responses.find(([method, , call]) => method === 'Email/query' && call === 'q')?.[1];
+            const details = responses.find(([method, , call]) => method === 'Email/get' && call === 'g')?.[1];
+            if (!Array.isArray(query?.ids) || !Array.isArray(details?.list) || typeof details.state !== 'string') {
+              return { status: 'error' as const };
+            }
+            const eligibleIds = details.list.filter((item: any) =>
+              typeof item.id === 'string' && !item.keywords?.$flagged && !item.keywords?.$draft &&
+              typeof item.receivedAt === 'string' && Date.parse(item.receivedAt) < Date.parse(cutoff)
+            ).map((item: any) => item.id);
+            const hasMore = query.total > query.ids.length || query.ids.length === MAX_MESSAGES_PER_MAILBOX;
+            if (dryRun || eligibleIds.length === 0) {
+              return { status: 'done' as const, candidates: eligibleIds.length, destroyed: 0, hasMore };
+            }
 
-      const removal = await callStalwartJmap([
-        ['Email/set', { accountId, ifInState: details.state, destroy: eligibleIds }, 'd'],
-      ]);
-      const result = removal.find(([method, , call]) => method === 'Email/set' && call === 'd')?.[1];
-      const destroyed = Array.isArray(result?.destroyed) ? result.destroyed.length : 0;
-      report.destroyed += destroyed;
-      if (destroyed !== eligibleIds.length) report.failedMailboxes++;
-      if (destroyed) {
-        await logMailAuditEvent({ orgId: org.id, actorUid: 'system-cron',
-          action: 'MAIL_EPHEMERAL_RETENTION_PURGED', target: mailbox.id, metadata: { cutoff, destroyed },
-        });
+            const [currentOrg, currentMailbox, currentHolds, currentBinding] = await Promise.all([
+              org.ref.get(), mailbox.ref.get(), holds.get(), binding!.ref.get(),
+            ]);
+            const updated = currentOrg.data();
+            const current = currentMailbox.data();
+            if (!currentHolds.empty || updated?.mailServiceActive !== true ||
+                updated?.status === 'suspended' || updated?.mailRetentionPolicy !== POLICY ||
+                currentBinding.data()?.orgId !== org.id || current?.status !== 'active' ||
+                current.stalwartAccountId !== accountId || current.primaryEmail !== primaryEmail) {
+              return { status: 'skipped' as const, candidates: eligibleIds.length, destroyed: 0, hasMore: false };
+            }
+
+            const removal = await callStalwartJmap([
+              ['Email/set', { accountId, ifInState: details.state, destroy: eligibleIds }, 'd'],
+            ]);
+            const errResp = removal.find(([method, , call]) => method === 'error' && call === 'd')?.[1];
+            if (errResp?.type === 'stateMismatch') {
+              return { status: 'stateMismatch' as const };
+            }
+            const result = removal.find(([method, , call]) => method === 'Email/set' && call === 'd')?.[1];
+            const destroyed = Array.isArray(result?.destroyed) ? result.destroyed.length : 0;
+            return {
+              status: destroyed === eligibleIds.length ? ('done' as const) : ('partial' as const),
+              candidates: eligibleIds.length,
+              destroyed,
+              hasMore,
+            };
+          };
+
+          let outcome = await runMailboxAttempt();
+          if (outcome.status === 'stateMismatch') {
+            outcome = await runMailboxAttempt();
+          }
+
+          if (outcome.status === 'error' || outcome.status === 'stateMismatch') {
+            report.failedMailboxes++;
+            continue;
+          }
+          report.candidates += outcome.candidates;
+          if (outcome.hasMore) report.morePending++;
+          report.destroyed += outcome.destroyed;
+          if (outcome.status === 'partial') report.failedMailboxes++;
+          if (outcome.destroyed) {
+            await logMailAuditEvent({
+              orgId: org.id,
+              actorUid: 'system-cron',
+              action: 'MAIL_EPHEMERAL_RETENTION_PURGED',
+              target: mailbox.id,
+              metadata: { cutoff, destroyed: outcome.destroyed },
+            });
+          }
+        } catch (mailboxErr) {
+          console.error('[ephemeral-retention] Mailbox purge failed:', { orgId: org.id, mailboxId: mailbox.id, err: mailboxErr });
+          report.failedMailboxes++;
+        }
       }
+    } catch (orgErr) {
+      console.error('[ephemeral-retention] Org reconciliation failed:', { orgId: org.id, err: orgErr });
+      report.failedMailboxes++;
     }
   }
   return report;

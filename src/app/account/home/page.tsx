@@ -106,7 +106,7 @@ export default function AccountHomePage() {
   const router = useRouter()
   const auth = useAuth()
   const { user, loading: authLoading } = useUser()
-  const [deleteStepUpOrgId, setDeleteStepUpOrgId] = useState<string | null>(null)
+  const [pendingDeleteOrg, setPendingDeleteOrg] = useState<{ id: string; name: string } | null>(null)
   const [leavingOrgId, setLeavingOrgId] = useState<string | null>(null)
   const saveSubmittingRef = useRef(false)
   const {
@@ -351,10 +351,14 @@ export default function AccountHomePage() {
     }
   }
 
-  const handleDeleteOrg = async (stepUpToken?: string) => {
-    if (!editingOrg || !user) return
-    const targetOrgId = editingOrg.id
-    const targetOrgName = editingOrg.name
+  const handleDeleteOrg = async (
+    stepUpToken?: string,
+    overrideTarget?: { id: string; name: string }
+  ) => {
+    const target = overrideTarget || (editingOrg ? { id: editingOrg.id, name: editingOrg.name } : null)
+    if (!target || !user) return
+    const targetOrgId = target.id
+    const targetOrgName = target.name
     setIsSubmitting(true)
 
     try {
@@ -363,7 +367,9 @@ export default function AccountHomePage() {
 
       if (!res.success) {
         if (res.error?.includes("MFA_STEP_UP_REQUIRED")) {
-          setDeleteStepUpOrgId(targetOrgId)
+          // Close AlertDialog first to avoid Radix dialog stacking, preserving target independently
+          setIsDeleteDialogOpen(false)
+          setPendingDeleteOrg({ id: targetOrgId, name: targetOrgName })
           return
         }
         throw new Error(res.error || "Could not delete organization.")
@@ -692,7 +698,22 @@ export default function AccountHomePage() {
                             <Settings className="w-4 h-4" strokeWidth={1.5} />
                           </Button>
                         ) : (
-                          <span className="text-xs font-mono text-slate-400">Member</span>
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="text-xs font-mono text-slate-400">Member</span>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={leavingOrgId === org.id}
+                              className="h-7 px-2 text-xs text-slate-500 hover:text-destructive hover:bg-rose-50 rounded-md"
+                              onClick={() => void handleLeaveOrg(org)}
+                            >
+                              {leavingOrgId === org.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                "Leave"
+                              )}
+                            </Button>
+                          </div>
                         )}
                       </div>
 
@@ -1144,14 +1165,14 @@ export default function AccountHomePage() {
           </AlertDialog>
 
           <StepUpMfaDialog
-            open={Boolean(deleteStepUpOrgId)}
-            onOpenChange={(open) => { if (!open) setDeleteStepUpOrgId(null) }}
+            open={Boolean(pendingDeleteOrg)}
+            onOpenChange={(open) => { if (!open) setPendingDeleteOrg(null) }}
             actionLabel="Permanently Delete Organization"
             onVerified={async (freshToken) => {
-              const pendingId = deleteStepUpOrgId
-              setDeleteStepUpOrgId(null)
-              if (pendingId && editingOrg?.id === pendingId) {
-                await handleDeleteOrg(freshToken)
+              const target = pendingDeleteOrg
+              setPendingDeleteOrg(null)
+              if (target) {
+                await handleDeleteOrg(freshToken, target)
               }
             }}
           />

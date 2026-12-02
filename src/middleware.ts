@@ -41,15 +41,21 @@ export function middleware(request: NextRequest) {
   }
 
   const response = NextResponse.next();
-  if (
+  const isPrivatePath =
     pathname.startsWith('/orgs') ||
     pathname.startsWith('/account') ||
     pathname.startsWith('/services') ||
     pathname.startsWith('/management') ||
     pathname.startsWith('/auth/action') ||
-    pathname.startsWith('/api/')
-  ) {
+    pathname.startsWith('/invite') ||
+    pathname.startsWith('/api/');
+
+  if (isPrivatePath) {
     response.headers.set('Cache-Control', 'private, no-store, max-age=0');
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  } else if (pathname === '/login' && request.nextUrl.search) {
+    // Prevent parameterized /login?next=... or /login?mfa=1 URLs from being indexed
+    response.headers.set('X-Robots-Tag', 'noindex, follow');
   }
   return response;
 }

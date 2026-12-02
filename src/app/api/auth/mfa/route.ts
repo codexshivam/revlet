@@ -4,13 +4,17 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import {
   buildOtpAuthUri,
+  createMfaSessionToken,
   createStepUpToken,
   generateTotpSecret,
   hashOtpCode,
+  verifyMfaSessionToken,
+  verifyOtpHash,
   verifyStepUpToken,
-  verifyTotpCode,
+  verifyTotpCodeStep,
 } from '@/lib/mfa';
 import {
+  isValidCredentialId,
   resolveExpectedRpId,
   verifyPasskeyAssertion,
   verifyPasskeyRegistration,
@@ -26,6 +30,27 @@ import {
 import { sendRevletAccountEmail } from '@/lib/revlet-alerts';
 
 const MFA_SESSION_COOKIE = 'revlet_mfa_session';
+const MAX_MFA_ATTEMPTS = 5;
+const LOCKOUT_MS = 15 * 60 * 1000;
+const STRICT_EMAIL_REGEX = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
+
+function getEffectiveFailedAttempts(data: Record<string, any>, nowMs: number): number {
+  if (typeof data.mfaLockedUntil === 'number' && data.mfaLockedUntil <= nowMs) {
+    return 0;
+  }
+  return Number(data.mfaFailedAttempts) || 0;
+}
+
+function countFactorsFromSnapshot(
+  privData: Record<string, any>,
+  passkeyCount: number
+): number {
+  const hasTotp = Boolean(
+    privData.totpEnabled && (privData.totpSecretEncrypted?.ciphertext || privData.totpSecret)
+  );
+  const hasSecondary = Boolean(privData.secondaryEmailVerified && privData.secondaryEmail);
+  return (hasTotp ? 1 : 0) + passkeyCount + (hasSecondary ? 1 : 0);
+}
 
 async function sendMfaStatusEmail(params: {
   to: string;
@@ -82,13 +107,14 @@ function setMfaSessionCookie(
   res: NextResponse,
   uid: string,
   email: string,
-  method: 'totp' | 'passkey' | 'secondary_email' | 'firebase_mfa'
+  method: 'totp' | 'passkey' | 'secondary_email' | 'firebase_mfa',
+  ver = 0
 ): NextResponse {
   const isHttps =
     req.nextUrl.protocol === 'https:' ||
     req.headers.get('x-forwarded-proto') === 'https';
-  const thirtyDays = 30 * 24 * 3600;
-  const sessionToken = createStepUpToken({ uid, email, method }, thirtyDays);
+  const fourteenDays = 14 * 24 * 3600;
+  const sessionToken = createMfaSessionToken({ uid, email, method, ver }, fourteenDays);
   res.cookies.set({
     name: MFA_SESSION_COOKIE,
     value: sessionToken,
@@ -96,7 +122,7 @@ function setMfaSessionCookie(
     secure: isHttps,
     sameSite: 'lax',
     path: '/',
-    maxAge: thirtyDays,
+    maxAge: fourteenDays,
   });
   return res;
 }
@@ -117,13 +143,23 @@ function hasValidStepUp(body: any, uid: string): boolean {
 }
 
 export async function GET(req: NextRequest) {
+  let decoded: Awaited<ReturnType<typeof authenticateBearer>>;
   try {
-    const decoded = await authenticateBearer(req);
+    decoded = await authenticateBearer(req);
+  } catch (err: any) {
+    return NextResponse.json(
+      { ok: false, error: err?.message || 'Unauthorized' },
+      { status: 401 }
+    );
+  }
+
+  try {
     const userRef = adminDb.collection('users').doc(decoded.uid);
-    const [mfaState, passkeysSnap, enforceMfa] = await Promise.all([
+    const [mfaState, passkeysSnap, enforceMfa, authUser] = await Promise.all([
       readPrivateMfaState(decoded.uid),
       userRef.collection('mfaPasskeys').get(),
       checkUserEnforceMfa(decoded.uid),
+      adminAuth.getUser(decoded.uid).catch(() => null),
     ]);
 
     const passkeys = passkeysSnap.docs.map((d) => ({
@@ -137,7 +173,16 @@ export async function GET(req: NextRequest) {
     const hasEnrolledMfa = totpEnabled || passkeys.length > 0 || secondaryEmailVerified;
 
     const mfaCookie = req.cookies.get(MFA_SESSION_COOKIE)?.value;
-    const mfaSessionVerified = Boolean(verifyStepUpToken(mfaCookie, decoded.uid));
+    const sessionPayload = verifyMfaSessionToken(mfaCookie, decoded.uid);
+    const currentVersion = Number(mfaState.mfaSessionVersion) || 0;
+    const tokensValidAfterMs = authUser?.tokensValidAfterTime
+      ? Date.parse(authUser.tokensValidAfterTime)
+      : 0;
+    const mfaSessionVerified = Boolean(
+      sessionPayload &&
+        (sessionPayload.ver ?? 0) === currentVersion &&
+        (!tokensValidAfterMs || sessionPayload.iat >= tokensValidAfterMs)
+    );
 
     return NextResponse.json({
       ok: true,
@@ -152,9 +197,10 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (err: any) {
+    console.error('[mfa] Failed to load MFA status:', err);
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Unauthorized' },
-      { status: 401 }
+      { ok: false, error: 'Unable to load MFA verification status.' },
+      { status: 500 }
     );
   }
 }
@@ -194,25 +240,64 @@ export async function POST(req: NextRequest) {
 
     if (action === 'totp_enable') {
       const code = typeof body.code === 'string' ? body.code : '';
+      const nowMs = Date.now();
       const counts = await getEnrolledFactorCounts(uid);
-      const pendingSecret = counts.state.totpPendingSecret;
-      if (!pendingSecret || !verifyTotpCode(pendingSecret, code)) {
+      const enableResult = await adminDb.runTransaction(async (tx) => {
+        const freshPriv = await tx.get(privRef);
+        const data = (freshPriv.exists ? freshPriv.data() : {}) as Record<string, any>;
+        if (typeof data.mfaLockedUntil === 'number' && data.mfaLockedUntil > nowMs) {
+          return { status: 'locked' as const, retryAfterSec: Math.ceil((data.mfaLockedUntil - nowMs) / 1000) };
+        }
+        const pendingSecret = decryptMfaSecret(data.totpPendingSecretEncrypted, data.totpPendingSecret);
+        const matchedStep = pendingSecret ? verifyTotpCodeStep(pendingSecret, code) : null;
+        if (!pendingSecret || matchedStep === null) {
+          const nextAttempts = getEffectiveFailedAttempts(data, nowMs) + 1;
+          tx.set(
+            privRef,
+            {
+              mfaFailedAttempts: nextAttempts,
+              ...(nextAttempts >= MAX_MFA_ATTEMPTS ? { mfaLockedUntil: nowMs + LOCKOUT_MS } : {}),
+            },
+            { merge: true }
+          );
+          return { status: 'invalid' as const, locked: nextAttempts >= MAX_MFA_ATTEMPTS };
+        }
+        tx.set(
+          privRef,
+          {
+            totpSecret: FieldValue.delete(),
+            totpSecretEncrypted: encryptMfaSecret(pendingSecret),
+            totpEnabled: true,
+            totpPendingSecret: FieldValue.delete(),
+            totpPendingSecretEncrypted: FieldValue.delete(),
+            lastTotpStep: matchedStep,
+            mfaFailedAttempts: 0,
+            mfaLockedUntil: null,
+          },
+          { merge: true }
+        );
+        return { status: 'ok' as const, version: Number(data.mfaSessionVersion) || 0 };
+      });
+
+      if (enableResult.status === 'locked') {
         return NextResponse.json(
-          { ok: false, error: 'Invalid 6-digit authenticator code.' },
-          { status: 400 }
+          { ok: false, error: `Too many failed MFA attempts. Try again in ${Math.ceil(enableResult.retryAfterSec / 60)} minute(s).` },
+          { status: 429 }
         );
       }
+      if (enableResult.status === 'invalid') {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: enableResult.locked
+              ? 'Too many failed MFA attempts. Account MFA verification locked for 15 minutes.'
+              : 'Invalid 6-digit authenticator code.',
+          },
+          { status: enableResult.locked ? 429 : 400 }
+        );
+      }
+
       const hadEnrolledMfa = counts.totalFactors > 0;
-      await privRef.set(
-        {
-          totpSecret: FieldValue.delete(),
-          totpSecretEncrypted: encryptMfaSecret(pendingSecret),
-          totpEnabled: true,
-          totpPendingSecret: FieldValue.delete(),
-          totpPendingSecretEncrypted: null,
-        },
-        { merge: true }
-      );
       if (!hadEnrolledMfa) {
         try {
           await sendMfaStatusEmail({ to: email, enabled: true });
@@ -220,42 +305,100 @@ export async function POST(req: NextRequest) {
           console.error('[mfa] Failed to send MFA enrollment email (TOTP):', mailErr);
         }
       }
-      return setMfaSessionCookie(req, NextResponse.json({ ok: true }), uid, email, 'totp');
+      return setMfaSessionCookie(req, NextResponse.json({ ok: true }), uid, email, 'totp', enableResult.version);
     }
 
     if (action === 'totp_disable') {
       const code = typeof body.code === 'string' ? body.code : '';
-      const [counts, enforceMfa] = await Promise.all([
-        getEnrolledFactorCounts(uid),
-        checkUserEnforceMfa(uid),
-      ]);
-      const secret = counts.state.totpSecret;
-      // Require either a valid current TOTP code OR fresh step-up proof from an existing factor
-      const hasTotpProof = Boolean(secret && code && verifyTotpCode(secret, code));
-      if (!hasTotpProof && !hasValidStepUp(body, uid)) {
+      const nowMs = Date.now();
+      const enforceMfa = await checkUserEnforceMfa(uid);
+      const stepUpOk = hasValidStepUp(body, uid);
+
+      const disableResult = await adminDb.runTransaction(async (tx) => {
+        const [freshPriv, pkSnap] = await Promise.all([
+          tx.get(privRef),
+          tx.get(userRef.collection('mfaPasskeys')),
+        ]);
+        const data = (freshPriv.exists ? freshPriv.data() : {}) as Record<string, any>;
+        const totalBefore = countFactorsFromSnapshot(data, pkSnap.size);
+
+        if (!stepUpOk) {
+          if (typeof data.mfaLockedUntil === 'number' && data.mfaLockedUntil > nowMs) {
+            return { status: 'locked' as const, retryAfterSec: Math.ceil((data.mfaLockedUntil - nowMs) / 1000) };
+          }
+          const secret = decryptMfaSecret(data.totpSecretEncrypted, data.totpSecret);
+          const matchedStep = secret && code ? verifyTotpCodeStep(secret, code) : null;
+          const lastStep = typeof data.lastTotpStep === 'number' ? data.lastTotpStep : -1;
+          if (!code) {
+            return { status: 'step_up_required' as const };
+          }
+          if (matchedStep === null || matchedStep <= lastStep) {
+            const nextAttempts = getEffectiveFailedAttempts(data, nowMs) + 1;
+            tx.set(
+              privRef,
+              {
+                mfaFailedAttempts: nextAttempts,
+                ...(nextAttempts >= MAX_MFA_ATTEMPTS ? { mfaLockedUntil: nowMs + LOCKOUT_MS } : {}),
+              },
+              { merge: true }
+            );
+            return { status: 'invalid' as const, locked: nextAttempts >= MAX_MFA_ATTEMPTS };
+          }
+        }
+
+        if (enforceMfa && totalBefore <= 1) {
+          return { status: 'enforce_mfa_blocked' as const };
+        }
+
+        tx.set(
+          privRef,
+          {
+            totpEnabled: false,
+            totpSecret: FieldValue.delete(),
+            totpSecretEncrypted: FieldValue.delete(),
+            totpPendingSecret: FieldValue.delete(),
+            totpPendingSecretEncrypted: FieldValue.delete(),
+            mfaFailedAttempts: 0,
+            mfaLockedUntil: null,
+            mfaSessionVersion: FieldValue.increment(1),
+          },
+          { merge: true }
+        );
+        const totalAfter = countFactorsFromSnapshot({ ...data, totpEnabled: false }, pkSnap.size);
+        return { status: 'ok' as const, totalBefore, totalAfter };
+      });
+
+      if (disableResult.status === 'locked') {
+        return NextResponse.json(
+          { ok: false, error: `Too many failed MFA attempts. Try again in ${Math.ceil(disableResult.retryAfterSec / 60)} minute(s).` },
+          { status: 429 }
+        );
+      }
+      if (disableResult.status === 'step_up_required') {
         return NextResponse.json(
           { ok: false, error: 'MFA_STEP_UP_REQUIRED: Verify an existing MFA factor before disabling authenticator.' },
           { status: 403 }
         );
       }
-      if (enforceMfa && counts.totalFactors <= 1) {
+      if (disableResult.status === 'invalid') {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: disableResult.locked
+              ? 'Too many failed MFA attempts. Account MFA verification locked for 15 minutes.'
+              : 'Invalid or already-used authenticator code.',
+          },
+          { status: disableResult.locked ? 429 : 400 }
+        );
+      }
+      if (disableResult.status === 'enforce_mfa_blocked') {
         return NextResponse.json(
           { ok: false, error: 'Your organization enforces 2-Step Verification. Enroll another factor before removing your last one.' },
           { status: 403 }
         );
       }
-      await privRef.set(
-        {
-          totpEnabled: false,
-          totpSecret: FieldValue.delete(),
-          totpSecretEncrypted: FieldValue.delete(),
-          totpPendingSecret: FieldValue.delete(),
-          totpPendingSecretEncrypted: FieldValue.delete(),
-        },
-        { merge: true }
-      );
-      const after = await getEnrolledFactorCounts(uid);
-      if (counts.totalFactors > 0 && after.totalFactors === 0) {
+
+      if (disableResult.totalBefore > 0 && disableResult.totalAfter === 0) {
         try {
           await sendMfaStatusEmail({ to: email, enabled: false });
         } catch (mailErr) {
@@ -266,7 +409,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'passkey_register_options') {
-      const counts = await getEnrolledFactorCounts(uid);
+      const [counts, existingPasskeys] = await Promise.all([
+        getEnrolledFactorCounts(uid),
+        userRef.collection('mfaPasskeys').get(),
+      ]);
       if (counts.totalFactors > 0 && !hasValidStepUp(body, uid)) {
         return NextResponse.json(
           { ok: false, error: 'MFA_STEP_UP_REQUIRED: Verify an existing MFA factor before registering a new passkey.' },
@@ -291,6 +437,10 @@ export async function POST(req: NextRequest) {
           name: email || uid,
           displayName: decoded.name || email || 'Revlet User',
         },
+        excludeCredentials: existingPasskeys.docs.map((d) => ({
+          id: d.id,
+          type: 'public-key',
+        })),
       });
     }
 
@@ -299,10 +449,10 @@ export async function POST(req: NextRequest) {
       const clientDataJSON = typeof body.clientDataJSON === 'string' ? body.clientDataJSON : '';
       const publicKeySpki = typeof body.publicKeySpki === 'string' ? body.publicKeySpki : '';
       const publicKeyAlgorithm = typeof body.publicKeyAlgorithm === 'number' ? body.publicKeyAlgorithm : 0;
-      const authenticatorData = typeof body.authenticatorData === 'string' ? body.authenticatorData : undefined;
-      const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim() : 'Security Passkey';
+      const authenticatorData = typeof body.authenticatorData === 'string' ? body.authenticatorData : '';
+      const label = typeof body.label === 'string' && body.label.trim() ? body.label.trim().slice(0, 80) : 'Security Passkey';
 
-      if (!credentialId || !clientDataJSON || !publicKeySpki) {
+      if (!isValidCredentialId(credentialId) || !clientDataJSON || !publicKeySpki || !authenticatorData) {
         return NextResponse.json({ ok: false, error: 'Invalid passkey payload.' }, { status: 400 });
       }
       const counts = await getEnrolledFactorCounts(uid);
@@ -321,12 +471,15 @@ export async function POST(req: NextRequest) {
       const chRef = userRef.collection('mfaChallenges').doc(parsedChallenge);
       const pkRef = userRef.collection('mfaPasskeys').doc(credentialId);
 
-      // Atomically consume registration challenge and persist credential
+      // Atomically consume registration challenge and persist credential (rejecting overwrite)
       await adminDb.runTransaction(async (tx) => {
-        const chSnap = await tx.get(chRef);
+        const [chSnap, pkSnap] = await Promise.all([tx.get(chRef), tx.get(pkRef)]);
         const chData = chSnap.data();
         if (!chData || chData.type !== 'create' || chData.expiresAt < Date.now()) {
           throw new Error('CHALLENGE_EXPIRED');
+        }
+        if (pkSnap.exists) {
+          throw new Error('DUPLICATE_PASSKEY');
         }
         const regCheck = verifyPasskeyRegistration({
           req,
@@ -358,13 +511,14 @@ export async function POST(req: NextRequest) {
           console.error('[mfa] Failed to send MFA enrollment email (Passkey):', mailErr);
         }
       }
-      return setMfaSessionCookie(req, NextResponse.json({ ok: true }), uid, email, 'passkey');
+      const version = Number(counts.state.mfaSessionVersion) || 0;
+      return setMfaSessionCookie(req, NextResponse.json({ ok: true }), uid, email, 'passkey', version);
     }
 
     if (action === 'passkey_remove') {
       const credentialId = typeof body.credentialId === 'string' ? body.credentialId : '';
-      if (!credentialId) {
-        return NextResponse.json({ ok: false, error: 'credentialId required.' }, { status: 400 });
+      if (!isValidCredentialId(credentialId)) {
+        return NextResponse.json({ ok: false, error: 'Valid credentialId required.' }, { status: 400 });
       }
       if (!hasValidStepUp(body, uid)) {
         return NextResponse.json(
@@ -372,19 +526,35 @@ export async function POST(req: NextRequest) {
           { status: 403 }
         );
       }
-      const [counts, enforceMfa] = await Promise.all([
-        getEnrolledFactorCounts(uid),
-        checkUserEnforceMfa(uid),
-      ]);
-      if (enforceMfa && counts.totalFactors <= 1) {
+      const enforceMfa = await checkUserEnforceMfa(uid);
+      const pkRef = userRef.collection('mfaPasskeys').doc(credentialId);
+
+      const removeResult = await adminDb.runTransaction(async (tx) => {
+        const [freshPriv, pkSnap] = await Promise.all([
+          tx.get(privRef),
+          tx.get(userRef.collection('mfaPasskeys')),
+        ]);
+        const data = (freshPriv.exists ? freshPriv.data() : {}) as Record<string, any>;
+        const targetExists = pkSnap.docs.some((d) => d.id === credentialId);
+        const totalBefore = countFactorsFromSnapshot(data, pkSnap.size);
+        if (targetExists && enforceMfa && totalBefore <= 1) {
+          return { status: 'enforce_mfa_blocked' as const };
+        }
+        if (targetExists) {
+          tx.delete(pkRef);
+          tx.set(privRef, { mfaSessionVersion: FieldValue.increment(1) }, { merge: true });
+        }
+        const totalAfter = countFactorsFromSnapshot(data, targetExists ? pkSnap.size - 1 : pkSnap.size);
+        return { status: 'ok' as const, totalBefore, totalAfter };
+      });
+
+      if (removeResult.status === 'enforce_mfa_blocked') {
         return NextResponse.json(
           { ok: false, error: 'Your organization enforces 2-Step Verification. Enroll another factor before removing your last one.' },
           { status: 403 }
         );
       }
-      await userRef.collection('mfaPasskeys').doc(credentialId).delete();
-      const after = await getEnrolledFactorCounts(uid);
-      if (counts.totalFactors > 0 && after.totalFactors === 0) {
+      if (removeResult.totalBefore > 0 && removeResult.totalAfter === 0) {
         try {
           await sendMfaStatusEmail({ to: email, enabled: false });
         } catch (mailErr) {
@@ -422,12 +592,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'secondary_email_send') {
-      const targetEmail =
-        typeof body.secondaryEmail === 'string' && body.secondaryEmail.includes('@')
-          ? body.secondaryEmail.trim().toLowerCase()
-          : '';
+      const rawTarget = typeof body.secondaryEmail === 'string' ? body.secondaryEmail.trim().toLowerCase() : '';
+      const targetEmail = rawTarget && rawTarget.length <= 254 && STRICT_EMAIL_REGEX.test(rawTarget) ? rawTarget : '';
       const counts = await getEnrolledFactorCounts(uid);
-      const savedEmail = counts.state.secondaryEmail || '';
+      const savedEmail = (counts.state.secondaryEmail || '').toLowerCase().trim();
       const isChangingRecoveryEmail = Boolean(targetEmail && targetEmail !== savedEmail);
       if (isChangingRecoveryEmail && counts.totalFactors > 0 && !hasValidStepUp(body, uid)) {
         return NextResponse.json(
@@ -436,21 +604,45 @@ export async function POST(req: NextRequest) {
         );
       }
       const sendTo = targetEmail || savedEmail;
-      if (!sendTo || !sendTo.includes('@')) {
+      if (!sendTo || sendTo.length > 254 || !STRICT_EMAIL_REGEX.test(sendTo)) {
         return NextResponse.json(
           { ok: false, error: 'Valid secondary email address is required.' },
           { status: 400 }
         );
       }
+      if (email && sendTo === email) {
+        return NextResponse.json(
+          { ok: false, error: 'Recovery email must be different from your primary account email.' },
+          { status: 400 }
+        );
+      }
 
-      const code = String(crypto.randomInt(100000, 999999));
+      const nowMs = Date.now();
+      const privSnap = await privRef.get();
+      const privData = (privSnap.exists ? privSnap.data() : {}) as Record<string, any>;
+      if (typeof privData.mfaLockedUntil === 'number' && privData.mfaLockedUntil > nowMs) {
+        return NextResponse.json(
+          { ok: false, error: `Too many failed MFA attempts. Try again in ${Math.ceil((privData.mfaLockedUntil - nowMs) / 60000)} minute(s).` },
+          { status: 429 }
+        );
+      }
+      const lastSentAt = Number(privData.secondaryOtpSentAt) || 0;
+      if (nowMs - lastSentAt < 60_000) {
+        return NextResponse.json(
+          { ok: false, error: 'Please wait 60 seconds before requesting another verification code.' },
+          { status: 429 }
+        );
+      }
+
+      const code = String(crypto.randomInt(100000, 1000000));
       await privRef.set(
         {
           ...(isChangingRecoveryEmail
-            ? { secondaryEmail: targetEmail, secondaryEmailVerified: false }
+            ? { pendingSecondaryEmail: targetEmail }
             : {}),
           secondaryOtpHash: hashOtpCode(uid, code),
-          secondaryOtpExpiresAt: Date.now() + 10 * 60 * 1000,
+          secondaryOtpExpiresAt: nowMs + 10 * 60 * 1000,
+          secondaryOtpSentAt: nowMs,
         },
         { merge: true }
       );
@@ -474,12 +666,60 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, sentTo: sendTo });
     }
 
+    if (action === 'secondary_email_remove') {
+      if (!hasValidStepUp(body, uid)) {
+        return NextResponse.json(
+          { ok: false, error: 'MFA_STEP_UP_REQUIRED: Verify an existing MFA factor before removing your recovery email.' },
+          { status: 403 }
+        );
+      }
+      const enforceMfa = await checkUserEnforceMfa(uid);
+      const removeRes = await adminDb.runTransaction(async (tx) => {
+        const [freshPriv, pkSnap] = await Promise.all([
+          tx.get(privRef),
+          tx.get(userRef.collection('mfaPasskeys')),
+        ]);
+        const data = (freshPriv.exists ? freshPriv.data() : {}) as Record<string, any>;
+        const totalBefore = countFactorsFromSnapshot(data, pkSnap.size);
+        if (enforceMfa && totalBefore <= 1) {
+          return { status: 'enforce_mfa_blocked' as const };
+        }
+        tx.set(
+          privRef,
+          {
+            secondaryEmail: FieldValue.delete(),
+            pendingSecondaryEmail: FieldValue.delete(),
+            secondaryEmailVerified: false,
+            secondaryOtpHash: FieldValue.delete(),
+            secondaryOtpExpiresAt: FieldValue.delete(),
+            mfaSessionVersion: FieldValue.increment(1),
+          },
+          { merge: true }
+        );
+        const totalAfter = countFactorsFromSnapshot({ ...data, secondaryEmailVerified: false }, pkSnap.size);
+        return { status: 'ok' as const, totalBefore, totalAfter };
+      });
+
+      if (removeRes.status === 'enforce_mfa_blocked') {
+        return NextResponse.json(
+          { ok: false, error: 'Your organization enforces 2-Step Verification. Enroll another factor before removing your last one.' },
+          { status: 403 }
+        );
+      }
+      if (removeRes.totalBefore > 0 && removeRes.totalAfter === 0) {
+        try {
+          await sendMfaStatusEmail({ to: email, enabled: false });
+        } catch (mailErr) {
+          console.error('[mfa] Failed to send MFA disabled email (Secondary Email):', mailErr);
+        }
+      }
+      return NextResponse.json({ ok: true });
+    }
+
     if (action === 'secondary_email_verify') {
-      const code = typeof body.code === 'string' ? body.code.trim() : '';
+      const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '').trim() : '';
       const counts = await getEnrolledFactorCounts(uid);
       const nowMs = Date.now();
-      const MAX_MFA_ATTEMPTS = 5;
-      const LOCKOUT_MS = 15 * 60 * 1000;
 
       const txOutcome = await adminDb.runTransaction(async (tx) => {
         const freshPriv = await tx.get(privRef);
@@ -494,8 +734,8 @@ export async function POST(req: NextRequest) {
         ) {
           return { status: 'expired' as const };
         }
-        if (hashOtpCode(uid, code) !== data.secondaryOtpHash) {
-          const nextAttempts = (Number(data.mfaFailedAttempts) || 0) + 1;
+        if (!verifyOtpHash(uid, code, data.secondaryOtpHash)) {
+          const nextAttempts = getEffectiveFailedAttempts(data, nowMs) + 1;
           tx.set(
             privRef,
             {
@@ -506,9 +746,12 @@ export async function POST(req: NextRequest) {
           );
           return { status: 'invalid' as const, locked: nextAttempts >= MAX_MFA_ATTEMPTS };
         }
+        const promotedEmail = String(data.pendingSecondaryEmail || data.secondaryEmail || '');
         tx.set(
           privRef,
           {
+            ...(promotedEmail ? { secondaryEmail: promotedEmail } : {}),
+            pendingSecondaryEmail: FieldValue.delete(),
             secondaryEmailVerified: true,
             secondaryOtpHash: null,
             secondaryOtpExpiresAt: null,
@@ -519,8 +762,9 @@ export async function POST(req: NextRequest) {
         );
         return {
           status: 'ok' as const,
-          wasAlreadyVerified: Boolean(data.secondaryEmailVerified),
-          secondaryEmail: String(data.secondaryEmail || ''),
+          wasAlreadyVerified: Boolean(data.secondaryEmailVerified && !data.pendingSecondaryEmail),
+          secondaryEmail: promotedEmail,
+          version: Number(data.mfaSessionVersion) || 0,
         };
       });
 
@@ -566,19 +810,17 @@ export async function POST(req: NextRequest) {
       const stepUpToken = createStepUpToken({ uid, email, method: 'secondary_email' });
       return setMfaSessionCookie(
         req,
-        NextResponse.json({ ok: true, stepUpToken, expiresInSeconds: 600 }),
+        NextResponse.json({ ok: true, stepUpToken, expiresInSeconds: 300 }),
         uid,
         email,
-        'secondary_email'
+        'secondary_email',
+        txOutcome.version
       );
     }
 
     if (action === 'step_up_verify') {
       const method = body.method as 'totp' | 'passkey' | 'secondary_email' | 'firebase_mfa';
       const nowMs = Date.now();
-      const MAX_MFA_ATTEMPTS = 5;
-      const LOCKOUT_MS = 15 * 60 * 1000;
-      const u = await readPrivateMfaState(uid);
 
       if (method === 'totp') {
         const code = typeof body.code === 'string' ? body.code : '';
@@ -592,8 +834,10 @@ export async function POST(req: NextRequest) {
           if (!data.totpEnabled || !resolvedTotpSecret) {
             return { status: 'not_enrolled' as const };
           }
-          if (!verifyTotpCode(resolvedTotpSecret, code)) {
-            const nextAttempts = (Number(data.mfaFailedAttempts) || 0) + 1;
+          const matchedStep = verifyTotpCodeStep(resolvedTotpSecret, code);
+          const lastStep = typeof data.lastTotpStep === 'number' ? data.lastTotpStep : -1;
+          if (matchedStep === null || matchedStep <= lastStep) {
+            const nextAttempts = getEffectiveFailedAttempts(data, nowMs) + 1;
             tx.set(
               privRef,
               {
@@ -604,8 +848,12 @@ export async function POST(req: NextRequest) {
             );
             return { status: 'invalid' as const, locked: nextAttempts >= MAX_MFA_ATTEMPTS };
           }
-          tx.set(privRef, { mfaFailedAttempts: 0, mfaLockedUntil: null }, { merge: true });
-          return { status: 'ok' as const };
+          tx.set(
+            privRef,
+            { mfaFailedAttempts: 0, mfaLockedUntil: null, lastTotpStep: matchedStep },
+            { merge: true }
+          );
+          return { status: 'ok' as const, version: Number(data.mfaSessionVersion) || 0 };
         });
 
         if (totpResult.status === 'locked') {
@@ -626,7 +874,7 @@ export async function POST(req: NextRequest) {
               ok: false,
               error: totpResult.locked
                 ? 'Too many failed MFA attempts. Account MFA verification locked for 15 minutes.'
-                : 'Invalid authenticator code.',
+                : 'Invalid or already-used authenticator code.',
             },
             { status: totpResult.locked ? 429 : 400 }
           );
@@ -634,10 +882,11 @@ export async function POST(req: NextRequest) {
         const stepUpToken = createStepUpToken({ uid, email, method: 'totp' });
         return setMfaSessionCookie(
           req,
-          NextResponse.json({ ok: true, stepUpToken, expiresInSeconds: 600 }),
+          NextResponse.json({ ok: true, stepUpToken, expiresInSeconds: 300 }),
           uid,
           email,
-          'totp'
+          'totp',
+          totpResult.version
         );
       }
 
@@ -646,6 +895,10 @@ export async function POST(req: NextRequest) {
         const clientDataJSON = typeof body.clientDataJSON === 'string' ? body.clientDataJSON : '';
         const authenticatorData = typeof body.authenticatorData === 'string' ? body.authenticatorData : '';
         const signature = typeof body.signature === 'string' ? body.signature : '';
+
+        if (!isValidCredentialId(credentialId)) {
+          return NextResponse.json({ ok: false, error: 'Invalid passkey credential ID.' }, { status: 400 });
+        }
 
         let parsedChallenge = '';
         try {
@@ -663,8 +916,12 @@ export async function POST(req: NextRequest) {
         const pkRef = userRef.collection('mfaPasskeys').doc(credentialId);
 
         // Atomic challenge consumption + monotonic signCount update; never swallow write errors
-        await adminDb.runTransaction(async (tx) => {
-          const [chSnap, pkSnap] = await Promise.all([tx.get(chRef), tx.get(pkRef)]);
+        const version = await adminDb.runTransaction(async (tx) => {
+          const [chSnap, pkSnap, freshPriv] = await Promise.all([
+            tx.get(chRef),
+            tx.get(pkRef),
+            tx.get(privRef),
+          ]);
           const chData = chSnap.data();
           if (!chData || chData.type !== 'get' || chData.expiresAt < Date.now()) {
             throw new Error('CHALLENGE_EXPIRED');
@@ -693,20 +950,22 @@ export async function POST(req: NextRequest) {
           }
           tx.delete(chRef);
           tx.set(pkRef, { signCount: assertCheck.nextSignCount }, { merge: true });
+          return Number(freshPriv.data()?.mfaSessionVersion) || 0;
         });
 
         const stepUpToken = createStepUpToken({ uid, email, method: 'passkey' });
         return setMfaSessionCookie(
           req,
-          NextResponse.json({ ok: true, stepUpToken, expiresInSeconds: 600 }),
+          NextResponse.json({ ok: true, stepUpToken, expiresInSeconds: 300 }),
           uid,
           email,
-          'passkey'
+          'passkey',
+          version
         );
       }
 
       if (method === 'secondary_email') {
-        const code = typeof body.code === 'string' ? body.code.trim() : '';
+        const code = typeof body.code === 'string' ? body.code.replace(/\s+/g, '').trim() : '';
         const recResult = await adminDb.runTransaction(async (tx) => {
           const freshPriv = await tx.get(privRef);
           const data = (freshPriv.exists ? freshPriv.data() : {}) as Record<string, any>;
@@ -720,9 +979,9 @@ export async function POST(req: NextRequest) {
             !data.secondaryOtpHash ||
             !data.secondaryOtpExpiresAt ||
             data.secondaryOtpExpiresAt < nowMs ||
-            hashOtpCode(uid, code) !== data.secondaryOtpHash
+            !verifyOtpHash(uid, code, data.secondaryOtpHash)
           ) {
-            const nextAttempts = (Number(data.mfaFailedAttempts) || 0) + 1;
+            const nextAttempts = getEffectiveFailedAttempts(data, nowMs) + 1;
             tx.set(
               privRef,
               {
@@ -743,7 +1002,7 @@ export async function POST(req: NextRequest) {
             },
             { merge: true }
           );
-          return { status: 'ok' as const };
+          return { status: 'ok' as const, version: Number(data.mfaSessionVersion) || 0 };
         });
 
         if (recResult.status === 'locked') {
@@ -772,28 +1031,39 @@ export async function POST(req: NextRequest) {
         const stepUpToken = createStepUpToken({ uid, email, method: 'secondary_email' });
         return setMfaSessionCookie(
           req,
-          NextResponse.json({ ok: true, stepUpToken, expiresInSeconds: 600 }),
+          NextResponse.json({ ok: true, stepUpToken, expiresInSeconds: 300 }),
           uid,
           email,
-          'secondary_email'
+          'secondary_email',
+          recResult.version
         );
       }
 
       if (method === 'firebase_mfa') {
         const secondFactor = (decoded as any).firebase?.sign_in_second_factor;
+        const authTime = typeof decoded.auth_time === 'number' ? decoded.auth_time : 0;
         if (!secondFactor) {
           return NextResponse.json(
             { ok: false, error: 'Second factor verification is not active in this session.' },
             { status: 400 }
           );
         }
+        if (!authTime || Math.floor(Date.now() / 1000) - authTime > 300) {
+          return NextResponse.json(
+            { ok: false, error: 'Recent second-factor authentication is required. Please verify an MFA factor.' },
+            { status: 403 }
+          );
+        }
+        const privSnap = await privRef.get();
+        const version = Number(privSnap.data()?.mfaSessionVersion) || 0;
         const stepUpToken = createStepUpToken({ uid, email, method: 'firebase_mfa' });
         return setMfaSessionCookie(
           req,
-          NextResponse.json({ ok: true, stepUpToken, expiresInSeconds: 600 }),
+          NextResponse.json({ ok: true, stepUpToken, expiresInSeconds: 300 }),
           uid,
           email,
-          'firebase_mfa'
+          'firebase_mfa',
+          version
         );
       }
 
@@ -806,6 +1076,9 @@ export async function POST(req: NextRequest) {
     if (msg === 'CHALLENGE_EXPIRED') {
       return NextResponse.json({ ok: false, error: 'Passkey challenge expired.' }, { status: 400 });
     }
+    if (msg === 'DUPLICATE_PASSKEY') {
+      return NextResponse.json({ ok: false, error: 'This passkey is already registered on your account.' }, { status: 409 });
+    }
     if (msg === 'UNKNOWN_PASSKEY') {
       return NextResponse.json({ ok: false, error: 'Unrecognized passkey credential.' }, { status: 403 });
     }
@@ -815,9 +1088,10 @@ export async function POST(req: NextRequest) {
     if (msg.toLowerCase().includes('unauthorized') || msg.toLowerCase().includes('revoked')) {
       return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
     }
+    console.error('[mfa] Unexpected POST error:', err);
     return NextResponse.json(
       { ok: false, error: 'Verification request could not be completed.' },
-      { status: 400 }
+      { status: 500 }
     );
   }
 }

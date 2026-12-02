@@ -12,7 +12,14 @@ import {
   setUserId,
   setUserProperties,
 } from 'firebase/analytics';
-import { Crashlytics, getCrashlytics, recordError, breadcrumbs, flush } from 'firebase/crashlytics';
+import {
+  Crashlytics,
+  getCrashlytics,
+  recordError,
+  log as crashlyticsLog,
+  breadcrumbs,
+  flush,
+} from 'firebase/crashlytics';
 import { FirebasePerformance, getPerformance, trace as createPerfTrace } from 'firebase/performance';
 import { firebaseConfig } from './config';
 
@@ -26,6 +33,8 @@ let analyticsInstance: Analytics | null = null;
 let performanceInstance: FirebasePerformance | null = null;
 let crashlyticsInstance: Crashlytics | null = null;
 let initPromise: Promise<TelemetryHandles> | null = null;
+let currentTelemetryUid: string | null = null;
+let flushListenersAttached = false;
 
 export interface CrashReportMeta {
   fatal?: boolean;
@@ -79,12 +88,49 @@ function getOrInitCrashlytics(app?: FirebaseApp): Crashlytics | null {
       appVersion: process.env.NEXT_PUBLIC_APP_VERSION || '0.1.0',
       captureUnhandledErrors: true,
       features: [breadcrumbs()],
-      customAttributes: { app: 'app.revlet.me' },
+      customAttributes: {
+        app: 'app.revlet.me',
+        host: window.location.hostname || 'app.revlet.me',
+        environment: process.env.NODE_ENV || 'production',
+      },
     });
-  } catch {
-    // Ignore in unsupported environments (e.g. SSR/restricted browsers)
+    if (!flushListenersAttached) {
+      flushListenersAttached = true;
+      const flushQueuedReports = () => {
+        if (crashlyticsInstance) {
+          void flush(crashlyticsInstance).catch(() => {});
+        }
+      };
+      window.addEventListener('pagehide', flushQueuedReports);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          flushQueuedReports();
+        }
+      });
+    }
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn('[Crashlytics] Initialization skipped:', err);
+    }
   }
   return crashlyticsInstance;
+}
+
+/**
+ * Records a lightweight diagnostic breadcrumb in Firebase Crashlytics.
+ */
+export function recordCrashlyticsLog(
+  message: string,
+  attributes?: Record<string, string | number | boolean>
+): void {
+  if (typeof window === 'undefined') return;
+  const crashlytics = getOrInitCrashlytics();
+  if (!crashlytics) return;
+  try {
+    crashlyticsLog(crashlytics, redactTelemetryText(message).slice(0, 200), attributes);
+  } catch {
+    // Non-fatal
+  }
 }
 
 /**
@@ -161,6 +207,7 @@ export function setTelemetryUser(
   userId: string | null,
   properties?: Record<string, string>
 ): void {
+  currentTelemetryUid = userId;
   if (typeof window === 'undefined' || !analyticsInstance) return;
   try {
     setUserId(analyticsInstance, userId);
@@ -202,7 +249,8 @@ export function reportCrashException(
       };
       const digest = meta.digest || (errObj as Error & { digest?: string }).digest;
       if (digest) attrs.digest = String(digest).slice(0, 120);
-      if (meta.userId) attrs.userId = String(meta.userId).slice(0, 128);
+      const resolvedUid = meta.userId || currentTelemetryUid;
+      if (resolvedUid) attrs.userId = String(resolvedUid).slice(0, 128);
 
       let orgId = meta.orgId || '';
       if (!orgId) {
@@ -236,9 +284,8 @@ export function reportCrashException(
       sanitizedErr.name = errObj.name || 'Error';
       sanitizedErr.stack = errObj.stack ? redactTelemetryText(errObj.stack) : undefined;
       recordError(crashlytics, sanitizedErr, attrs);
-      if (fatal) {
-        void flush(crashlytics).catch(() => {});
-      }
+      // Flush immediately so both fatal and handled non-fatal issues upload reliably before tab navigation/close
+      void flush(crashlytics).catch(() => {});
     } catch {
       // Non-fatal
     }
@@ -306,14 +353,23 @@ export async function measurePerformanceTrace<T>(
 export function FirebaseTelemetryObserver({ app, auth }: { app: FirebaseApp; auth?: Auth }) {
   const pathname = usePathname();
 
+  // Always initialize Crashlytics eagerly on mount (including auth/invite routes)
+  // so unhandled browser exceptions and promise rejections are captured everywhere.
   useEffect(() => {
-    if (!pathname || isSensitiveRoute(pathname)) return;
+    getOrInitCrashlytics(app);
+  }, [app]);
+
+  useEffect(() => {
+    if (!pathname) return;
+    const safePath = sanitizePathname(pathname);
+    recordCrashlyticsLog(`Route: ${safePath}`, { pathname: safePath });
+
+    if (isSensitiveRoute(pathname)) return;
     let cancelled = false;
 
     void initFirebaseTelemetry(app).then(({ analytics }) => {
       if (cancelled || !analytics) return;
       try {
-        const safePath = sanitizePathname(pathname);
         const sanitizedLocation = `${window.location.origin}${safePath}`;
         logEvent(analytics, 'page_view', {
           page_path: safePath,

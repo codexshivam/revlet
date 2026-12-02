@@ -17,9 +17,9 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog"
 import { toast } from "@/hooks/use-toast"
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useAuth, useUser } from "@/firebase"
-import { signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from "firebase/auth"
+import { signInWithEmailAndPassword } from "firebase/auth"
 import { AuthFrame } from "@/components/layout/auth-frame"
 import { TurnstileWidget } from "@/components/security/turnstile-widget"
 
@@ -63,7 +63,8 @@ export default function LoginPage() {
   }
   const navigateAfterAuth = () => {
     if (typeof document !== "undefined") {
-      document.cookie = "revlet_session_hint=1; path=/; max-age=2592000; samesite=lax"
+      const secure = window.location.protocol === "https:" ? "; Secure" : ""
+      document.cookie = `revlet_session_hint=1; Path=/; Max-Age=2592000; SameSite=Lax${secure}`
     }
     router.replace(getSafeNextPath())
   }
@@ -77,7 +78,12 @@ export default function LoginPage() {
   const [isResetOpen, setIsResetOpen] = useState(false)
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
   const [turnstileResetKey, setTurnstileResetKey] = useState(0)
+  const [resetTurnstileToken, setResetTurnstileToken] = useState<string | null>(null)
+  const [resetTurnstileKey, setResetTurnstileKey] = useState(0)
   const [isResetLoading, setIsResetLoading] = useState(false)
+  const [mfaGateError, setMfaGateError] = useState<string | null>(null)
+  const loginInFlightRef = useRef(false)
+  const mfaGateRunningRef = useRef(false)
 
   // Google-inspired 2-Step Verification / Enforce MFA state
   const [mfaStep, setMfaStep] = useState<"none" | "verify" | "enroll">("none")
@@ -103,6 +109,9 @@ export default function LoginPage() {
   const [enrollQr, setEnrollQr] = useState<string | null>(null)
 
   const evaluateMfaGate = async (firebaseUser: NonNullable<typeof user>) => {
+    if (mfaGateRunningRef.current) return
+    mfaGateRunningRef.current = true
+    setMfaGateError(null)
     try {
       const token = await firebaseUser.getIdToken()
       const res = await fetch("/api/auth/mfa", {
@@ -110,60 +119,91 @@ export default function LoginPage() {
         cache: "no-store",
       })
       const data = await res.json().catch(() => ({}))
-      if (data?.ok) {
-        if ((data.hasEnrolledMfa || data.enforceMfa) && !data.mfaSessionVerified) {
-          const totpOn = Boolean(data.mfa?.totpEnabled)
-          const pkCount = Array.isArray(data.mfa?.passkeys) ? data.mfa.passkeys.length : 0
-          const secVerified = Boolean(data.mfa?.secondaryEmailVerified)
-          setMfaStatus({
-            totpEnabled: totpOn,
-            passkeyCount: pkCount,
-            secondaryEmail: data.mfa?.secondaryEmail || "",
-            secondaryEmailVerified: secVerified,
+      if (!res.ok || !data?.ok) {
+        // Fail closed: never bypass MFA gate when verification service fails
+        setMfaGateError("Unable to verify your 2-Step Verification status. Please retry.")
+        return
+      }
+      if ((data.hasEnrolledMfa || data.enforceMfa) && !data.mfaSessionVerified) {
+        const totpOn = Boolean(data.mfa?.totpEnabled)
+        const pkCount = Array.isArray(data.mfa?.passkeys) ? data.mfa.passkeys.length : 0
+        const secVerified = Boolean(data.mfa?.secondaryEmailVerified)
+        setMfaStatus({
+          totpEnabled: totpOn,
+          passkeyCount: pkCount,
+          secondaryEmail: data.mfa?.secondaryEmail || "",
+          secondaryEmailVerified: secVerified,
+        })
+        if (data.hasEnrolledMfa) {
+          setMfaMethod(totpOn ? "totp" : pkCount > 0 ? "passkey" : "secondary_email")
+          setMfaStep("verify")
+        } else {
+          setMfaStep("enroll")
+          // Pre-generate Authenticator QR code for required enrollment
+          const setupRes = await fetch("/api/auth/mfa", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ action: "totp_setup" }),
           })
-          if (data.hasEnrolledMfa) {
-            setMfaMethod(totpOn ? "totp" : pkCount > 0 ? "passkey" : "secondary_email")
-            setMfaStep("verify")
-          } else {
-            setMfaStep("enroll")
-            // Pre-generate Authenticator QR code for required enrollment
-            const setupRes = await fetch("/api/auth/mfa", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ action: "totp_setup" }),
-            })
-            const setupData = await setupRes.json().catch(() => ({}))
-            if (setupData?.ok && setupData.secret) {
-              setEnrollSecret(setupData.secret)
-              if (setupData.otpauthUri) {
-                QRCode.toDataURL(setupData.otpauthUri, { width: 176, margin: 1 })
-                  .then(setEnrollQr)
-                  .catch(() => {})
-              }
+          const setupData = await setupRes.json().catch(() => ({}))
+          if (setupData?.ok && setupData.secret) {
+            setEnrollSecret(setupData.secret)
+            if (setupData.otpauthUri) {
+              QRCode.toDataURL(setupData.otpauthUri, { width: 176, margin: 1 })
+                .then(setEnrollQr)
+                .catch(() => {})
             }
           }
-          return
         }
+        return
       }
       navigateAfterAuth()
     } catch {
-      navigateAfterAuth()
+      // Fail closed on network/unexpected error
+      setMfaGateError("Network error while verifying session security. Please retry.")
+    } finally {
+      mfaGateRunningRef.current = false
     }
   }
 
   useEffect(() => {
-    if (!authLoading && user && mfaStep === "none") {
-      evaluateMfaGate(user)
+    if (!authLoading && user && mfaStep === "none" && !loginInFlightRef.current && !mfaGateError) {
+      void evaluateMfaGate(user)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, authLoading])
 
   if (user && mfaStep === "none") {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
-        <div className="text-xs font-medium text-slate-400">
-          Verifying session security...
-        </div>
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4 gap-3">
+        {mfaGateError ? (
+          <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl p-5 text-center space-y-3 shadow-sm">
+            <p className="text-xs font-medium text-slate-800">{mfaGateError}</p>
+            <div className="flex items-center justify-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void evaluateMfaGate(user)}
+                className="h-8 text-xs bg-primary text-white"
+              >
+                Retry Verification
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void handleSwitchAccount()}
+                className="h-8 text-xs"
+              >
+                Sign Out
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="text-xs font-medium text-slate-400">
+            Verifying session security...
+          </div>
+        )}
       </div>
     )
   }
@@ -207,6 +247,7 @@ export default function LoginPage() {
       return
     }
 
+    loginInFlightRef.current = true
     setIsLoading(true)
     try {
       const verifyRes = await fetch("/api/auth/turnstile", {
@@ -252,6 +293,7 @@ export default function LoginPage() {
         description: getFriendlyErrorMessage(error?.code),
       })
     } finally {
+      loginInFlightRef.current = false
       setIsLoading(false)
     }
   }
@@ -266,6 +308,14 @@ export default function LoginPage() {
       })
       return
     }
+    if (!resetTurnstileToken) {
+      toast({
+        variant: "destructive",
+        title: "Security check required",
+        description: "Please complete the security verification before requesting a reset link.",
+      })
+      return
+    }
 
     setIsResetLoading(true)
     try {
@@ -275,29 +325,28 @@ export default function LoginPage() {
         body: JSON.stringify({
           type: "password_reset",
           email: resetEmail.trim(),
+          turnstileToken: resetTurnstileToken,
         }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || !data?.ok) {
-        if (data?.code === "auth/user-not-found") {
-          throw { code: "auth/user-not-found" }
-        }
-        await sendPasswordResetEmail(auth, resetEmail.trim())
+        setResetTurnstileToken(null)
+        setResetTurnstileKey((k) => k + 1)
+        throw new Error(data?.error || "Could not process password reset request.")
       }
       toast({
-        title: "Reset link sent",
-        description: "Check your email for password reset instructions from accounts@revlet.me.",
+        title: "Check your inbox",
+        description: "If an account exists for that email, password reset instructions have been sent from accounts@revlet.me.",
       })
       setIsResetOpen(false)
       setResetEmail("")
+      setResetTurnstileToken(null)
+      setResetTurnstileKey((k) => k + 1)
     } catch (error: any) {
       toast({
         variant: "destructive",
         title: "Reset failed",
-        description:
-          error.code === "auth/user-not-found"
-            ? "No account found with this email address."
-            : getFriendlyErrorMessage(error.code),
+        description: error?.message || "Please try again.",
       })
     } finally {
       setIsResetLoading(false)
@@ -694,6 +743,11 @@ export default function LoginPage() {
                         onChange={(e) => setResetEmail(e.target.value)}
                       />
                     </div>
+                    <TurnstileWidget
+                      action="password_reset"
+                      resetKey={resetTurnstileKey}
+                      onToken={setResetTurnstileToken}
+                    />
                     <DialogFooter className="pt-2">
                       <Button
                         type="submit"

@@ -133,10 +133,30 @@ async function checkStalwartHealthAndQueue(env: Env): Promise<StalwartHealthRepo
   };
 }
 
-function isAuthorized(request: Request, env: Env): boolean {
+async function timingSafeSecretEqual(a: string, b: string): Promise<boolean> {
+  if (!a || !b) return false;
+  const enc = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const viewA = new Uint8Array(hashA);
+  const viewB = new Uint8Array(hashB);
+  if (typeof (crypto.subtle as unknown as { timingSafeEqual?: (x: ArrayBufferView, y: ArrayBufferView) => boolean }).timingSafeEqual === 'function') {
+    return (crypto.subtle as unknown as { timingSafeEqual: (x: ArrayBufferView, y: ArrayBufferView) => boolean }).timingSafeEqual(viewA, viewB);
+  }
+  let diff = 0;
+  for (let i = 0; i < viewA.length; i++) {
+    diff |= viewA[i] ^ viewB[i];
+  }
+  return diff === 0;
+}
+
+async function isAuthorized(request: Request, env: Env): Promise<boolean> {
   const auth = request.headers.get('Authorization') || '';
   const token = auth.replace(/^Bearer\s+/i, '').trim();
-  return Boolean(env.CRON_SECRET && token && token === env.CRON_SECRET);
+  if (!env.CRON_SECRET || !token) return false;
+  return timingSafeSecretEqual(token, env.CRON_SECRET);
 }
 
 export default {
@@ -162,6 +182,7 @@ export default {
         const res = await fetch(`${env.APP_URL}/api/cron/schedule-run`, {
           method: 'POST',
           headers: authHeader,
+          signal: AbortSignal.timeout(25_000),
         });
         console.log(`[revlet-schedule-run] status=${res.status}`);
         if (!res.ok) throw new Error(`revlet-schedule-run failed with HTTP ${res.status}`);
@@ -169,6 +190,7 @@ export default {
         const res = await fetch(`${env.APP_URL}/api/mail/v1/quota/reset`, {
           method: 'POST',
           headers: authHeader,
+          signal: AbortSignal.timeout(25_000),
         });
         console.log(`[revlet-quota-reset] status=${res.status}`);
         if (!res.ok) throw new Error(`revlet-quota-reset failed with HTTP ${res.status}`);
@@ -176,6 +198,7 @@ export default {
         const res = await fetch(`${env.APP_URL}/api/mail/v1/purge-expired`, {
           method: 'POST',
           headers: authHeader,
+          signal: AbortSignal.timeout(25_000),
         });
         console.log(`[revlet-purge-expired] status=${res.status}`);
         if (!res.ok) throw new Error(`revlet-purge-expired failed with HTTP ${res.status}`);
@@ -190,6 +213,7 @@ export default {
         const res = await fetch(`${env.APP_URL}/api/cron/schedule-run`, {
           method: 'POST',
           headers: authHeader,
+          signal: AbortSignal.timeout(25_000),
         });
         console.log(`[revlet-schedule-run fallback] status=${res.status}`);
         if (!res.ok) throw new Error(`revlet-schedule-run fallback failed with HTTP ${res.status}`);
@@ -218,7 +242,7 @@ export default {
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
-      if (!isAuthorized(request, env)) {
+      if (!(await isAuthorized(request, env))) {
         return new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), {
           status: 401,
           headers: { 'Content-Type': 'application/json' },
@@ -233,7 +257,8 @@ export default {
 
     // 2. Encrypted Nightly Backup Upload -> Cloudflare R2 (revlet-mail-backups)
     if (url.pathname === '/backup/upload' && request.method === 'PUT') {
-      if (!env.BACKUP_UPLOAD_SECRET || request.headers.get('Authorization') !== `Bearer ${env.BACKUP_UPLOAD_SECRET}`) {
+      const backupToken = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
+      if (!env.BACKUP_UPLOAD_SECRET || !(await timingSafeSecretEqual(backupToken, env.BACKUP_UPLOAD_SECRET))) {
         return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
       }
       const name = url.searchParams.get('name') || '';
@@ -261,7 +286,7 @@ export default {
 
     // 3. List R2 Backups (authenticated)
     if (url.pathname === '/backup/list' && request.method === 'GET') {
-      if (!isAuthorized(request, env)) {
+      if (!(await isAuthorized(request, env))) {
         return new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), {
           status: 401,
           headers: { 'Content-Type': 'application/json' },
@@ -286,7 +311,7 @@ export default {
 
     // 4. Manual job trigger (strictly authenticated)
     if (url.pathname === '/run') {
-      if (!isAuthorized(request, env)) {
+      if (!(await isAuthorized(request, env))) {
         return new Response(JSON.stringify({ ok: false, error: 'Unauthorized' }), {
           status: 401,
           headers: { 'Content-Type': 'application/json' },
@@ -305,7 +330,11 @@ export default {
         method = 'GET';
       }
 
-      const res = await fetch(endpoint, { method, headers: authHeader });
+      const res = await fetch(endpoint, {
+        method,
+        headers: authHeader,
+        signal: AbortSignal.timeout(25_000),
+      });
       const data = await res.text();
       return new Response(data, {
         status: res.status,

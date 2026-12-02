@@ -211,6 +211,14 @@ export default function SupportPage() {
     }
   }
 
+  if (authLoading) {
+    return (
+      <div className="min-h-screen min-h-[100dvh] bg-slate-50 flex items-center justify-center p-4">
+        <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
+      </div>
+    )
+  }
+
   if (!user) {
     return <PublicSupportView />
   }
@@ -258,7 +266,7 @@ export default function SupportPage() {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="e.g. DNS propagation delay"
-                  className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg"
+                  className="h-10 text-base sm:text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg"
                 />
               </div>
 
@@ -267,7 +275,7 @@ export default function SupportPage() {
                   Category
                 </Label>
                 <Select value={category} onValueChange={(v) => setCategory(v)}>
-                  <SelectTrigger className="h-10 text-sm font-normal border-slate-200 bg-white rounded-lg">
+                  <SelectTrigger id="category" className="h-10 text-base sm:text-sm font-normal border-slate-200 bg-white rounded-lg">
                     <SelectValue placeholder="Select a category" />
                   </SelectTrigger>
                   <SelectContent className="rounded-lg">
@@ -300,7 +308,7 @@ export default function SupportPage() {
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="Include affected domain names, relevant record types, and steps to reproduce..."
-                className="min-h-[140px] text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg p-3 resize-y"
+                className="min-h-[140px] text-base sm:text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg p-3 resize-y"
               />
             </div>
 
@@ -391,11 +399,20 @@ export default function SupportPage() {
                         return (
                           <React.Fragment key={t.id}>
                             <TableRow
+                              role="button"
+                              tabIndex={0}
+                              aria-expanded={isExpanded}
                               className={cn(
-                                "cursor-pointer transition-colors border-b border-slate-100 last:border-0 hover:bg-slate-50/80",
+                                "cursor-pointer transition-colors border-b border-slate-100 last:border-0 hover:bg-slate-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                                 isExpanded && "bg-slate-50/60"
                               )}
                               onClick={() => setExpandedTicketId(isExpanded ? null : t.id)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault()
+                                  setExpandedTicketId(isExpanded ? null : t.id)
+                                }
+                              }}
                             >
                               <TableCell className="py-3.5 pl-6 font-mono text-xs text-slate-600">
                                 <div
@@ -493,11 +510,20 @@ export default function SupportPage() {
                     return (
                       <div
                         key={t.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={isExpanded}
                         className={cn(
-                          "p-4 transition-colors cursor-pointer space-y-3",
+                          "p-4 transition-colors cursor-pointer space-y-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                           isExpanded ? "bg-slate-50/60" : "hover:bg-slate-50/40"
                         )}
                         onClick={() => setExpandedTicketId(isExpanded ? null : t.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault()
+                            setExpandedTicketId(isExpanded ? null : t.id)
+                          }
+                        }}
                       >
                         <div className="flex items-start justify-between gap-3">
                           <h4 className="text-sm font-medium text-slate-900 leading-snug">

@@ -5,6 +5,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { purgeExpiredMailData } from '@/lib/mail-internal';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function isAuthorizedCronRequest(request: NextRequest): boolean {
   const allowedSecrets = [
@@ -108,6 +109,7 @@ async function executeScheduledRun(request: NextRequest) {
           };
           if (isNewMonth) {
             updatePayload.mailMonthlySent = 0;
+            updatePayload.mailMonthlyOverageSent = 0;
             updatePayload.mailDailyBuckets = {};
             updatePayload.mailMonthlyBucket = currentMonthKey;
           } else if (!orgData.mailMonthlyBucket) {
@@ -137,6 +139,10 @@ async function executeScheduledRun(request: NextRequest) {
         monthlyRolloverCount,
       };
     } else {
+      await stateRef.set(
+        { lastRunAt: FieldValue.serverTimestamp() },
+        { merge: true }
+      );
       results.quotaReset = {
         executed: false,
         reason: `Already reconciled for ${todayUtc}`,
@@ -148,7 +154,7 @@ async function executeScheduledRun(request: NextRequest) {
   }
 
   const webmailUrl = (process.env.NEXT_PUBLIC_WEBMAIL_URL || 'https://mail.revlet.me').replace(/\/$/, '');
-  const cronSecret = process.env.CRON_SECRET || process.env.MAIL_INTERNAL_API_SECRET || '';
+  const cronSecret = (process.env.CRON_SECRET || process.env.MAIL_INTERNAL_API_SECRET || '').trim();
 
   // 4. Dispatch due Scheduled Send messages via RevletMail (runs independently of any open browser)
   try {

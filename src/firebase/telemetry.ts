@@ -1,15 +1,31 @@
 'use client';
 
 import { useEffect } from 'react';
-import { usePathname, useSearchParams } from 'next/navigation';
-import { FirebaseApp, getApps } from 'firebase/app';
-import { Analytics, getAnalytics, isSupported as isAnalyticsSupported, logEvent, setUserId, setUserProperties } from 'firebase/analytics';
-import { Crashlytics, getCrashlytics, recordError, breadcrumbs } from 'firebase/crashlytics';
+import { usePathname } from 'next/navigation';
+import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
+import { Auth, onAuthStateChanged } from 'firebase/auth';
+import {
+  Analytics,
+  initializeAnalytics,
+  isSupported as isAnalyticsSupported,
+  logEvent,
+  setUserId,
+  setUserProperties,
+} from 'firebase/analytics';
+import { Crashlytics, getCrashlytics, recordError, breadcrumbs, flush } from 'firebase/crashlytics';
 import { FirebasePerformance, getPerformance, trace as createPerfTrace } from 'firebase/performance';
+import { firebaseConfig } from './config';
+
+type TelemetryHandles = {
+  analytics: Analytics | null;
+  performance: FirebasePerformance | null;
+  crashlytics: Crashlytics | null;
+};
 
 let analyticsInstance: Analytics | null = null;
 let performanceInstance: FirebasePerformance | null = null;
 let crashlyticsInstance: Crashlytics | null = null;
+let initPromise: Promise<TelemetryHandles> | null = null;
 
 export interface CrashReportMeta {
   fatal?: boolean;
@@ -20,14 +36,47 @@ export interface CrashReportMeta {
   extra?: Record<string, unknown>;
 }
 
+function isSensitiveRoute(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  return pathname.startsWith('/auth/action') || pathname.startsWith('/invite/');
+}
+
+function sanitizePathname(pathname: string): string {
+  return pathname
+    .replace(/^\/invite\/[^/?#]+/i, '/invite/[token]')
+    .replace(/^\/orgs\/[^/?#]+/i, '/orgs/[orgKey]');
+}
+
+function redactTelemetryText(input: string): string {
+  return input
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]')
+    .replace(/(oobCode|token|code|key|secret)=([^&\s]+)/gi, '$1=[redacted]')
+    .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[redacted-jwt]')
+    .replace(/\b[a-f0-9]{32,}\b/gi, '[redacted-hex]');
+}
+
+function getOrInitApp(app?: FirebaseApp): FirebaseApp | null {
+  if (app) return app;
+  const existing = getApps()[0];
+  if (existing) return existing;
+  if (firebaseConfig.apiKey && firebaseConfig.appId) {
+    try {
+      return initializeApp(firebaseConfig);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 function getOrInitCrashlytics(app?: FirebaseApp): Crashlytics | null {
   if (typeof window === 'undefined') return null;
   if (crashlyticsInstance) return crashlyticsInstance;
-  const targetApp = app || getApps()[0];
+  const targetApp = getOrInitApp(app);
   if (!targetApp) return null;
   try {
     crashlyticsInstance = getCrashlytics(targetApp, {
-      appVersion: '1.0.0',
+      appVersion: process.env.NEXT_PUBLIC_APP_VERSION || '0.1.0',
       captureUnhandledErrors: true,
       features: [breadcrumbs()],
       customAttributes: { app: 'app.revlet.me' },
@@ -40,51 +89,54 @@ function getOrInitCrashlytics(app?: FirebaseApp): Crashlytics | null {
 
 /**
  * Initializes Firebase Crashlytics, Firebase Performance Monitoring, and
- * Firebase Analytics in browser environments.
+ * Firebase Analytics in browser environments (deduplicated via shared promise).
  */
-export async function initFirebaseTelemetry(app?: FirebaseApp): Promise<{
-  analytics: Analytics | null;
-  performance: FirebasePerformance | null;
-  crashlytics: Crashlytics | null;
-}> {
+export async function initFirebaseTelemetry(app?: FirebaseApp): Promise<TelemetryHandles> {
   if (typeof window === 'undefined') {
     return { analytics: null, performance: null, crashlytics: null };
   }
+  if (initPromise) return initPromise;
 
-  const targetApp = app || getApps()[0];
-  if (!targetApp) {
-    return { analytics: null, performance: null, crashlytics: null };
-  }
-
-  // 1. Initialize Firebase Crashlytics (Web SDK — automatic unhandled error & breadcrumb capture)
-  const crashlytics = getOrInitCrashlytics(targetApp);
-
-  // 2. Initialize Firebase Performance Monitoring
-  if (!performanceInstance) {
-    try {
-      performanceInstance = getPerformance(targetApp);
-    } catch {
-      // Ignore in unsupported environments (e.g. headless/SSR)
+  initPromise = (async () => {
+    const targetApp = getOrInitApp(app);
+    if (!targetApp) {
+      return { analytics: null, performance: null, crashlytics: null };
     }
-  }
 
-  // 3. Initialize Firebase Analytics
-  if (!analyticsInstance) {
-    try {
-      const supported = await isAnalyticsSupported();
-      if (supported) {
-        analyticsInstance = getAnalytics(targetApp);
+    // 1. Initialize Firebase Crashlytics (Web SDK — automatic unhandled error & breadcrumb capture)
+    const crashlytics = getOrInitCrashlytics(targetApp);
+
+    // 2. Initialize Firebase Performance Monitoring
+    if (!performanceInstance) {
+      try {
+        performanceInstance = getPerformance(targetApp);
+      } catch {
+        // Ignore in unsupported environments (e.g. headless/SSR)
       }
-    } catch {
-      // Ignore if blocked by content blockers or unsupported browser
     }
-  }
 
-  return {
-    analytics: analyticsInstance,
-    performance: performanceInstance,
-    crashlytics,
-  };
+    // 3. Initialize Firebase Analytics with automatic page_view disabled so raw query/token URLs never leak
+    if (!analyticsInstance) {
+      try {
+        const supported = await isAnalyticsSupported();
+        if (supported) {
+          analyticsInstance = initializeAnalytics(targetApp, {
+            config: { send_page_view: false },
+          });
+        }
+      } catch {
+        // Ignore if blocked by content blockers or unsupported browser
+      }
+    }
+
+    return {
+      analytics: analyticsInstance,
+      performance: performanceInstance,
+      crashlytics,
+    };
+  })();
+
+  return initPromise;
 }
 
 /**
@@ -103,7 +155,7 @@ export function trackAnalyticsEvent(
 }
 
 /**
- * Associates the current authenticated user with Firebase Analytics & Telemetry.
+ * Associates the current authenticated user (opaque UID only) with Firebase Analytics.
  */
 export function setTelemetryUser(
   userId: string | null,
@@ -122,7 +174,7 @@ export function setTelemetryUser(
 
 /**
  * Reports an exception/crash to Firebase Crashlytics (`recordError`) and
- * Firebase Analytics (`exception` event).
+ * Firebase Analytics (`exception` event) with PII/token redaction.
  */
 export function reportCrashException(
   error: unknown,
@@ -135,7 +187,8 @@ export function reportCrashException(
       ? error
       : new Error(typeof error === 'string' ? error : 'Unknown application error');
 
-  const description = `${errObj.name || 'Error'}: ${errObj.message || 'Unknown'}`.slice(0, 150);
+  const safeMessage = redactTelemetryText(errObj.message || 'Unknown');
+  const description = `${errObj.name || 'Error'}: ${safeMessage}`.slice(0, 150);
   const fatal = Boolean(meta.fatal);
 
   const crashlytics = getOrInitCrashlytics();
@@ -145,23 +198,47 @@ export function reportCrashException(
         app: 'app.revlet.me',
         fatal,
         component: meta.component || 'runtime',
-        pathname: window.location.pathname,
+        pathname: sanitizePathname(window.location.pathname || '/'),
       };
       const digest = meta.digest || (errObj as Error & { digest?: string }).digest;
       if (digest) attrs.digest = String(digest).slice(0, 120);
       if (meta.userId) attrs.userId = String(meta.userId).slice(0, 128);
+
       let orgId = meta.orgId || '';
-      if (!orgId && typeof sessionStorage !== 'undefined') {
-        for (let i = 0; i < sessionStorage.length; i++) {
-          const k = sessionStorage.key(i);
-          if (k && k.startsWith('revlet_active_org:')) {
-            orgId = sessionStorage.getItem(k) || '';
-            if (orgId) break;
+      if (!orgId) {
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            for (let i = 0; i < sessionStorage.length; i++) {
+              const k = sessionStorage.key(i);
+              if (k && k.startsWith('revlet_active_org:')) {
+                orgId = sessionStorage.getItem(k) || '';
+                if (orgId) break;
+              }
+            }
           }
+        } catch {
+          // Ignore restricted sessionStorage SecurityError
         }
       }
       if (orgId) attrs.orgId = String(orgId).slice(0, 128);
-      recordError(crashlytics, errObj, attrs);
+
+      if (meta.extra) {
+        for (const [key, val] of Object.entries(meta.extra)) {
+          if (typeof val === 'string') {
+            attrs[key.slice(0, 40)] = redactTelemetryText(val).slice(0, 120);
+          } else if (typeof val === 'number' || typeof val === 'boolean') {
+            attrs[key.slice(0, 40)] = val;
+          }
+        }
+      }
+
+      const sanitizedErr = new Error(safeMessage);
+      sanitizedErr.name = errObj.name || 'Error';
+      sanitizedErr.stack = errObj.stack ? redactTelemetryText(errObj.stack) : undefined;
+      recordError(crashlytics, sanitizedErr, attrs);
+      if (fatal) {
+        void flush(crashlytics).catch(() => {});
+      }
     } catch {
       // Non-fatal
     }
@@ -223,29 +300,23 @@ export async function measurePerformanceTrace<T>(
 
 /**
  * React component that initializes Firebase Analytics, Performance Monitoring,
- * and Crashlytics listeners and tracks Next.js route changes.
+ * and Crashlytics on non-sensitive routes, tracks App Router page views,
+ * and binds opaque Firebase UIDs to Analytics sessions.
  */
-export function FirebaseTelemetryObserver({ app }: { app: FirebaseApp }) {
+export function FirebaseTelemetryObserver({ app, auth }: { app: FirebaseApp; auth?: Auth }) {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
 
   useEffect(() => {
-    void initFirebaseTelemetry(app);
-  }, [app]);
-
-  useEffect(() => {
-    if (!pathname) return;
-    // Exclude account-action and invitation-token routes from analytics so tokens never leak
-    if (pathname.startsWith('/auth/action') || pathname.startsWith('/invite/')) return;
+    if (!pathname || isSensitiveRoute(pathname)) return;
     let cancelled = false;
 
     void initFirebaseTelemetry(app).then(({ analytics }) => {
       if (cancelled || !analytics) return;
       try {
-        // Never send query strings or fragments to Analytics
-        const sanitizedLocation = `${window.location.origin}${pathname}`;
+        const safePath = sanitizePathname(pathname);
+        const sanitizedLocation = `${window.location.origin}${safePath}`;
         logEvent(analytics, 'page_view', {
-          page_path: pathname,
+          page_path: safePath,
           page_location: sanitizedLocation,
           page_title: document.title,
         });
@@ -258,6 +329,13 @@ export function FirebaseTelemetryObserver({ app }: { app: FirebaseApp }) {
       cancelled = true;
     };
   }, [app, pathname]);
+
+  useEffect(() => {
+    if (!auth) return;
+    return onAuthStateChanged(auth, (firebaseUser) => {
+      setTelemetryUser(firebaseUser?.uid ?? null);
+    });
+  }, [auth]);
 
   return null;
 }

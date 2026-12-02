@@ -1,8 +1,9 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 
 const collection = () => adminDb.collection('mailSnoozes');
+const MAX_SNOOZE_ATTEMPTS = 10;
 
 function authorized(req: NextRequest) {
   const secret = process.env.REVLET_MAIL_INTERNAL_SECRET?.trim();
@@ -38,8 +39,35 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   if (!authorized(req)) return denied();
-  const due = await collection().where('checkAt', '<=', Date.now()).orderBy('checkAt').limit(24).get();
-  return NextResponse.json({ ok: true, jobs: due.docs.map((doc) => ({ ...doc.data(), id: doc.id })) });
+  const now = Date.now();
+  const due = await collection().where('checkAt', '<=', now).orderBy('checkAt').limit(24).get();
+  const claimed = (
+    await Promise.all(
+      due.docs.map(({ ref }) =>
+        adminDb.runTransaction(async (tx) => {
+          const fresh = await tx.get(ref);
+          if (!fresh.exists) return null;
+          const d = fresh.data() || {};
+          if (typeof d.checkAt === 'number' && d.checkAt > now) return null;
+          const prevAttempts = Number(d.attempts || 0);
+          if (prevAttempts >= MAX_SNOOZE_ATTEMPTS) {
+            tx.delete(ref);
+            return null;
+          }
+          const claimId = randomUUID();
+          const attempts = prevAttempts + 1;
+          tx.update(ref, {
+            status: 'dispatching',
+            claimId,
+            attempts,
+            checkAt: now + 5 * 60_000,
+          });
+          return { ...d, id: fresh.id, status: 'dispatching', claimId, attempts };
+        })
+      )
+    )
+  ).filter(Boolean);
+  return NextResponse.json({ ok: true, jobs: claimed });
 }
 
 export async function PATCH(req: NextRequest) {
@@ -47,14 +75,34 @@ export async function PATCH(req: NextRequest) {
   const body = await req.json().catch(() => null);
   if (!body || typeof body.id !== 'string' || !/^[a-f0-9]{64}$/.test(body.id)
     || typeof body.complete !== 'boolean') return invalid();
+  const claimId = typeof body.claimId === 'string' ? body.claimId : '';
   const ref = collection().doc(body.id);
-  if (body.complete) {
-    await ref.delete();
-  } else {
-    await adminDb.runTransaction(async (tx) => {
-      const item = await tx.get(ref);
-      if (item.exists) tx.update(ref, { checkAt: Date.now() + 60_000 });
+  const outcome = await adminDb.runTransaction(async (tx) => {
+    const item = await tx.get(ref);
+    if (!item.exists) return 'ok' as const;
+    const d = item.data() || {};
+    if (d.claimId && claimId && d.claimId !== claimId) {
+      return 'conflict' as const;
+    }
+    if (body.complete) {
+      tx.delete(ref);
+      return 'ok' as const;
+    }
+    const attempts = Number(d.attempts || 1);
+    if (attempts >= MAX_SNOOZE_ATTEMPTS) {
+      tx.delete(ref);
+      return 'ok' as const;
+    }
+    const backoffMinutes = Math.min(30, 2 ** Math.min(attempts, 5));
+    tx.update(ref, {
+      status: 'pending',
+      claimId: null,
+      checkAt: Date.now() + backoffMinutes * 60_000,
     });
+    return 'ok' as const;
+  });
+  if (outcome === 'conflict') {
+    return NextResponse.json({ ok: false, error: 'Claim mismatch' }, { status: 409 });
   }
   return NextResponse.json({ ok: true });
 }

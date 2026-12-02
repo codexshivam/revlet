@@ -3,6 +3,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb, adminAuth } from '@/firebase/admin';
 
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
 const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 function verifyInternalServiceSecret(req: NextRequest): boolean {
@@ -57,6 +60,12 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
           { ok: false, error: 'Unauthorized: Invalid authentication credentials.' },
           { status: 401 }
+        );
+      }
+      if (decodedToken?.admin !== true) {
+        return NextResponse.json(
+          { ok: false, error: 'Forbidden: Platform SuperAdmin or internal operations secret required to reset quotas.' },
+          { status: 403 }
         );
       }
     } catch {
@@ -156,6 +165,7 @@ export async function POST(req: NextRequest) {
 
             if (shouldResetMonthly) {
               updatePayload.mailMonthlySent = 0;
+              updatePayload.mailMonthlyOverageSent = 0;
               updatePayload.mailDailyBuckets = {};
               updatePayload.mailMonthlyBucket = currentMonthKey;
             } else if (!orgData.mailMonthlyBucket) {

@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { assertStepUpMfa, verifyUserOrgAccess } from './auth-helper';
 import { adminAuth, adminDb } from '@/firebase/admin';
-import { ORG_ADMIN_PERMISSION } from '@/lib/team-permissions';
+import { ORG_ADMIN_PERMISSION, escapeEmailFieldKey } from '@/lib/team-permissions';
 import { callStalwartJmap, dispatchStalwartApi } from '@/lib/mail-internal';
 import { validateDomain } from '@/lib/domain-validation';
 import {
@@ -13,6 +13,8 @@ import {
 } from '@/lib/revlet-alerts';
 
 const MAX_OWNED_ORGS_PER_USER = 25;
+const STRICT_EMAIL_REGEX = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
+const PHONE_REGEX = /^\+?[0-9\s\-()]{7,20}$/;
 
 /**
  * Unified server action for creating a new organization workspace across
@@ -42,8 +44,8 @@ export async function createOrganizationWorkspace(
     const ownerName = (decoded.name || ownerEmail.split('@')[0] || 'Account Owner').trim();
 
     const cleanName = (input.name || '').trim().slice(0, 120);
-    if (!cleanName) {
-      return { success: false, error: 'Organization name is required.' };
+    if (!cleanName || cleanName.length < 3) {
+      return { success: false, error: 'Organization name must be at least 3 characters.' };
     }
 
     const domainCheck = validateDomain(input.domain || '');
@@ -101,6 +103,17 @@ export async function createOrganizationWorkspace(
     const contactName = (input.contactName || ownerName).trim().slice(0, 120);
     const contactEmail = (input.contactEmail || ownerEmail).toLowerCase().trim().slice(0, 254);
     const currentEmail = (input.currentEmail || '').toLowerCase().trim().slice(0, 254);
+    const contactPhone = (input.contactPhone || '').trim().slice(0, 40);
+
+    if (contactEmail && !STRICT_EMAIL_REGEX.test(contactEmail)) {
+      return { success: false, error: 'Primary contact email must be a valid email address.' };
+    }
+    if (currentEmail && !STRICT_EMAIL_REGEX.test(currentEmail)) {
+      return { success: false, error: 'General contact email must be a valid email address.' };
+    }
+    if (contactPhone && !PHONE_REGEX.test(contactPhone)) {
+      return { success: false, error: 'Contact phone number must be 7–20 digits.' };
+    }
 
     const docRef = adminDb.collection('organizations').doc();
     const batch = adminDb.batch();
@@ -173,37 +186,52 @@ export async function updateOrganizationWorkspace(
     return { success: false, error: 'Authentication and organization ID are required.' };
   }
   try {
-    const authResult = await verifyUserOrgAccess(idToken, orgId, undefined, [ORG_ADMIN_PERMISSION]);
+    const authResult = await verifyUserOrgAccess(idToken, orgId);
     if (!authResult.isOwner) {
       return { success: false, error: 'Only the organization owner can update organization details.' };
     }
 
     const cleanName = (input.name || '').trim().slice(0, 120);
-    if (!cleanName) {
-      return { success: false, error: 'Organization name is required.' };
+    if (!cleanName || cleanName.length < 3) {
+      return { success: false, error: 'Organization name must be at least 3 characters.' };
     }
 
     const cleanCurrentEmail = (input.currentEmail || '').toLowerCase().trim().slice(0, 254);
     const cleanContactEmail = (input.contactEmail || '').toLowerCase().trim().slice(0, 254);
-    if (cleanCurrentEmail && !cleanCurrentEmail.includes('@')) {
+    const cleanContactPhone = (input.contactPhone || '').trim().slice(0, 40);
+    if (cleanCurrentEmail && !STRICT_EMAIL_REGEX.test(cleanCurrentEmail)) {
       return { success: false, error: 'General contact email must be a valid email address.' };
     }
-    if (cleanContactEmail && !cleanContactEmail.includes('@')) {
+    if (cleanContactEmail && !STRICT_EMAIL_REGEX.test(cleanContactEmail)) {
       return { success: false, error: 'Primary contact email must be a valid email address.' };
+    }
+    if (cleanContactPhone && !PHONE_REGEX.test(cleanContactPhone)) {
+      return { success: false, error: 'Contact phone number must be 7–20 digits.' };
     }
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
-    await orgRef.update({
+    const batch = adminDb.batch();
+    batch.update(orgRef, {
       name: cleanName,
       address: (input.address || '').trim().slice(0, 240),
       phone: (input.phone || '').trim().slice(0, 40),
       currentEmail: cleanCurrentEmail,
       contactName: (input.contactName || '').trim().slice(0, 120),
-      contactPhone: (input.contactPhone || '').trim().slice(0, 40),
+      contactPhone: cleanContactPhone,
       contactEmail: cleanContactEmail,
       description: (input.description || '').trim().slice(0, 500),
       updatedAt: FieldValue.serverTimestamp(),
     });
+    batch.set(orgRef.collection('teamAuditLogs').doc(), {
+      action: 'org.update_metadata',
+      orgId,
+      actorUid: authResult.uid,
+      actorEmail: authResult.email || '',
+      details: { name: cleanName, contactEmail: cleanContactEmail, currentEmail: cleanCurrentEmail },
+      timestamp: FieldValue.serverTimestamp(),
+      createdAt: new Date().toISOString(),
+    });
+    await batch.commit();
 
     return { success: true };
   } catch (error: any) {
@@ -224,34 +252,66 @@ export async function leaveOrganizationWorkspace(idToken: string, orgId: string)
     const email = (decoded.email || '').toLowerCase().trim();
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
-    const orgSnap = await orgRef.get();
+    const [orgSnap, memberSubSnap] = await Promise.all([
+      orgRef.get(),
+      orgRef.collection('members').doc(uid).get(),
+    ]);
     if (!orgSnap.exists) {
       return { success: false, error: 'Organization not found.' };
     }
     const orgData = orgSnap.data() || {};
+    if (orgData.status === 'Pending Deletion') {
+      return { success: false, error: 'This organization is currently being deleted.' };
+    }
     if (orgData.ownerId === uid) {
       return { success: false, error: 'Organization owners cannot leave their own organization. Delete it instead.' };
     }
 
-    const permKey = email ? `memberPermissions.${email.replace(/\./g, '__DOT__')}` : null;
-    const teamSnap = await adminDb.collection('teamMembers').where('memberUid', '==', uid).get();
+    const memberIds: string[] = Array.isArray(orgData.memberIds) ? orgData.memberIds : [];
+    if (!memberSubSnap.exists && !memberIds.includes(uid)) {
+      return { success: false, error: 'You are not a member of this organization.' };
+    }
+
+    const storedMemberEmail = String(memberSubSnap.data()?.email || '').toLowerCase().trim();
+    const emailsToRemove = Array.from(new Set([email, storedMemberEmail].filter(Boolean)));
+
+    const [teamByUidSnap, teamByEmailSnap] = await Promise.all([
+      adminDb.collection('teamMembers').where('memberUid', '==', uid).get(),
+      email && decoded.email_verified === true
+        ? adminDb.collection('teamMembers').where('email', '==', email).get()
+        : Promise.resolve(null),
+    ]);
+    const teamDocRefs = new Map<string, FirebaseFirestore.DocumentReference>();
+    for (const d of teamByUidSnap.docs) teamDocRefs.set(d.id, d.ref);
+    if (teamByEmailSnap) {
+      for (const d of teamByEmailSnap.docs) {
+        const dd = d.data() || {};
+        if (!dd.memberUid || dd.memberUid === uid) {
+          teamDocRefs.set(d.id, d.ref);
+        }
+      }
+    }
+    const refsList = Array.from(teamDocRefs.values());
 
     await adminDb.runTransaction(async (tx) => {
+      const freshTeamSnaps = await Promise.all(refsList.map((ref) => tx.get(ref)));
+
       const orgUpdate: Record<string, any> = {
         memberIds: FieldValue.arrayRemove(uid),
         updatedAt: FieldValue.serverTimestamp(),
       };
-      if (email) {
-        orgUpdate.memberEmails = FieldValue.arrayRemove(email);
-      }
-      if (permKey) {
-        orgUpdate[permKey] = FieldValue.delete();
+      if (emailsToRemove.length > 0) {
+        orgUpdate.memberEmails = FieldValue.arrayRemove(...emailsToRemove);
+        for (const em of emailsToRemove) {
+          orgUpdate[`memberPermissions.${escapeEmailFieldKey(em)}`] = FieldValue.delete();
+        }
       }
       tx.update(orgRef, orgUpdate);
       tx.delete(orgRef.collection('members').doc(uid));
 
-      for (const tDoc of teamSnap.docs) {
-        const tData = tDoc.data() || {};
+      for (const freshSnap of freshTeamSnaps) {
+        if (!freshSnap.exists) continue;
+        const tData = freshSnap.data() || {};
         const orgIds: string[] = Array.isArray(tData.organizationIds)
           ? tData.organizationIds
           : tData.organizationId
@@ -260,62 +320,37 @@ export async function leaveOrganizationWorkspace(idToken: string, orgId: string)
         if (!orgIds.includes(orgId)) continue;
         const remaining = orgIds.filter((id) => id !== orgId);
         if (remaining.length === 0) {
-          tx.delete(tDoc.ref);
+          tx.delete(freshSnap.ref);
         } else {
           const nextOrgPerms = { ...(tData.orgPermissions || {}) };
           delete nextOrgPerms[orgId];
           const nextFlatPerms = Array.from(new Set(Object.values(nextOrgPerms).flat() as string[]));
-          tx.update(tDoc.ref, {
+          tx.update(freshSnap.ref, {
             organizationIds: remaining,
             organizationId: remaining[0],
             orgPermissions: nextOrgPerms,
             permissions: nextFlatPerms,
-            accessMode: nextFlatPerms.includes(ORG_ADMIN_PERMISSION) ? 'admin' : 'custom',
+            accessMode: nextFlatPerms.includes(ORG_ADMIN_PERMISSION) ? 'admin' : 'services',
+            updatedAt: FieldValue.serverTimestamp(),
           });
         }
       }
+
+      tx.set(orgRef.collection('teamAuditLogs').doc(), {
+        action: 'team.member_left',
+        orgId,
+        actorUid: uid,
+        actorEmail: email,
+        targetUid: uid,
+        targetEmail: email,
+        timestamp: FieldValue.serverTimestamp(),
+        createdAt: new Date().toISOString(),
+      });
     });
 
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error?.message || 'Failed to leave organization.' };
-  }
-}
-
-/**
- * Reconciles active UID-bound organizations/{orgId}/members/{uid} subcollection grants
- * into each parent organization's memberIds array so the realtime workspace picker
- * never hides a shared organization during migration.
- */
-export async function reconcileUserOrgMemberships(idToken: string) {
-  if (!idToken) return { success: false, reconciledCount: 0 };
-  try {
-    const decoded = await adminAuth.verifyIdToken(idToken, true);
-    const uid = decoded.uid;
-    const membersSnap = await adminDb
-      .collectionGroup('members')
-      .where('uid', '==', uid)
-      .where('status', '==', 'Active')
-      .limit(50)
-      .get();
-
-    let reconciledCount = 0;
-    for (const mDoc of membersSnap.docs) {
-      const orgRef = mDoc.ref.parent.parent;
-      if (!orgRef || orgRef.parent.id !== 'organizations') continue;
-      const orgSnap = await orgRef.get();
-      if (!orgSnap.exists) continue;
-      const memberIds: string[] = Array.isArray(orgSnap.data()?.memberIds)
-        ? orgSnap.data()!.memberIds
-        : [];
-      if (!memberIds.includes(uid)) {
-        await orgRef.update({ memberIds: FieldValue.arrayUnion(uid) });
-        reconciledCount++;
-      }
-    }
-    return { success: true, reconciledCount };
-  } catch {
-    return { success: false, reconciledCount: 0 };
   }
 }
 
@@ -329,7 +364,9 @@ export async function deleteOrganization(
   }
 
   try {
-    const authResult = await verifyUserOrgAccess(idToken, orgId);
+    const authResult = await verifyUserOrgAccess(idToken, orgId, undefined, undefined, {
+      allowPendingDeletion: true,
+    });
     if (!authResult.isOwner) {
       return { success: false, error: 'Unauthorized: Only the organization owner can delete this organization.' };
     }
@@ -337,18 +374,6 @@ export async function deleteOrganization(
     assertStepUpMfa(authResult.uid, stepUpToken);
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
-    const orgSnap = await orgRef.get();
-    if (!orgSnap.exists) {
-      return { success: false, error: 'Organization not found.' };
-    }
-    const orgData = orgSnap.data() || {};
-    const orgName = String(orgData.name || orgData.domain || orgId);
-    const orgDomain = String(orgData.domain || 'N/A');
-    const ownerEmail =
-      (authResult.email ? authResult.email.toLowerCase().trim() : null) ||
-      (await resolveOrganizationOwnerEmail(orgData));
-
-    const domain = String(orgData.domain || '').toLowerCase().replace(/\.$/, '').trim();
 
     // Refuse deletion if any active Legal Hold protects this organization's mail data
     const activeHoldsSnap = await orgRef
@@ -363,14 +388,33 @@ export async function deleteOrganization(
       };
     }
 
-    // Mark workspace Pending Deletion before starting cleanup (preserve previous status for rollback on failure)
-    const previousStatus = String(orgData.status || 'Active');
-    await orgRef.update({
-      status: 'Pending Deletion',
-      deletionRequestedAt: new Date().toISOString(),
-      deletionRequestedBy: authResult.email || authResult.uid,
-      updatedAt: FieldValue.serverTimestamp(),
+    // Atomically claim deletion lock inside a transaction so concurrent calls cannot race
+    const claimResult = await adminDb.runTransaction(async (tx) => {
+      const snap = await tx.get(orgRef);
+      if (!snap.exists) {
+        throw new Error('Organization not found.');
+      }
+      const data = snap.data() || {};
+      if (data.status === 'Pending Deletion') {
+        throw new Error('Deletion is already in progress for this organization.');
+      }
+      const prevStatus = String(data.status || 'Active');
+      tx.update(orgRef, {
+        status: 'Pending Deletion',
+        deletionRequestedAt: new Date().toISOString(),
+        deletionRequestedBy: authResult.email || authResult.uid,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return { orgData: data, previousStatus: prevStatus };
     });
+
+    const { orgData, previousStatus } = claimResult;
+    const orgName = String(orgData.name || orgData.domain || orgId);
+    const orgDomain = String(orgData.domain || 'N/A');
+    const ownerEmail =
+      (await resolveOrganizationOwnerEmail(orgData)) ||
+      (authResult.email ? authResult.email.toLowerCase().trim() : null);
+    const domain = String(orgData.domain || '').toLowerCase().replace(/\.$/, '').trim();
 
     // 1. Query associated team members and ALL organization subcollections
     const [
@@ -440,11 +484,14 @@ export async function deleteOrganization(
     }
 
     if (ownsMailBinding && domain) {
-      for (const uDoc of mailUsersSnap.docs) {
-        const primaryEmail = (uDoc.data().primaryEmail || '').toLowerCase().trim();
-        if (primaryEmail && primaryEmail.endsWith(`@${domain}`)) {
-          await dispatchStalwartApi('DELETE', `/api/principal/${encodeURIComponent(primaryEmail)}`).catch(() => null);
-        }
+      const mailboxEmails = Array.from(
+        new Set([
+          ...mailUsersSnap.docs.map((uDoc) => String(uDoc.data().primaryEmail || '').toLowerCase().trim()),
+          ...mailSharedSnap.docs.map((sDoc) => String(sDoc.data().email || sDoc.data().primaryEmail || '').toLowerCase().trim()),
+        ].filter((e) => e && e.endsWith(`@${domain}`)))
+      );
+      for (const principalEmail of mailboxEmails) {
+        await dispatchStalwartApi('DELETE', `/api/principal/${encodeURIComponent(principalEmail)}`).catch(() => null);
       }
       try {
         const mlRes = await callStalwartJmap([
@@ -506,7 +553,20 @@ export async function deleteOrganization(
       });
     }
     if (orgData.cloudflareZoneId) {
-      const zoneBindingRef = adminDb.collection('system_zone_bindings').doc(String(orgData.cloudflareZoneId));
+      const zoneId = String(orgData.cloudflareZoneId);
+      // For Revlet-managed Cloudflare zones, delete the zone from Cloudflare so the owner
+      // is not locked out of re-registering the domain later.
+      const isManagedDns = orgData.dnsMode === 'managed' || (!orgData.dnsMode && Boolean(orgData.dnsRequested));
+      if (isManagedDns && process.env.CLOUDFLARE_DNS_TOKEN) {
+        await fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}`, {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${process.env.CLOUDFLARE_DNS_TOKEN.trim()}`,
+            'Content-Type': 'application/json',
+          },
+        }).catch(() => null);
+      }
+      const zoneBindingRef = adminDb.collection('system_zone_bindings').doc(zoneId);
       await adminDb.runTransaction(async (tx) => {
         const snap = await tx.get(zoneBindingRef);
         if (snap.exists && snap.data()?.orgId === orgId) {
@@ -514,6 +574,14 @@ export async function deleteOrganization(
         }
       });
     }
+
+    // Clean up any top-level mailSnoozes linked to this org's mailboxes
+    const orgSnoozesSnap = await adminDb
+      .collection('mailSnoozes')
+      .where('orgId', '==', orgId)
+      .limit(200)
+      .get()
+      .catch(() => null);
 
     // 3. Collect all Firestore batch operations (preserving multi-org teamMembers)
     const ops: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
@@ -583,7 +651,12 @@ export async function deleteOrganization(
       ops.push((b) => b.delete(ref));
     }
 
-    // Delete the organization document itself
+    // Delete the organization document itself + any top-level mailSnoozes
+    if (orgSnoozesSnap && !orgSnoozesSnap.empty) {
+      for (const sDoc of orgSnoozesSnap.docs) {
+        ops.push((b) => b.delete(sDoc.ref));
+      }
+    }
     ops.push((b) => b.delete(orgRef));
 
     // Commit in <= 400-operation chunks to stay well under Firestore's 500-op batch limit
@@ -594,6 +667,24 @@ export async function deleteOrganization(
       }
       await batch.commit();
     }
+
+    // Record immutable platform-level organization deletion audit receipt
+    await adminDb
+      .collection('system')
+      .doc('orgDeletionLogs')
+      .collection('records')
+      .add({
+        orgId,
+        orgName,
+        domain: orgDomain,
+        actorUid: authResult.uid,
+        actorEmail: authResult.email || null,
+        ownerId: orgData.ownerId || null,
+        deletedSubdocsCount: subRefs.length,
+        deletedAt: new Date().toISOString(),
+        timestamp: FieldValue.serverTimestamp(),
+      })
+      .catch(() => {});
 
     if (ownerEmail) {
       try {

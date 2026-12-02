@@ -222,16 +222,18 @@ export default function SupportPage() {
     }
   }
 
+  // Render PublicSupportView during SSR and for unauthenticated visitors so search engines
+  // receive the full support portal and FAQ markup instead of a loading spinner.
+  if (!user) {
+    return <PublicSupportView />
+  }
+
   if (authLoading) {
     return (
       <div className="min-h-screen min-h-[100dvh] bg-slate-50 flex items-center justify-center p-4">
         <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
       </div>
     )
-  }
-
-  if (!user) {
-    return <PublicSupportView />
   }
 
   return (

@@ -699,7 +699,7 @@ export async function deleteOrganization(
           details: [
             { label: 'Organization', value: orgName },
             { label: 'Domain', value: orgDomain },
-            { label: 'Actioned By', value: ownerEmail },
+            { label: 'Actioned By', value: authResult.email || ownerEmail },
             { label: 'Timestamp', value: new Date().toISOString() },
           ],
           ctaUrl: 'https://app.revlet.me/account/home',

@@ -75,6 +75,8 @@ async function sendMfaStatusEmail(params: {
           ctaLabel: 'Manage Security Settings',
           ctaUrl: `${baseUrl}/management/settings`,
           regards: 'Regards, Revlet Account Team',
+          securityNote:
+            '2-Step Verification has already been enabled on your account. If you did not make this change, review your security settings immediately and contact hello@revlet.me.',
           details: [
             { label: 'Account Email', value: params.to },
             { label: 'Portal', value: 'app.revlet.me' },
@@ -93,6 +95,8 @@ async function sendMfaStatusEmail(params: {
           ctaLabel: 'Manage Security Settings',
           ctaUrl: `${baseUrl}/management/settings`,
           regards: 'Regards, Revlet Account Team',
+          securityNote:
+            'All 2-Step Verification factors have already been removed from your account. If you did not authorize this change, reset your password, re-enable MFA immediately, and contact hello@revlet.me.',
           details: [
             { label: 'Account Email', value: params.to },
             { label: 'Portal', value: 'app.revlet.me' },
@@ -635,19 +639,7 @@ export async function POST(req: NextRequest) {
       }
 
       const code = String(crypto.randomInt(100000, 1000000));
-      await privRef.set(
-        {
-          ...(isChangingRecoveryEmail
-            ? { pendingSecondaryEmail: targetEmail }
-            : {}),
-          secondaryOtpHash: hashOtpCode(uid, code),
-          secondaryOtpExpiresAt: nowMs + 10 * 60 * 1000,
-          secondaryOtpSentAt: nowMs,
-        },
-        { merge: true }
-      );
-
-      await sendRevletAccountEmail({
+      const sendRes = await sendRevletAccountEmail({
         to: sendTo,
         subject: `${code} is your Revlet verification code`,
         title: 'Verification Required',
@@ -662,6 +654,25 @@ export async function POST(req: NextRequest) {
           { label: 'Recovery Email', value: sendTo },
         ],
       });
+
+      if (!sendRes.sent) {
+        return NextResponse.json(
+          { ok: false, error: 'Failed to send verification code. Please try again.' },
+          { status: 502 }
+        );
+      }
+
+      await privRef.set(
+        {
+          ...(isChangingRecoveryEmail
+            ? { pendingSecondaryEmail: targetEmail }
+            : {}),
+          secondaryOtpHash: hashOtpCode(uid, code),
+          secondaryOtpExpiresAt: nowMs + 10 * 60 * 1000,
+          secondaryOtpSentAt: nowMs,
+        },
+        { merge: true }
+      );
 
       return NextResponse.json({ ok: true, sentTo: sendTo });
     }

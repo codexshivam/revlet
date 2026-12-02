@@ -16,9 +16,21 @@ export async function callAwsSesV2Api(
   path: string,
   bodyObj?: Record<string, unknown>
 ): Promise<{ ok: boolean; status: number; data: any }> {
-  const accessKeyId = (process.env.AWS_ACCESS_KEY_ID || '').trim();
-  const secretAccessKey = (process.env.AWS_SECRET_ACCESS_KEY || '').trim();
-  const region = (process.env.AWS_REGION || 'ap-south-1').trim();
+  const accessKeyId = (
+    process.env.REVLET_AWS_ACCESS_KEY_ID ||
+    process.env.AWS_ACCESS_KEY_ID ||
+    ''
+  ).trim();
+  const secretAccessKey = (
+    process.env.REVLET_AWS_SECRET_ACCESS_KEY ||
+    process.env.AWS_SECRET_ACCESS_KEY ||
+    ''
+  ).trim();
+  const region = (
+    process.env.REVLET_AWS_REGION ||
+    process.env.AWS_REGION ||
+    'ap-south-1'
+  ).trim();
 
   if (!accessKeyId || !secretAccessKey) {
     return { ok: false, status: 0, data: null };

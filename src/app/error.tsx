@@ -24,7 +24,7 @@ export default function ErrorBoundary({
   }, [error])
 
   return (
-    <div className="min-h-screen bg-slate-50/50 flex flex-col items-center justify-center p-4 selection:bg-primary selection:text-white">
+    <div className="min-h-[60dvh] bg-slate-50/50 flex flex-col items-center justify-center p-4 selection:bg-primary selection:text-white">
       <div className="w-full max-w-md bg-white border border-slate-200/80 rounded-2xl shadow-xl shadow-slate-200/40 p-8 text-center space-y-6 animate-in fade-in zoom-in-95 duration-300">
         <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200/60 flex items-center justify-center mx-auto text-amber-600 shadow-sm">
           <AlertTriangle className="w-7 h-7" />
@@ -52,15 +52,16 @@ export default function ErrorBoundary({
             <RefreshCw className="w-3.5 h-3.5" />
             Try Again
           </Button>
-          <Link href="/account/home" className="w-full sm:w-auto">
-            <Button
-              variant="outline"
-              className="w-full sm:w-auto font-bold text-xs h-10 px-5 border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-black rounded-lg gap-2 transition-all shadow-none"
-            >
+          <Button
+            asChild
+            variant="outline"
+            className="w-full sm:w-auto font-bold text-xs h-10 px-5 border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-black rounded-lg gap-2 transition-all shadow-none"
+          >
+            <Link href="/account/home">
               <Home className="w-3.5 h-3.5" />
               Account Home
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
 
         <div className="pt-4 border-t border-slate-100 flex items-center justify-center gap-4 text-[11px] text-slate-400 font-medium">

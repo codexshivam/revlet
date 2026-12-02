@@ -71,14 +71,6 @@ export const SERVICE_PERMISSION_OPTIONS = [
 
 export const PERMISSION_GROUPS = ['DNS Management', 'Email Service', 'Security & Compliance'] as const;
 
-export function derivePrimaryRbacRole(permissions: string[]): string {
-  if (permissions.includes('*') || permissions.includes(ORG_ADMIN_PERMISSION)) return 'ORG_ADMIN';
-  if (permissions.includes(SECURITY_ADMIN_PERMISSION)) return 'SECURITY_ADMIN';
-  if (permissions.includes(COMPLIANCE_ADMIN_PERMISSION)) return 'COMPLIANCE_ADMIN';
-  if (permissions.includes(HELP_DESK_ADMIN_PERMISSION)) return 'HELP_DESK_ADMIN';
-  return 'MEMBER';
-}
-
 export function escapeEmailFieldKey(email: string): string {
   return String(email || '')
     .toLowerCase()

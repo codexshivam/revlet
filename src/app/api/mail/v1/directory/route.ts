@@ -74,7 +74,12 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    const expectedOrgId = req.nextUrl.searchParams.get('orgId');
     const orgData = orgDoc.data() || {};
+    if ((expectedOrgId && orgDoc.id !== expectedOrgId) || orgData.mailServiceActive !== true ||
+        String(orgData.status).toLowerCase() === 'suspended') {
+      return NextResponse.json({ ok: false, error: 'Organization directory unavailable.' }, { status: 403 });
+    }
 
     const [usersSnap, groupsSnap, ousSnap, sharedSnap] = await Promise.all([
       orgDoc.ref.collection('mailUsers').get(),

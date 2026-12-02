@@ -1,5 +1,6 @@
 "use client"
 
+import "./globals.css"
 import { useEffect } from "react"
 import { AlertOctagon, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -14,11 +15,15 @@ export default function GlobalError({
 }) {
   useEffect(() => {
     console.error("Revlet Root Global Error:", error)
-    reportCrashException(error, {
-      fatal: true,
-      component: "GlobalError",
-      digest: error.digest,
-    })
+    try {
+      reportCrashException(error, {
+        fatal: true,
+        component: "GlobalError",
+        digest: error.digest,
+      })
+    } catch {
+      // Non-blocking telemetry failure during catastrophic root crash
+    }
   }, [error])
 
   return (
@@ -36,6 +41,11 @@ export default function GlobalError({
             <p className="text-xs text-slate-500 leading-relaxed font-medium">
               A critical layout exception occurred. Please attempt to reinitialize the session or reload the application.
             </p>
+            {error.digest && (
+              <p className="text-[10px] font-mono text-slate-400 bg-slate-50 py-1 px-2 rounded border border-slate-100 inline-block">
+                Digest: {error.digest}
+              </p>
+            )}
           </div>
 
           <div className="pt-2 flex flex-col sm:flex-row gap-3 justify-center">
@@ -46,14 +56,13 @@ export default function GlobalError({
               <RefreshCw className="w-3.5 h-3.5" />
               Reload Application
             </Button>
-            <a href="/login" className="w-full sm:w-auto">
-              <Button
-                variant="outline"
-                className="w-full sm:w-auto font-bold text-xs h-10 px-5 border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-black rounded-lg transition-all shadow-none"
-              >
-                Return to Login
-              </Button>
-            </a>
+            <Button
+              asChild
+              variant="outline"
+              className="w-full sm:w-auto font-bold text-xs h-10 px-5 border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-black rounded-lg transition-all shadow-none"
+            >
+              <a href="/login">Return to Login</a>
+            </Button>
           </div>
         </div>
       </body>

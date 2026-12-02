@@ -11,9 +11,18 @@ export function PointerEventsGuard() {
   const pathname = usePathname();
 
   useEffect(() => {
-    // Clear any stuck pointer-events on route change
+    // Clear any stuck pointer-events or scroll locks on route change
     if (typeof document !== 'undefined') {
-      document.body.style.pointerEvents = '';
+      const openModal = document.querySelector(
+        '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+      );
+      if (!openModal) {
+        document.body.style.pointerEvents = '';
+        document.body.removeAttribute('data-scroll-locked');
+        if (document.body.style.overflow === 'hidden') {
+          document.body.style.overflow = '';
+        }
+      }
     }
   }, [pathname]);
 
@@ -21,7 +30,9 @@ export function PointerEventsGuard() {
     if (typeof document === 'undefined') return;
 
     const cleanupStuckPointerEvents = () => {
-      const activeModal = document.querySelector('[role="dialog"], [role="alertdialog"], [data-radix-portal]');
+      const activeModal = document.querySelector(
+        '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+      );
       if (!activeModal && document.body.style.pointerEvents === 'none') {
         document.body.style.pointerEvents = '';
       }

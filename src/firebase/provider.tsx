@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, Suspense } from 'react';
+import React, { createContext, useContext } from 'react';
 import { FirebaseApp } from 'firebase/app';
 import { Auth } from 'firebase/auth';
 import { Firestore } from 'firebase/firestore';
@@ -29,9 +29,7 @@ export function FirebaseProvider({
   return (
     <FirebaseContext.Provider value={{ app, auth, db }}>
       <FirebaseErrorListener />
-      <Suspense fallback={null}>
-        <FirebaseTelemetryObserver app={app} />
-      </Suspense>
+      <FirebaseTelemetryObserver app={app} auth={auth} />
       {children}
     </FirebaseContext.Provider>
   );

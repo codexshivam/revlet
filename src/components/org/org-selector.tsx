@@ -73,8 +73,8 @@ export function OrgSelector({
     const cleanName = newOrgName.trim()
     const domainCheck = validateDomain(newOrgDomain)
 
-    if (!cleanName) {
-      setFormError("Organization name is required.")
+    if (!cleanName || cleanName.length < 3) {
+      setFormError("Organization name must be at least 3 characters.")
       return
     }
 

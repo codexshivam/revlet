@@ -16,10 +16,15 @@ export function Toaster() {
 
   return (
     <ToastProvider duration={5000}>
-      {toasts.map(function ({ id, title, description, action, variant, ...props }) {
+      {toasts.map(function ({ id, title, description, action, variant, duration, ...props }) {
         const isDestructive = variant === "destructive"
         return (
-          <Toast key={id} variant={variant} {...props}>
+          <Toast
+            key={id}
+            variant={variant}
+            duration={duration ?? (isDestructive ? 8000 : 5000)}
+            {...props}
+          >
             <div className="shrink-0 animate-pop-in">
               {isDestructive ? (
                 <AlertCircle className="h-4 w-4 text-red-200" aria-hidden="true" />

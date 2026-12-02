@@ -122,7 +122,7 @@ function DashboardShellInner({
             setMfaCheckError("Unable to verify your 2-Step Verification session. Please retry.")
             return
           }
-          if (data.hasEnrolledMfa && !data.mfaSessionVerified) {
+          if ((data.hasEnrolledMfa || data.enforceMfa) && !data.mfaSessionVerified) {
             verifiedMfaUids.delete(activeUser.uid)
             if (typeof window !== "undefined") {
               try {
@@ -151,14 +151,16 @@ function DashboardShellInner({
   React.useEffect(() => {
     if (!loading && !user) {
       if (typeof document !== "undefined") {
-        document.cookie = "revlet_session_hint=; path=/; max-age=0; samesite=lax"
+        const secure = window.location.protocol === "https:" ? "; Secure" : ""
+        document.cookie = `revlet_session_hint=; Path=/; Max-Age=0; SameSite=Lax${secure}`
       }
       router.replace(buildLoginRedirect(false))
       return
     }
     if (!loading && user) {
       if (typeof document !== "undefined") {
-        document.cookie = "revlet_session_hint=1; path=/; max-age=2592000; samesite=lax"
+        const secure = window.location.protocol === "https:" ? "; Secure" : ""
+        document.cookie = `revlet_session_hint=1; Path=/; Max-Age=2592000; SameSite=Lax${secure}`
       }
       if (isMfaCachedForUser(user.uid)) {
         setMfaAllowed(true)

@@ -22,8 +22,8 @@ const BLOCKED_PATTERNS = [
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // 1. Prevent Directory Traversal attempts
-  if (pathname.includes('..') || pathname.includes('%2e%2e')) {
+  // 1. Prevent Directory Traversal attempts (case-insensitive encoded variants)
+  if (/\.\.|%2e%2e|%2e\.|\.%2e/i.test(pathname)) {
     return new NextResponse('Access Denied: Malformed Path', { status: 400 });
   }
 
@@ -46,6 +46,7 @@ export function middleware(request: NextRequest) {
     pathname.startsWith('/account') ||
     pathname.startsWith('/services') ||
     pathname.startsWith('/management') ||
+    pathname.startsWith('/auth/action') ||
     pathname.startsWith('/api/')
   ) {
     response.headers.set('Cache-Control', 'private, no-store, max-age=0');

@@ -163,11 +163,20 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const storedRules = data.sieveRules ?? data.rules;
+    const parsedRules = rules.safeParse(storedRules);
+    const readableRules = parsedRules.success ? parsedRules.data : Array.isArray(storedRules)
+      ? storedRules.slice(0, 100).flatMap(rule => {
+          const result = rules.safeParse([rule]);
+          return result.success ? result.data : [];
+        })
+      : [];
+
     return NextResponse.json({
       ok: true,
       version: data.version ?? 0,
-      rulesKnown: Array.isArray(data.sieveRules) || Array.isArray(data.rules),
-      rules: rules.parse(data.sieveRules ?? data.rules ?? []),
+      rulesKnown: parsedRules.success,
+      rules: readableRules,
       customLabels: data.customLabels ?? [],
       snoozedUntilMap: data.snoozedUntilMap ?? {},
       settings: data.settings || null,
@@ -314,6 +323,9 @@ export async function PUT(req: NextRequest) {
             : typeof prevSettings.newestOnTop === 'boolean'
               ? prevSettings.newestOnTop
               : false,
+        readingPaneLayout: ['right', 'bottom', 'off'].includes(String(incoming.readingPaneLayout))
+          ? incoming.readingPaneLayout : prevSettings.readingPaneLayout ?? 'right',
+        theme: ['light', 'dark'].includes(String(incoming.theme)) ? incoming.theme : prevSettings.theme ?? 'light',
         desktopNotifications:
           typeof incoming.desktopNotifications === 'boolean'
             ? incoming.desktopNotifications

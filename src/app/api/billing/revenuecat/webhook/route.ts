@@ -113,9 +113,11 @@ export async function POST(req: NextRequest) {
 
     const eventEnv = String(event.environment || 'PRODUCTION').toUpperCase();
     const isTestStoreConfigured = (process.env.NEXT_PUBLIC_REVENUECAT_API_KEY || '').trim().startsWith('test_');
+    const isProductionRuntime =
+      process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
     if (
       eventEnv === 'SANDBOX' &&
-      process.env.VERCEL_ENV === 'production' &&
+      isProductionRuntime &&
       !isTestStoreConfigured
     ) {
       return NextResponse.json({ ok: true, ignored: 'sandbox_event_in_production' });

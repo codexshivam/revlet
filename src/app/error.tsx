@@ -57,9 +57,9 @@ export default function ErrorBoundary({
             variant="outline"
             className="w-full sm:w-auto font-bold text-xs h-10 px-5 border-slate-200 bg-white hover:bg-slate-50 text-slate-700 hover:text-black rounded-lg gap-2 transition-all shadow-none"
           >
-            <Link href="/account/home">
+            <Link href="/login">
               <Home className="w-3.5 h-3.5" />
-              Account Home
+              Return to Console
             </Link>
           </Button>
         </div>

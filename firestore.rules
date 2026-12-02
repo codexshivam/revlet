@@ -29,6 +29,7 @@ service cloud.firestore {
       // authoritative members/{uid} docs), avoiding extra exists()/get() rule reads.
       allow read: if isResourceOwner() || isSuperAdmin() || (
         isAuthenticated() &&
+        request.auth.token.email_verified == true &&
         'memberIds' in resource.data &&
         request.auth.uid in resource.data.memberIds
       );

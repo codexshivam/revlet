@@ -115,7 +115,8 @@ export async function POST(req: NextRequest) {
         typeof body.targetEmail === 'string' ? body.targetEmail.trim().toLowerCase() : '';
       const code = typeof body.code === 'string' ? body.code.trim() : '';
 
-      if (!targetEmail || !targetEmail.includes('@') || !/^\d{6}$/.test(code)) {
+      const strictEmailRe = /^[^\s@,;<>()[\]\\]+@[^\s@,;<>()[\]\\]+\.[^\s@,;<>()[\]\\]{2,}$/;
+      if (!targetEmail || targetEmail.length > 254 || !strictEmailRe.test(targetEmail) || !/^\d{6}$/.test(code)) {
         return NextResponse.json(
           { ok: false, error: 'Valid targetEmail and 6-digit code are required' },
           { status: 400 }
@@ -138,9 +139,16 @@ export async function POST(req: NextRequest) {
         ],
       });
 
+      if (!sendRes.sent) {
+        return NextResponse.json(
+          { ok: false, sent: false, error: 'Failed to send verification code.' },
+          { status: 502 }
+        );
+      }
+
       return NextResponse.json({
         ok: true,
-        sent: sendRes.sent,
+        sent: true,
       });
     }
 

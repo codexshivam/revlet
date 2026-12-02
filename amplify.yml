@@ -1,0 +1,22 @@
+version: 1
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - nvm install 22 && nvm use 22
+        - npm ci --no-audit --no-fund
+        - |
+          # Export Amplify Console environment variables into .env.production
+          # so Next.js 15 SSR compute functions receive them at runtime.
+          env | grep -E '^(NEXT_PUBLIC_|FIREBASE_|CLOUDFLARE_|STALWART_|MAIL_|AWS_SES_|AWS_SNS_|REVLET_|REVENUECAT_|TOKEN_ENCRYPTION_|MFA_|CRON_|TURNSTILE_|GOOGLE_SITE_VERIFICATION)' > .env.production || true
+    build:
+      commands:
+        - npm run build
+  artifacts:
+    baseDirectory: .next
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - node_modules/**/*
+      - .next/cache/**/*

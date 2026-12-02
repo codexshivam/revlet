@@ -37,7 +37,8 @@ export async function verifyUserOrgAccess(
   idToken: string,
   orgId: string,
   expectedZoneId?: string,
-  requiredPermissions?: string | string[]
+  requiredPermissions?: string | string[],
+  options?: { allowPendingDeletion?: boolean }
 ): Promise<VerifiedUserOrg> {
   if (!idToken || !orgId) {
     throw new Error("Unauthorized: Missing credentials.");
@@ -71,6 +72,9 @@ export async function verifyUserOrgAccess(
   }
 
   const orgData = orgDoc.data();
+  if (orgData?.status === 'Pending Deletion' && !options?.allowPendingDeletion) {
+    throw new Error("This organization is currently being deleted and cannot be modified.");
+  }
   const userEmail = decodedToken.email?.toLowerCase().trim();
   const isSuperAdmin = (decodedToken as any).admin === true;
   const isOwner = isSuperAdmin || orgData?.ownerId === decodedToken.uid;

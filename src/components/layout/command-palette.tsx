@@ -38,6 +38,15 @@ export function CommandPalette() {
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        // Avoid stacking CommandPalette over another open modal dialog
+        const hasOtherOpenDialog =
+          !open &&
+          Boolean(
+            document.querySelector(
+              '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+            )
+          )
+        if (hasOtherOpenDialog) return
         e.preventDefault()
         setOpen((prev) => !prev)
       }
@@ -50,7 +59,7 @@ export function CommandPalette() {
       window.removeEventListener("keydown", onKeyDown)
       window.removeEventListener("revlet:open-command-palette", onOpenEvent)
     }
-  }, [])
+  }, [open])
 
   const navigate = (href: string) => {
     setOpen(false)

@@ -78,3 +78,10 @@ export function derivePrimaryRbacRole(permissions: string[]): string {
   if (permissions.includes(HELP_DESK_ADMIN_PERMISSION)) return 'HELP_DESK_ADMIN';
   return 'MEMBER';
 }
+
+export function escapeEmailFieldKey(email: string): string {
+  return String(email || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[~*/\[\].]/g, '__DOT__');
+}

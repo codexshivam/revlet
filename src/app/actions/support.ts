@@ -49,7 +49,7 @@ export async function notifySupportTicketEvent(
       const reportMessage = (params.messagePreview || '').trim();
 
       const reportSent = await sendRevletAlertEmail({
-        to: 'hello@revlet.me',
+        to: supportInbox,
         from: 'Revlet Alerts <alerts@revlet.me>',
         senderBadge: 'alerts@revlet.me',
         subject: `[Support Report] Case ${params.ticketId}`,

@@ -6,6 +6,7 @@ import { ArrowRight, CheckCircle2, Circle, Sparkles, X } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { useActiveOrg } from "@/hooks/use-active-org"
+import { useUser } from "@/firebase"
 import { buildOrgRoute } from "@/lib/org-routes"
 import { cn } from "@/lib/utils"
 
@@ -13,6 +14,7 @@ const DISMISS_KEY_PREFIX = "revlet_setup_checklist_dismissed_"
 
 export function SetupChecklist() {
   const { activeOrg } = useActiveOrg()
+  const { user } = useUser()
   const [dismissed, setDismissed] = React.useState(false)
 
   React.useEffect(() => {
@@ -24,12 +26,17 @@ export function SetupChecklist() {
     }
   }, [activeOrg?.id])
 
-  if (!activeOrg || dismissed) return null
+  if (!activeOrg || dismissed || activeOrg.ownerId !== user?.uid) return null
 
   const hasDomain = Boolean(activeOrg.domain)
   const hasDns = Boolean(activeOrg.cloudflareZoneId || activeOrg.dnsRequested)
   const hasMail = Boolean(activeOrg.mailServiceActive)
-  const hasTeam = Array.isArray(activeOrg.memberEmails) && activeOrg.memberEmails.length > 1
+  const memberCount = Array.isArray((activeOrg as any).memberIds)
+    ? (activeOrg as any).memberIds.length
+    : Array.isArray(activeOrg.memberEmails)
+      ? activeOrg.memberEmails.length
+      : 0
+  const hasTeam = memberCount > 1
 
   const steps = [
     {

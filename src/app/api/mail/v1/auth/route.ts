@@ -1,3 +1,5 @@
+import { resolveMailRole } from '@/lib/mail-role';
+import { mailboxMfa } from '@/lib/mail-mfa-record';
 import crypto from 'crypto';
 import { z } from 'zod';
 import { calculateRollingQuota } from '@/lib/mail-internal';
@@ -46,7 +48,7 @@ export async function POST(req: NextRequest) {
     const parsed = z
       .object({
         email: z.string().trim().email().transform((v) => v.toLowerCase()),
-        password: z.string().min(1),
+        password: z.string().min(1).max(1024),
       })
       .safeParse(rawBody);
 
@@ -88,7 +90,7 @@ export async function POST(req: NextRequest) {
 
     const orgData = orgDoc.data() || {};
 
-    if (!orgData.mailServiceActive) {
+    if (!orgData.mailServiceActive || String(orgData.status).toLowerCase() === 'suspended') {
       return NextResponse.json(
         { ok: false, error: 'Invalid email or password.' },
         { status: 401 }
@@ -120,7 +122,7 @@ export async function POST(req: NextRequest) {
     }
 
     const userData = matchedDoc.data();
-    const isPasswordValid = verifyMailPasswordHash(passwordInput, userData.passwordHash);
+    const isPasswordValid = await verifyMailPasswordHash(passwordInput, userData.passwordHash);
     if (!isPasswordValid || userData.status !== 'active') {
       return NextResponse.json({ ok: false, error: 'Invalid email or password.' }, { status: 401 });
     }
@@ -155,15 +157,7 @@ export async function POST(req: NextRequest) {
 
     // Derive granular RBAC role from orgData.memberPermissions or mailbox record
     const primaryLower = (userData.primaryEmail || '').toLowerCase();
-    const emailPermKey = primaryLower.replace(/\./g, '__DOT__');
-    const orgPerms: string[] = Array.isArray(orgData.memberPermissions?.[emailPermKey])
-      ? orgData.memberPermissions[emailPermKey]
-      : [];
-    let derivedRole = userData.role || 'MEMBER';
-    if (orgPerms.includes('*') || orgPerms.includes('Org: Admin')) derivedRole = 'ORG_ADMIN';
-    else if (orgPerms.includes('Security: Admin')) derivedRole = 'SECURITY_ADMIN';
-    else if (orgPerms.includes('Compliance: Admin')) derivedRole = 'COMPLIANCE_ADMIN';
-    else if (orgPerms.includes('HelpDesk: Admin')) derivedRole = 'HELP_DESK_ADMIN';
+    const derivedRole = resolveMailRole(primaryLower, userData.role, orgData);
 
     // Fetch delegated shared mailboxes for this user
     const sharedSnap = await orgDoc.ref.collection('mailSharedMailboxes').get();
@@ -183,11 +177,7 @@ export async function POST(req: NextRequest) {
         };
       });
 
-    const mfaSnap = await orgDoc.ref
-      .collection('mailUserMfa')
-      .doc(encodeURIComponent(primaryLower))
-      .get();
-    const mfaData = mfaSnap.exists ? mfaSnap.data() || {} : {};
+    const mfaData = await mailboxMfa(orgDoc.ref, matchedDoc.id, primaryLower) || {};
     const enrolledMethods: string[] = [];
     if (mfaData.totpEnabled && mfaData.totpSecret) enrolledMethods.push('totp');
     if (Array.isArray(mfaData.passkeys) && mfaData.passkeys.length > 0) enrolledMethods.push('passkey');
@@ -210,6 +200,7 @@ export async function POST(req: NextRequest) {
         methods: enrolledMethods,
       },
       mailbox: {
+        sessionsRevokedAt: Math.max(userData.sessionsRevokedAt || 0, userData.sessionRevokedAt || 0),
         id: matchedDoc.id,
         firstName: userData.firstName,
         lastName: userData.lastName,
@@ -230,7 +221,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Internal authentication error.' },
+      { ok: false, error: 'Internal authentication error.' },
       { status: 500 }
     );
   }

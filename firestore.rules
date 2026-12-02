@@ -130,7 +130,7 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    match /system/{docId} {
+    match /system/{document=**} {
       allow read, write: if false;
     }
 
@@ -168,11 +168,21 @@ service cloud.firestore {
     // SuperAdmin can view and update ticket status / resolution.
     match /supportTickets/{ticketId} {
       allow create: if isAuthenticated()
+        && request.resource.data.keys().hasOnly([
+          'subject', 'category', 'description', 'ownerId',
+          'userEmail', 'userDisplayName', 'submittedAt', 'status'
+        ])
         && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.status == 'Open'
         && request.resource.data.subject is string
         && request.resource.data.subject.size() > 0
+        && request.resource.data.subject.size() <= 200
+        && request.resource.data.category is string
+        && request.resource.data.category.size() > 0
+        && request.resource.data.category.size() <= 100
         && request.resource.data.description is string
-        && request.resource.data.description.size() > 0;
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 4000;
       allow read: if isResourceOwner() || isSuperAdmin();
       allow update: if isSuperAdmin();
       allow delete: if false; // Immutable audit trail
@@ -209,6 +219,11 @@ service cloud.firestore {
       match /mfaChallenges/{challengeId} {
         allow read, write: if false;
       }
+    }
+
+    // ─── Explicit Default-Deny Catch-All ──────────────────────────────────────
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

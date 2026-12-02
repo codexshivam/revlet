@@ -1,3 +1,4 @@
+import { resolveMailRole } from '@/lib/mail-role';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
@@ -65,7 +66,7 @@ export async function GET(req: NextRequest) {
     }
 
     let userDoc = userSnapDirect && userSnapDirect.exists ? userSnapDirect : null;
-    if (!userDoc && emailParam) {
+    if (!userId && !userDoc && emailParam) {
       const byEmail = await orgRef
         .collection('mailUsers')
         .where('primaryEmail', '==', emailParam)
@@ -106,7 +107,7 @@ export async function GET(req: NextRequest) {
           id: doc.id,
           displayName: String(sd.displayName || sd.email || ''),
           email: String(sd.email || '').toLowerCase().trim(),
-          accessLevel: (match.accessLevel || 'FULL_ACCESS') as
+          accessLevel: (match.accessLevel || 'READ_ONLY') as
             | 'FULL_ACCESS'
             | 'SEND_AS'
             | 'READ_ONLY',
@@ -130,7 +131,7 @@ export async function GET(req: NextRequest) {
         lastName: String(d.lastName || ''),
         displayName: String(d.displayName || `${d.firstName || ''} ${d.lastName || ''}`.trim() || primaryEmail),
         primaryEmail,
-        role: String(d.role || 'MEMBER'),
+        role: resolveMailRole(primaryEmail, d.role, orgData),
         aliases,
         sharedMailboxes,
         orgUnitPath: String(d.orgUnitPath || '/'),
@@ -148,7 +149,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to verify session.' },
+      { ok: false, error: 'Failed to verify session.' },
       { status: 500 }
     );
   }
@@ -181,24 +182,21 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const userRef = adminDb
-      .collection('organizations')
-      .doc(orgId)
-      .collection('mailUsers')
-      .doc(userId);
-
-    await userRef.set(
-      {
-        stalwartAccountId,
-        stalwartAccountSyncedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
+    const orgRef = adminDb.collection('organizations').doc(orgId);
+    const userRef = orgRef.collection('mailUsers').doc(userId);
+    const updated = await adminDb.runTransaction(async tx => {
+      const [org, user] = await tx.getAll(orgRef, userRef);
+      if (!user.exists || user.get('status') !== 'active' || user.get('deleted') ||
+          org.get('mailServiceActive') !== true || String(org.get('status')).toLowerCase() === 'suspended') return false;
+      tx.update(userRef, { stalwartAccountId, stalwartAccountSyncedAt: new Date().toISOString() });
+      return true;
+    });
+    if (!updated) return NextResponse.json({ ok: false, error: 'Active mailbox not found.' }, { status: 404 });
 
     return NextResponse.json({ ok: true, stalwartAccountId });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to update stalwartAccountId.' },
+      { ok: false, error: 'Failed to update stalwartAccountId.' },
       { status: 500 }
     );
   }

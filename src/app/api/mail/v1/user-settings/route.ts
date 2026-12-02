@@ -1,7 +1,34 @@
+import { z } from 'zod';
+import sanitizeHtml from 'sanitize-html';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
+
+const field = z.enum(['from', 'to', 'subject', 'body']);
+const ruleSchema = z.object({
+  id: z.string().max(256), name: z.string().max(256), enabled: z.boolean(), matchType: z.enum(['any', 'all']),
+  conditions: z.array(z.object({ field, operator: z.enum(['contains', 'equals', 'starts_with']), value: z.string().max(4096) })).max(64),
+  actions: z.array(z.object({ type: z.enum(['move_to', 'star', 'mark_read', 'trash']), targetMailboxRole: z.string().max(256).optional() })).max(64),
+});
+const visualRule = z.object({ id: z.string().max(256), name: z.string().max(256), conditionField: field,
+  conditionOperator: z.enum(['is', 'contains', 'starts_with']), conditionValue: z.string().max(4096),
+  action: z.enum(['mark_read', 'star', 'apply_folder']), actionTarget: z.string().max(256).optional(), is_active: z.boolean().optional() });
+const rules = z.array(z.union([ruleSchema, visualRule.transform(r => ({
+  id: r.id, name: r.name, enabled: r.is_active !== false, matchType: 'all',
+  conditions: [{ field: r.conditionField, operator: r.conditionOperator === 'is' ? 'equals' : r.conditionOperator, value: r.conditionValue }],
+  actions: [r.action === 'apply_folder' ? { type: 'move_to', targetMailboxRole: r.actionTarget || 'archive' } : { type: r.action }],
+}))])).max(100);
+const labels = z.array(z.object({ id: z.string().max(256), name: z.string().max(256), color: z.string().max(64) })).max(500);
+const snoozes = z.record(z.string().min(1).max(512), z.string().max(128));
+
+function sanitizeSnippets(snippets: unknown[]) {
+  return snippets.slice(0, 100).flatMap(value => {
+    const snippet = z.object({ id: z.string(), title: z.string(), body: z.string(), shortcut: z.string().optional() }).safeParse(value);
+    if (!snippet.success) return [];
+    return [{ ...snippet.data, body: sanitizeHtml(snippet.data.body) }];
+  });
+}
 
 function verifyInternalServiceSecret(req: NextRequest): boolean {
   const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
@@ -60,6 +87,10 @@ async function resolveOrgAndVerifyUser(orgIdInput: string, emailInput: string) {
     return { error: 'Organization not found', status: 404 as const };
   }
 
+  if (orgDoc.get('mailServiceActive') !== true || String(orgDoc.get('status')).toLowerCase() === 'suspended') {
+    return { error: 'Organization mail service is unavailable', status: 403 as const };
+  }
+
   // Verify user exists in the organization's mail directory (by primaryEmail, email, or alias) and is not suspended
   let userSnap = await orgDoc.ref
     .collection('mailUsers')
@@ -94,7 +125,9 @@ async function resolveOrgAndVerifyUser(orgIdInput: string, emailInput: string) {
     return { error: 'Mailbox user is suspended or deleted', status: 403 as const };
   }
 
-  return { orgDoc, email, mailboxId: userDoc.id };
+  const ownedEmails = [userData.primaryEmail, ...(Array.isArray(userData.aliases) ? userData.aliases : [])]
+    .filter((value): value is string => typeof value === 'string').map(value => value.toLowerCase());
+  return { orgDoc, email, mailboxId: userDoc.id, ownedEmails };
 }
 
 function getEmailDocId(email: string): string {
@@ -132,9 +165,14 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      version: data.version ?? 0,
+      rulesKnown: Array.isArray(data.sieveRules) || Array.isArray(data.rules),
+      rules: rules.parse(data.sieveRules ?? data.rules ?? []),
+      customLabels: data.customLabels ?? [],
+      snoozedUntilMap: data.snoozedUntilMap ?? {},
       settings: data.settings || null,
       sieveRules: Array.isArray(data.sieveRules) ? data.sieveRules : null,
-      snippets: Array.isArray(data.snippets) ? data.snippets : null,
+      snippets: Array.isArray(data.snippets) ? sanitizeSnippets(data.snippets) : null,
       identityOverrides:
         data.identityOverrides && typeof data.identityOverrides === 'object'
           ? data.identityOverrides
@@ -147,13 +185,46 @@ export async function GET(req: NextRequest) {
   }
 }
 
+// Serialize the mail-server side effects as well as the Firestore settings update.
+export async function POST(req: NextRequest) {
+  if (!verifyInternalServiceSecret(req)) return NextResponse.json({ ok: false }, { status: 401 });
+  const body = await req.json();
+  if (typeof body.orgId !== 'string' || typeof body.email !== 'string' ||
+      typeof body.writer !== 'string' || !/^[a-f0-9-]{36}$/.test(body.writer) ||
+      !['acquire', 'release'].includes(body.action)) return NextResponse.json({ ok: false }, { status: 400 });
+  if (body.action === 'acquire') {
+    const input = body.input || {};
+    const incomingRules = input.rules ?? input.sieveRules;
+    if ((incomingRules !== undefined && !rules.safeParse(incomingRules).success) ||
+        (input.customLabels !== undefined && !labels.safeParse(input.customLabels).success) ||
+        (input.snoozedUntilMap !== undefined && !snoozes.safeParse(input.snoozedUntilMap).success))
+      return NextResponse.json({ ok: false, error: 'Invalid settings.' }, { status: 400 });
+  }
+  const resolved = await resolveOrgAndVerifyUser(body.orgId, body.email);
+  if ('error' in resolved) return NextResponse.json({ ok: false }, { status: resolved.status });
+  const ref = resolved.orgDoc.ref.collection('mailSettingsWriters').doc(resolved.mailboxId);
+  const ok = await adminDb.runTransaction(async tx => {
+    const current = (await tx.get(ref)).data();
+    if (body.action === 'release') {
+      if (current?.writer === body.writer) tx.delete(ref);
+      return true;
+    }
+    if (current && current.expiresAt.toMillis() > Date.now() && current.writer !== body.writer) return false;
+    tx.set(ref, { writer: body.writer, expiresAt: new Date(Date.now() + 120_000) });
+    return true;
+  });
+  return NextResponse.json({ ok }, { status: ok ? 200 : 409 });
+}
+
 export async function PUT(req: NextRequest) {
   if (!verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
-    const body = await req.json();
+    const raw = await req.text();
+    if (Buffer.byteLength(raw) > 524288) return NextResponse.json({ ok: false }, { status: 413 });
+    const body = JSON.parse(raw);
     const orgId = typeof body?.orgId === 'string' ? body.orgId.trim() : '';
     const emailInput = typeof body?.email === 'string' ? body.email.trim() : '';
 
@@ -168,7 +239,7 @@ export async function PUT(req: NextRequest) {
     const existingSnap = await docRef.get();
     const existing = existingSnap.exists ? existingSnap.data() || {} : {};
 
-    const updatePayload: Record<string, unknown> = {
+    const updatePayload: FirebaseFirestore.DocumentData = {
       mailboxId: resolved.mailboxId,
       email: resolved.email,
       orgId: resolved.orgDoc.id,
@@ -220,8 +291,8 @@ export async function PUT(req: NextRequest) {
               ? prevSettings.undoSendSeconds
               : 5,
         defaultReplyMode:
-          incoming.defaultReplyMode === 'reply_all'
-            ? 'reply_all'
+          (incoming.defaultReplyMode === 'reply_all' || incoming.defaultReplyMode === 'reply')
+            ? incoming.defaultReplyMode
             : prevSettings.defaultReplyMode === 'reply_all'
               ? 'reply_all'
               : 'reply',
@@ -252,14 +323,18 @@ export async function PUT(req: NextRequest) {
       };
     }
 
-    if (Array.isArray(body.sieveRules)) {
-      updatePayload.sieveRules = body.sieveRules.slice(0, 100);
-    }
+    const incomingRules = body.rules ?? body.sieveRules;
+    if (incomingRules !== undefined) updatePayload.sieveRules = rules.parse(incomingRules);
+    if (body.customLabels !== undefined) updatePayload.customLabels = labels.parse(body.customLabels);
+    if (body.snoozedUntilMap !== undefined) updatePayload.snoozedUntilMap = snoozes.parse(body.snoozedUntilMap);
     if (Array.isArray(body.snippets)) {
-      updatePayload.snippets = body.snippets.slice(0, 100);
+      updatePayload.snippets = sanitizeSnippets(body.snippets);
     }
+    const batch = adminDb.batch();
     if (body.identityOverrides && typeof body.identityOverrides === 'object') {
-      updatePayload.identityOverrides = body.identityOverrides;
+      updatePayload.identityOverrides = Object.fromEntries(Object.entries(body.identityOverrides)
+        .filter(([email]) => resolved.ownedEmails.includes(email.toLowerCase())));
+
       const primaryOverride = (body.identityOverrides as Record<string, any>)[resolved.email];
       if (primaryOverride && typeof primaryOverride.name === 'string' && primaryOverride.name.trim()) {
         const mailUsersSnap = await resolved.orgDoc.ref
@@ -268,7 +343,7 @@ export async function PUT(req: NextRequest) {
           .limit(1)
           .get();
         if (!mailUsersSnap.empty) {
-          await mailUsersSnap.docs[0].ref.update({
+          batch.update(mailUsersSnap.docs[0].ref, {
             displayName: primaryOverride.name.trim(),
             updatedAt: new Date().toISOString(),
           });
@@ -276,7 +351,19 @@ export async function PUT(req: NextRequest) {
       }
     }
 
-    await docRef.set(updatePayload, { merge: true });
+    if (body.version !== undefined && body.version !== (existing.version ?? 0))
+      return NextResponse.json({ ok: false, error: 'Settings changed. Reload and retry.' }, { status: 409 });
+    updatePayload.version = (existing.version ?? 0) + 1;
+    if (existingSnap.exists) batch.update(docRef, updatePayload, { lastUpdateTime: existingSnap.updateTime! });
+    else batch.create(docRef, updatePayload);
+    const leaseRef = resolved.orgDoc.ref.collection('mailSettingsWriters').doc(resolved.mailboxId);
+    const lease = await leaseRef.get();
+    if (body.writer || (lease.exists && lease.get('expiresAt').toMillis() > Date.now())) {
+      if (!lease.exists || lease.get('writer') !== body.writer || lease.get('expiresAt').toMillis() <= Date.now())
+        return NextResponse.json({ ok: false, error: 'Settings are being updated.' }, { status: 409 });
+      batch.delete(leaseRef, { lastUpdateTime: lease.updateTime! });
+    }
+    await batch.commit();
 
     const savedSnap = await docRef.get();
     const saved = savedSnap.data() || {};

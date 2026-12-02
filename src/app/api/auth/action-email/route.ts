@@ -96,7 +96,6 @@ export async function POST(req: NextRequest) {
         // Return generic 200 to avoid leaking whether an email exists
         return NextResponse.json({ ok: true, sent: true });
       }
-      await rateRef.set({ lastSentAt: nowMs, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
 
       try {
         const rawLink = await adminAuth.generatePasswordResetLink(email, {
@@ -105,7 +104,7 @@ export async function POST(req: NextRequest) {
         });
         const actionUrl = rewriteFirebaseActionLink(rawLink, baseUrl, 'resetPassword', '/login');
 
-        await sendRevletAccountEmail({
+        const sendResult = await sendRevletAccountEmail({
           to: email,
           subject: 'Reset your Revlet account password',
           title: 'Password Reset Request',
@@ -122,9 +121,14 @@ export async function POST(req: NextRequest) {
             { label: 'Portal', value: 'app.revlet.me' },
           ],
         });
+        if (sendResult.sent) {
+          await rateRef.set({ lastSentAt: nowMs, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        }
       } catch (resetErr: any) {
         const errCode = resetErr?.errorInfo?.code || resetErr?.code || '';
-        if (errCode !== 'auth/user-not-found') {
+        if (errCode === 'auth/user-not-found') {
+          await rateRef.set({ lastSentAt: nowMs, updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => {});
+        } else {
           console.error('[action-email] password_reset dispatch error:', errCode || resetErr?.message);
         }
       }
@@ -190,9 +194,9 @@ export async function POST(req: NextRequest) {
       if (state.lastPasswordAlertAt && Date.now() - state.lastPasswordAlertAt < 2 * 60 * 1000) {
         return NextResponse.json({ ok: true, sent: true, deduplicated: true });
       }
+      // Always bump mfaSessionVersion on password change so existing MFA cookies are invalidated
       await getPrivateMfaRef(targetUid).set(
         {
-          lastPasswordAlertAt: Date.now(),
           mfaSessionVersion: FieldValue.increment(1),
         },
         { merge: true }
@@ -210,12 +214,21 @@ export async function POST(req: NextRequest) {
         ctaLabel: 'Review Account Security',
         ctaUrl: `${baseUrl}/management/settings`,
         regards: 'Regards, Revlet Account Team',
+        securityNote:
+          'Your account password has already been changed. If you did not authorize this update, reset your password immediately and contact hello@revlet.me.',
         details: [
           { label: 'Account Email', value: targetEmail },
           { label: 'Portal', value: 'app.revlet.me' },
           { label: 'Action Type', value: 'Password Updated' },
         ],
       });
+
+      if (sendResult.sent) {
+        await getPrivateMfaRef(targetUid).set(
+          { lastPasswordAlertAt: Date.now() },
+          { merge: true }
+        );
+      }
 
       return NextResponse.json(
         sendResult.sent
@@ -249,7 +262,6 @@ export async function POST(req: NextRequest) {
       if (privSnap.data()?.welcomeEmailSentAt) {
         return NextResponse.json({ ok: true, sent: true, deduplicated: true });
       }
-      await privRef.set({ welcomeEmailSentAt: Date.now() }, { merge: true });
 
       const displayName = (
         (typeof body.displayName === 'string' && body.displayName.trim()) ||
@@ -268,13 +280,19 @@ export async function POST(req: NextRequest) {
         ],
         ctaLabel: 'Open Revlet Console',
         ctaUrl: `${baseUrl}/account/home`,
-        regards: 'Regards, Shivam Yadav',
+        regards: 'Regards, Revlet Account Team',
+        securityNote:
+          'An account was registered using this email address on app.revlet.me. If you did not create this account, contact hello@revlet.me immediately so we can secure or close it.',
         details: [
           { label: 'Account Email', value: targetEmail },
           { label: 'Portal', value: 'app.revlet.me' },
           { label: 'Action Type', value: 'Account Created' },
         ],
       });
+
+      if (sendResult.sent) {
+        await privRef.set({ welcomeEmailSentAt: Date.now() }, { merge: true });
+      }
 
       return NextResponse.json(
         sendResult.sent
@@ -303,7 +321,6 @@ export async function POST(req: NextRequest) {
           { status: 429 }
         );
       }
-      await privRef.set({ lastVerifyEmailSentAt: Date.now() }, { merge: true });
 
       const rawLink = await adminAuth.generateEmailVerificationLink(targetEmail, {
         url: `${baseUrl}/account/home`,
@@ -326,6 +343,10 @@ export async function POST(req: NextRequest) {
           { label: 'Action Type', value: 'Email Verification' },
         ],
       });
+
+      if (sendResult.sent) {
+        await privRef.set({ lastVerifyEmailSentAt: Date.now() }, { merge: true });
+      }
 
       return NextResponse.json(
         sendResult.sent
@@ -378,8 +399,6 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      await privRef.set({ lastChangeEmailSentAt: Date.now() }, { merge: true });
-
       const rawLink = await adminAuth.generateVerifyAndChangeEmailLink(
         currentEmail,
         newEmail,
@@ -415,22 +434,29 @@ export async function POST(req: NextRequest) {
 
       // Notify the existing email address of the pending email-change request
       if (sendResult.sent) {
-        void sendRevletAccountEmail({
-          to: currentEmail,
-          subject: 'Email address change requested on your Revlet account',
-          title: 'Security Notice: Email Change Requested',
-          subtitle: `A confirmation link was sent to ${newEmail} to update your Revlet login email.`,
-          summaryLines: [
-            `If you requested this change, confirm it from ${newEmail}.`,
-            'If you did not request this change, update your password and review your 2-Step Verification settings immediately.',
-          ],
-          ctaLabel: 'Review Account Security',
-          ctaUrl: `${baseUrl}/management/settings`,
-          details: [
-            { label: 'Current Email', value: currentEmail },
-            { label: 'Requested New Email', value: newEmail },
-          ],
-        }).catch(() => {});
+        await privRef.set({ lastChangeEmailSentAt: Date.now() }, { merge: true });
+        try {
+          await sendRevletAccountEmail({
+            to: currentEmail,
+            subject: 'Email address change requested on your Revlet account',
+            title: 'Security Notice: Email Change Requested',
+            subtitle: `A confirmation link was sent to ${newEmail} to update your Revlet login email.`,
+            summaryLines: [
+              `If you requested this change, confirm it from ${newEmail}.`,
+              'If you did not request this change, update your password and review your 2-Step Verification settings immediately.',
+            ],
+            ctaLabel: 'Review Account Security',
+            ctaUrl: `${baseUrl}/management/settings`,
+            securityNote:
+              'An email-change request is pending on your account. If you did not initiate this request, change your password immediately and contact hello@revlet.me.',
+            details: [
+              { label: 'Current Email', value: currentEmail },
+              { label: 'Requested New Email', value: newEmail },
+            ],
+          });
+        } catch (alertErr) {
+          console.error('[action-email] change_email security notice failed:', alertErr);
+        }
       }
 
       return NextResponse.json(

@@ -6,15 +6,6 @@ const scryptAsync = promisify(crypto.scrypt);
 /**
  * Hashes a mailbox password with a 128-bit random salt using scrypt (64-byte derived key).
  */
-export function hashMailPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `scrypt$${salt}$${derived}`;
-}
-
-/**
- * Async non-blocking variant of `hashMailPassword` for bulk provisioning loops.
- */
 export async function hashMailPasswordAsync(password: string): Promise<string> {
   const salt = crypto.randomBytes(16).toString('hex');
   const derived = (await scryptAsync(password, salt, 64)) as Buffer;
@@ -25,14 +16,14 @@ export async function hashMailPasswordAsync(password: string): Promise<string> {
  * Verifies a plaintext password against a stored `scrypt$<salt>$<derived>` hash
  * using constant-time comparison (`crypto.timingSafeEqual`).
  */
-export function verifyMailPasswordHash(password: string, storedHash: string): boolean {
+export async function verifyMailPasswordHash(password: string, storedHash: string): Promise<boolean> {
   if (!password || !storedHash || typeof storedHash !== 'string') return false;
   const parts = storedHash.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   const [, salt, expectedHex] = parts;
   if (!salt || !expectedHex) return false;
   try {
-    const derived = crypto.scryptSync(password, salt, 64);
+    const derived = (await scryptAsync(password, salt, 64)) as Buffer;
     const expectedBuf = Buffer.from(expectedHex, 'hex');
     if (derived.length !== expectedBuf.length) return false;
     return crypto.timingSafeEqual(derived, expectedBuf);

@@ -11,6 +11,8 @@ import {
 } from "firebase/auth"
 import { useAuth } from "@/firebase"
 import { syncAccountProfile } from "@/app/actions/account-privacy"
+
+const processedOobCodes = new Set<string>()
 import { AuthFrame } from "@/components/layout/auth-frame"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -64,6 +66,9 @@ function AuthActionContent() {
         }
 
         if (mode === "verifyEmail" || mode === "verifyAndChangeEmail") {
+          const actionKey = `${mode}:${oobCode}`
+          if (processedOobCodes.has(actionKey)) return
+          processedOobCodes.add(actionKey)
           const info = await checkActionCode(auth, oobCode)
           await applyActionCode(auth, oobCode)
           if (cancelled) return
@@ -93,9 +98,21 @@ function AuthActionContent() {
         }
 
         if (mode === "recoverEmail") {
+          const actionKey = `${mode}:${oobCode}`
+          if (processedOobCodes.has(actionKey)) return
+          processedOobCodes.add(actionKey)
           const info = await checkActionCode(auth, oobCode)
           await applyActionCode(auth, oobCode)
           if (cancelled) return
+          if (auth.currentUser) {
+            try {
+              await auth.currentUser.reload()
+              const freshToken = await auth.currentUser.getIdToken(true)
+              await syncAccountProfile(freshToken)
+            } catch {
+              // Non-blocking profile sync
+            }
+          }
           const restoredEmail = info?.data?.email || ""
           setAccountEmail(restoredEmail)
           setSuccessTitle("Account Email Restored")
@@ -193,7 +210,12 @@ function AuthActionContent() {
   const handleContinue = () => {
     try {
       const parsed = new URL(continueUrl, window.location.origin)
-      if (parsed.origin === window.location.origin) {
+      if (
+        parsed.origin === window.location.origin &&
+        parsed.pathname.startsWith("/") &&
+        !parsed.pathname.startsWith("//") &&
+        !parsed.pathname.includes("\\")
+      ) {
         router.push(parsed.pathname + parsed.search)
         return
       }

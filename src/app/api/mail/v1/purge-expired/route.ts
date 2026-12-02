@@ -3,6 +3,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { purgeExpiredMailData } from '@/lib/mail-internal';
 import { reconcileEphemeralMail } from '@/lib/mail-ephemeral-retention';
 
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
 function verifyCronSecret(req: NextRequest): boolean {
   const token = Buffer.from((req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim());
   if (!token.length) return false;

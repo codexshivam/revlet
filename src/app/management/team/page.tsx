@@ -74,7 +74,7 @@ import {
   SlidersHorizontal,
   RotateCw,
 } from "lucide-react"
-import { useToast } from "@/hooks/use-toast"
+import { toast } from "@/hooks/use-toast"
 import { cn } from "@/lib/utils"
 
 interface TeamMember {
@@ -134,7 +134,6 @@ function StatusBadge({ status }: { status: TeamMember["status"] }) {
 export default function TeamManagementPage() {
   const { user } = useUser()
   const { activeOrgId, loading: isContextOrgsLoading } = useActiveOrg()
-  const { toast } = useToast()
 
   const [members, setMembers] = useState<TeamMember[]>([])
   const [orgs, setOrgs] = useState<Organization[]>([])
@@ -293,16 +292,26 @@ export default function TeamManagementPage() {
 
       const inviteUrl = res.data?.inviteUrl
       const emailSent = res.data?.emailSent
+      let copiedToClipboard = false
       if (inviteUrl && typeof navigator !== "undefined" && navigator.clipboard) {
-        navigator.clipboard.writeText(inviteUrl).catch(() => {})
+        try {
+          await navigator.clipboard.writeText(inviteUrl)
+          copiedToClipboard = true
+        } catch {
+          copiedToClipboard = false
+        }
       }
       toast({
         variant: emailSent === false ? "destructive" : "default",
         title: emailSent === false ? "Invitation created (email delivery failed)" : "Invitation sent",
         description:
           emailSent === false
-            ? `Invitation created for ${inviteEmail.trim().toLowerCase()}, but email delivery failed. The invite link was copied to your clipboard — or use Resend.`
-            : `${inviteEmail.trim().toLowerCase()} has been emailed an invite link (also copied to clipboard).`,
+            ? copiedToClipboard
+              ? `Invitation created for ${inviteEmail.trim().toLowerCase()}, but email delivery failed. The invite link was copied to your clipboard — or use Resend.`
+              : `Invitation created for ${inviteEmail.trim().toLowerCase()}, but email delivery failed. Use Resend to try sending the link again.`
+            : copiedToClipboard
+              ? `${inviteEmail.trim().toLowerCase()} has been emailed an invite link (also copied to clipboard).`
+              : `${inviteEmail.trim().toLowerCase()} has been emailed an invite link.`,
       })
 
       setIsInviteOpen(false)
@@ -406,15 +415,25 @@ export default function TeamManagementPage() {
       if (!res.success || !res.data) {
         throw new Error(res.error || "Could not resend invitation.")
       }
+      let copiedToClipboard = false
       if (res.data.inviteUrl && typeof navigator !== "undefined" && navigator.clipboard) {
-        navigator.clipboard.writeText(res.data.inviteUrl).catch(() => {})
+        try {
+          await navigator.clipboard.writeText(res.data.inviteUrl)
+          copiedToClipboard = true
+        } catch {
+          copiedToClipboard = false
+        }
       }
       toast({
         variant: res.data.emailSent ? "default" : "destructive",
         title: res.data.emailSent ? "Invitation resent" : "Link rotated (email delivery failed)",
         description: res.data.emailSent
-          ? `Sent a fresh invitation link to ${member.email} (and copied it to clipboard).`
-          : `Email delivery failed, but the fresh invite link for ${member.email} was copied to your clipboard.`,
+          ? copiedToClipboard
+            ? `Sent a fresh invitation link to ${member.email} (and copied it to clipboard).`
+            : `Sent a fresh invitation link to ${member.email}.`
+          : copiedToClipboard
+            ? `Email delivery failed, but the fresh invite link for ${member.email} was copied to your clipboard.`
+            : `Email delivery failed for ${member.email}. Please try resending again.`,
       })
     } catch (err: any) {
       toast({

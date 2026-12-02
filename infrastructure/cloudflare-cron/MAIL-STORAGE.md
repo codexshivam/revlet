@@ -35,7 +35,9 @@ canonical `WEBMAIL_URL` for browser CORS.
 
 - Configure `STALWART_AUTH_RESULTS_ID` on RevletMail to the precise auth service
   identifier stamped by the trusted ingress. Configure ingress to discard
-  inbound Authentication-Results headers claiming that same identifier.
+  inbound Authentication-Results headers claiming that same identifier. Set
+  `STALWART_TRUST_AUTH_RESULTS=true` only after verifying the stripping rule
+  on every SMTP ingress path.
 - Enable the SES event destination for Send, Delivery, DeliveryDelay, Reject,
   Bounce, and Complaint, with original message headers available in the
   notification. Preserve `X-Revlet-Submission` through the SMTP relay. Verify

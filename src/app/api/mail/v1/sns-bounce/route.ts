@@ -156,7 +156,11 @@ export async function POST(req: NextRequest) {
     }
 
     // Enforce strict TopicArn allowlist (fail closed if unconfigured or mismatched)
-    const allowedTopics = (process.env.AWS_SNS_BOUNCE_TOPIC_ARNS || '')
+    const allowedTopics = (
+      process.env.REVLET_AWS_SNS_BOUNCE_TOPIC_ARNS ||
+      process.env.AWS_SNS_BOUNCE_TOPIC_ARNS ||
+      ''
+    )
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);

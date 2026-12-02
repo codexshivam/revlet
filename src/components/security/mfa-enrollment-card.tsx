@@ -241,6 +241,12 @@ export function MfaEnrollmentCard() {
             { alg: -7, type: "public-key" },
             { alg: -257, type: "public-key" },
           ],
+          excludeCredentials: Array.isArray(opt.excludeCredentials)
+            ? opt.excludeCredentials.map((c: any) => ({
+                id: b64uToBuf(c.id),
+                type: "public-key" as const,
+              }))
+            : undefined,
           authenticatorSelection: { userVerification: "preferred" },
           timeout: 60000,
         },
@@ -531,9 +537,10 @@ export function MfaEnrollmentCard() {
                       </Label>
                       <Input
                         value={totpVerifyCode}
-                        onChange={(e) => setTotpVerifyCode(e.target.value)}
+                        onChange={(e) => setTotpVerifyCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                         placeholder="000000"
-                        maxLength={6}
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
                         className="h-9 font-mono text-xs tracking-widest bg-white border-slate-200"
                       />
                     </div>

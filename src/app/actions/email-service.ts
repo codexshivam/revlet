@@ -27,7 +27,6 @@ import {
 import {
   callAwsSesV2Api,
   resolveOrganizationOwnerEmail,
-  sendRevletAlertEmail,
 } from '@/lib/revlet-alerts';
 
 const dnsPromises = dns.promises;

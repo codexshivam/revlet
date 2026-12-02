@@ -226,6 +226,12 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
             } else {
               await loadData()
             }
+          } catch (retryErr: any) {
+            toast({
+              variant: "destructive",
+              title: "Action Failed",
+              description: retryErr?.message || "An unexpected error occurred.",
+            })
           } finally {
             setBusy(false)
           }
@@ -238,6 +244,12 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
         return
       }
       await loadData()
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Action Failed",
+        description: err?.message || "An unexpected error occurred.",
+      })
     } finally {
       setBusy(false)
     }

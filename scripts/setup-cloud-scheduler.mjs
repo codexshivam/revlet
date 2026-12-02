@@ -3,10 +3,9 @@
  * Google Cloud Scheduler Provisioning Script for Revlet Platform & RevletMail
  *
  * Usage:
- *   GOOGLE_APPLICATION_CREDENTIALS=/Users/shivamyadav/Projects/firebase-adminsdk.json node scripts/setup-cloud-scheduler.mjs
+ *   GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json node scripts/setup-cloud-scheduler.mjs
  */
 
-import fs from 'node:fs';
 import { GoogleAuth } from 'google-auth-library';
 import { loadEnvConfig } from '@next/env';
 
@@ -59,11 +58,7 @@ const JOBS = [
 ];
 
 async function main() {
-  const keyFile =
-    process.env.GOOGLE_APPLICATION_CREDENTIALS ||
-    (fs.existsSync('/Users/shivamyadav/Projects/firebase-adminsdk.json')
-      ? '/Users/shivamyadav/Projects/firebase-adminsdk.json'
-      : undefined);
+  const keyFile = process.env.GOOGLE_APPLICATION_CREDENTIALS || undefined;
 
   const auth = new GoogleAuth({
     ...(keyFile ? { keyFile } : {}),

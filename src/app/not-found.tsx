@@ -22,9 +22,9 @@ export default function NotFound() {
 
         <div className="flex flex-col sm:flex-row gap-3 pt-2">
           <Button asChild className="flex-1 bg-primary hover:bg-primary/95 text-white font-semibold text-xs h-10 gap-2 rounded-lg">
-            <Link href="/account/home">
+            <Link href="/login">
               <Home className="w-4 h-4" />
-              Return to Dashboard
+              Sign In to Console
             </Link>
           </Button>
           <Button asChild variant="outline" className="flex-1 border-slate-200 text-slate-700 hover:text-black hover:bg-slate-50 font-semibold text-xs h-10 gap-2 rounded-lg transition-colors group">

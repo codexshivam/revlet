@@ -21,18 +21,18 @@ export default function NotFound() {
         </div>
 
         <div className="flex flex-col sm:flex-row gap-3 pt-2">
-          <Link href="/account/home" className="flex-1">
-            <Button className="w-full bg-primary hover:bg-primary/95 text-white font-semibold text-xs h-10 gap-2 rounded-lg">
+          <Button asChild className="flex-1 bg-primary hover:bg-primary/95 text-white font-semibold text-xs h-10 gap-2 rounded-lg">
+            <Link href="/account/home">
               <Home className="w-4 h-4" />
               Return to Dashboard
-            </Button>
-          </Link>
-          <Link href="/support" className="flex-1">
-            <Button variant="outline" className="w-full border-slate-200 text-slate-700 hover:text-black hover:bg-slate-50 font-semibold text-xs h-10 gap-2 rounded-lg transition-colors group">
+            </Link>
+          </Button>
+          <Button asChild variant="outline" className="flex-1 border-slate-200 text-slate-700 hover:text-black hover:bg-slate-50 font-semibold text-xs h-10 gap-2 rounded-lg transition-colors group">
+            <Link href="/support">
               <LifeBuoy className="w-4 h-4 text-slate-400 group-hover:text-black transition-colors" />
               Contact Support
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
     </AuthFrame>

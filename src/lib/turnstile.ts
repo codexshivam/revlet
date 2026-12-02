@@ -3,6 +3,10 @@ export interface TurnstileVerifyResult {
   error?: string;
 }
 
+export function isTurnstileConfigured(): boolean {
+  return Boolean((process.env.TURNSTILE_SECRET || '').trim());
+}
+
 export async function verifyTurnstileToken(params: {
   token: unknown;
   expectedAction: string;

@@ -81,7 +81,7 @@ export async function PATCH(req: NextRequest) {
     const item = await tx.get(ref);
     if (!item.exists) return 'ok' as const;
     const d = item.data() || {};
-    if (d.claimId && claimId && d.claimId !== claimId) {
+    if (String(d.claimId || '') !== claimId || !claimId) {
       return 'conflict' as const;
     }
     if (body.complete) {

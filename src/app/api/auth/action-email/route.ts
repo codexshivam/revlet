@@ -5,7 +5,7 @@ import { adminAuth, adminDb } from '@/firebase/admin';
 import { verifyStepUpToken } from '@/lib/mfa';
 import { getEnrolledFactorCounts, getPrivateMfaRef, readPrivateMfaState } from '@/lib/mfa-store';
 import { sendRevletAccountEmail } from '@/lib/revlet-alerts';
-import { verifyTurnstileToken } from '@/lib/turnstile';
+import { isTurnstileConfigured, verifyTurnstileToken } from '@/lib/turnstile';
 
 const STRICT_EMAIL_REGEX = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
 
@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
       }
 
       const turnstileToken = typeof body.turnstileToken === 'string' ? body.turnstileToken.trim() : '';
-      if (process.env.TURNSTILE_SECRET_KEY || process.env.CLOUDFLARE_TURNSTILE_SECRET_KEY) {
+      if (isTurnstileConfigured()) {
         if (!turnstileToken) {
           return NextResponse.json(
             { ok: false, error: 'Please complete the security verification challenge.' },

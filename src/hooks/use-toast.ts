@@ -8,8 +8,8 @@ import type {
   ToastProps,
 } from "@/components/ui/toast"
 
-const TOAST_LIMIT = 1
-const TOAST_REMOVE_DELAY = 1000000
+const TOAST_LIMIT = 3
+const TOAST_REMOVE_DELAY = 500
 
 type ToasterToast = ToastProps & {
   id: string
@@ -74,13 +74,38 @@ const addToRemoveQueue = (toastId: string) => {
   toastTimeouts.set(toastId, timeout)
 }
 
+const clearRemoveTimeout = (toastId: string) => {
+  const existing = toastTimeouts.get(toastId)
+  if (existing) {
+    clearTimeout(existing)
+    toastTimeouts.delete(toastId)
+  }
+}
+
 export const reducer = (state: State, action: Action): State => {
   switch (action.type) {
-    case "ADD_TOAST":
+    case "ADD_TOAST": {
+      // Deduplicate identical currently-open toasts (same variant, title, description)
+      const dupIndex = state.toasts.findIndex(
+        (t) =>
+          t.open !== false &&
+          t.variant === action.toast.variant &&
+          typeof t.title === "string" &&
+          t.title === action.toast.title &&
+          typeof t.description === "string" &&
+          t.description === action.toast.description
+      )
+      if (dupIndex !== -1) {
+        return state
+      }
+      const nextToasts = [action.toast, ...state.toasts]
+      const evicted = nextToasts.slice(TOAST_LIMIT)
+      evicted.forEach((t) => clearRemoveTimeout(t.id))
       return {
         ...state,
-        toasts: [action.toast, ...state.toasts].slice(0, TOAST_LIMIT),
+        toasts: nextToasts.slice(0, TOAST_LIMIT),
       }
+    }
 
     case "UPDATE_TOAST":
       return {
@@ -117,11 +142,14 @@ export const reducer = (state: State, action: Action): State => {
     }
     case "REMOVE_TOAST":
       if (action.toastId === undefined) {
+        toastTimeouts.forEach((timeout) => clearTimeout(timeout))
+        toastTimeouts.clear()
         return {
           ...state,
           toasts: [],
         }
       }
+      clearRemoveTimeout(action.toastId)
       return {
         ...state,
         toasts: state.toasts.filter((t) => t.id !== action.toastId),
@@ -161,7 +189,7 @@ function cleanToastMessage(msg: any): any {
     return "Invalid email or password."
   }
   if (/auth\/weak-password/i.test(cleaned)) {
-    return "Password must be at least 6 characters."
+    return "Password must be at least 12 characters."
   }
   if (/auth\/too-many-requests/i.test(cleaned)) {
     return "Too many attempts. Please try again in a few moments."
@@ -176,8 +204,16 @@ function cleanToastMessage(msg: any): any {
     return "You do not have permission to perform this action."
   }
 
-  // Strip technical error codes formatted as (tech/code)
-  cleaned = cleaned.replace(/\s*\([a-z0-9_-]+\/[a-z0-9_-]+\)\.?/gi, ".")
+  // Strip stack traces or raw internal error dumps
+  if (/\n\s*at\s+\S+/m.test(cleaned)) {
+    cleaned = cleaned.split(/\r?\n/)[0].trim()
+  }
+
+  // Strip only known Firebase/SDK parenthetical error codes (avoid stripping user strings like "(read/write)")
+  cleaned = cleaned.replace(
+    /\s*\((?:auth|firestore|storage|functions|app-check|messaging)\/[a-z0-9_-]+\)\.?/gi,
+    "."
+  )
 
   return cleaned.trim()
 }
@@ -191,14 +227,14 @@ function toast({ ...props }: Toast) {
     description: cleanToastMessage(props.description)
   }
 
-  const update = (props: ToasterToast) =>
+  const update = (nextProps: Partial<ToasterToast>) =>
     dispatch({
       type: "UPDATE_TOAST",
-      toast: { 
-        ...props, 
-        title: cleanToastMessage(props.title),
-        description: cleanToastMessage(props.description),
-        id 
+      toast: {
+        ...nextProps,
+        ...(nextProps.title !== undefined ? { title: cleanToastMessage(nextProps.title) } : {}),
+        ...(nextProps.description !== undefined ? { description: cleanToastMessage(nextProps.description) } : {}),
+        id,
       },
     })
   const dismiss = () => dispatch({ type: "DISMISS_TOAST", toastId: id })
@@ -227,13 +263,14 @@ function useToast() {
 
   React.useEffect(() => {
     listeners.push(setState)
+    setState(memoryState)
     return () => {
       const index = listeners.indexOf(setState)
       if (index > -1) {
         listeners.splice(index, 1)
       }
     }
-  }, [state])
+  }, [])
 
   return {
     ...state,

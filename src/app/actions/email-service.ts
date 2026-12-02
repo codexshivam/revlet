@@ -764,65 +764,6 @@ async function provisionRequiredDnsRecordsOnZone(
 
 // calculateRollingQuota moved to @/lib/mail-internal
 
-export async function resetOrgEmailQuota(
-  idToken: string,
-  orgId: string,
-  scope: "all" | "daily" | "monthly" = "all"
-) {
-  if (!orgId) return { success: false, error: 'Missing organization ID.' };
-  try {
-    const decoded = await adminAuth.verifyIdToken(idToken);
-    if (decoded?.admin !== true) {
-      return { success: false, error: 'Unauthorized: Platform SuperAdmin permission required to reset quotas.' };
-    }
-    const now = new Date();
-    const currentDayKey = now.toISOString().slice(0, 10);
-    const currentMonthKey = now.toISOString().slice(0, 7);
-
-    const updatePayload: Record<string, any> = {
-      updatedAt: FieldValue.serverTimestamp(),
-    };
-
-    if (scope === 'all' || scope === 'daily') {
-      updatePayload.mailDailySent = 0;
-      updatePayload.mailDailyOverageSent = 0;
-      updatePayload.mailHourlyBuckets = {};
-      updatePayload.mailDailyBucket = currentDayKey;
-    }
-
-    if (scope === 'all' || scope === 'monthly') {
-      updatePayload.mailMonthlySent = 0;
-      updatePayload.mailMonthlyOverageSent = 0;
-      updatePayload.mailDailyBuckets = {};
-      updatePayload.mailMonthlyBucket = currentMonthKey;
-    }
-
-    await adminDb.collection('organizations').doc(orgId).update(updatePayload);
-
-    await logMailAuditEvent({
-      orgId,
-      actorUid: decoded.uid,
-      actorEmail: decoded.email || undefined,
-      action: 'MAIL_QUOTA_RESET',
-      target: orgId,
-      metadata: { scope },
-    });
-
-    return {
-      success: true,
-      data: {
-        scope,
-        resetAt: now.toISOString(),
-      },
-    };
-  } catch (error: any) {
-    return {
-      success: false,
-      error: error.message || 'Failed to reset organization email quota.',
-    };
-  }
-}
-
 export async function getMailServiceState(idToken: string, orgId: string) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
   try {

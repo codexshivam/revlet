@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { usePathname } from "next/navigation"
 import { LifeBuoy, Menu, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { OrgSelector } from "@/components/org/org-selector"
@@ -10,6 +11,11 @@ import Link from "next/link"
 
 export function TopHeader() {
   const [mobileOpen, setMobileOpen] = React.useState(false)
+  const pathname = usePathname()
+
+  React.useEffect(() => {
+    setMobileOpen(false)
+  }, [pathname])
 
   return (
     <header className="h-14 border-b border-slate-200 bg-white flex items-center justify-between gap-2 px-3 sm:px-6 shrink-0 relative z-30">
@@ -38,7 +44,7 @@ export function TopHeader() {
           className="lg:hidden flex items-center gap-2 pr-1 sm:pr-2 shrink-0 hover:opacity-85 transition-opacity"
         >
           <img src="/brand/revlet-mark.svg" alt="Revlet Platform" className="w-6 h-6 shrink-0" />
-          <span className="font-bold text-[18px] tracking-tight text-slate-950 font-headline">
+          <span className="hidden min-[380px]:inline font-bold text-[18px] tracking-tight text-slate-950 font-headline">
             Revlet
           </span>
         </Link>
@@ -62,16 +68,17 @@ export function TopHeader() {
             ⌘K
           </kbd>
         </Button>
-        <Link href="/support">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="group h-8 px-2.5 text-xs font-medium gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-all duration-150"
-          >
+        <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="group h-9 sm:h-8 px-2.5 text-xs font-medium gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-all duration-150"
+        >
+          <Link href="/support" aria-label="Help & Support">
             <LifeBuoy className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-700 group-hover:rotate-12 transition-all duration-200" aria-hidden="true" />
             <span className="hidden sm:inline">Support</span>
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
     </header>
   )

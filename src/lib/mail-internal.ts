@@ -22,6 +22,7 @@ async function stalwartJsonRequest(
       },
       body: bodyStr,
       signal: controller.signal,
+      redirect: 'error',
       cache: 'no-store',
     });
     const data = await res.json().catch(() => ({}));
@@ -73,7 +74,9 @@ export function getStalwartConfig() {
   const baseUrl = (process.env.STALWART_BASE_URL || process.env.STALWART_API_URL || '').trim().replace(/\/+$/, '');
   const adminUser = (process.env.STALWART_ADMIN_USER || '').trim();
   const adminToken = (process.env.STALWART_ADMIN_TOKEN || process.env.STALWART_ADMIN_PASS || '').trim();
-  const enabled = Boolean(baseUrl && adminUser && adminToken);
+  let secure = false;
+  try { secure = new URL(baseUrl).protocol === 'https:'; } catch {}
+  const enabled = Boolean(secure && adminUser && adminToken);
   const authHeader = enabled
     ? `Basic ${Buffer.from(`${adminUser}:${adminToken}`).toString('base64')}`
     : '';

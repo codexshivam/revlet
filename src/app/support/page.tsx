@@ -104,11 +104,19 @@ export default function SupportPage() {
     fetchTickets()
   }, [user, authLoading, db])
 
-  const handleCopyId = (id: string) => {
-    navigator.clipboard.writeText(id)
-    setCopiedId(id)
-    toast({ title: "Copied", description: "Ticket ID copied to clipboard." })
-    setTimeout(() => setCopiedId(null), 2000)
+  const handleCopyId = async (id: string) => {
+    try {
+      await navigator.clipboard.writeText(id)
+      setCopiedId(id)
+      toast({ title: "Copied", description: "Ticket ID copied to clipboard." })
+      setTimeout(() => setCopiedId(null), 2000)
+    } catch {
+      toast({
+        variant: "destructive",
+        title: "Copy failed",
+        description: "Unable to access clipboard. Please copy the ticket ID manually.",
+      })
+    }
   }
 
   const handleSubmitTicket = async () => {
@@ -194,12 +202,15 @@ export default function SupportPage() {
       setMessage("")
       setCategory("DNS Management")
     } catch (error: any) {
-      const permissionError = new FirestorePermissionError({
-        path: "supportTickets",
-        operation: "create",
-        requestResourceData: { subject, category, message },
-      })
-      errorEmitter.emit("permission-error", permissionError)
+      if (error?.code === "permission-denied") {
+        const permissionError = new FirestorePermissionError({
+          path: "supportTickets",
+          operation: "create",
+          requestResourceData: { subject, category, message },
+        })
+        errorEmitter.emit("permission-error", permissionError)
+        return
+      }
 
       toast({
         variant: "destructive",

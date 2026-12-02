@@ -10,38 +10,64 @@ export interface StoredPasskey {
   signCount?: number;
 }
 
+const CREDENTIAL_ID_REGEX = /^[A-Za-z0-9_-]{16,512}$/;
+
+export function isValidCredentialId(id: string): boolean {
+  return typeof id === 'string' && CREDENTIAL_ID_REGEX.test(id);
+}
+
+function getConfiguredAppUrl(): URL | null {
+  const raw = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
+  if (!raw) return null;
+  try {
+    return new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
 export function resolveExpectedRpId(req: NextRequest): string {
-  const host = req.nextUrl.hostname || 'app.revlet.me';
+  if (process.env.NODE_ENV === 'production') {
+    const configured = getConfiguredAppUrl();
+    if (configured && configured.protocol === 'https:') {
+      return configured.hostname;
+    }
+    return 'app.revlet.me';
+  }
+  const host = req.nextUrl.hostname || 'localhost';
   return host === '127.0.0.1' ? 'localhost' : host;
 }
 
 export function resolveAllowedOrigins(req: NextRequest): string[] {
   const origins = new Set<string>();
-  const reqOrigin = req.nextUrl.origin;
-  if (reqOrigin && reqOrigin !== 'null') origins.add(reqOrigin);
-  const headerOrigin = (req.headers.get('origin') || '').trim();
-  const host = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '').trim();
-  const proto = (req.headers.get('x-forwarded-proto') || (req.nextUrl.protocol.replace(':', '') || 'https')).trim();
-  if (host) {
-    origins.add(`${proto}://${host}`);
-  }
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
-  if (appUrl) {
-    try {
-      origins.add(new URL(appUrl).origin);
-    } catch {
-      // ignore invalid env URL
+  const configured = getConfiguredAppUrl();
+
+  if (process.env.NODE_ENV === 'production') {
+    if (configured && configured.protocol === 'https:') {
+      origins.add(configured.origin);
+    } else {
+      origins.add('https://app.revlet.me');
     }
+    return Array.from(origins);
   }
+
+  // Non-production local development origins
+  if (configured) {
+    origins.add(configured.origin);
+  }
+  const reqOrigin = req.nextUrl.origin;
+  if (reqOrigin && reqOrigin !== 'null') {
+    origins.add(reqOrigin);
+  }
+  const headerOrigin = (req.headers.get('origin') || '').trim();
   if (headerOrigin) {
     try {
       const parsed = new URL(headerOrigin);
-      const rpId = resolveExpectedRpId(req);
-      if (parsed.hostname === rpId || (rpId === 'localhost' && parsed.hostname === '127.0.0.1')) {
+      if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
         origins.add(parsed.origin);
       }
     } catch {
-      // ignore
+      // ignore invalid origin
     }
   }
   return Array.from(origins);
@@ -93,8 +119,11 @@ export function verifyPasskeyRegistration(params: {
   publicKeyAlgorithm: number;
   authenticatorData?: string;
 }): { ok: true; signCount: number } | { ok: false; error: string } {
-  if (!params.credentialId.trim()) {
-    return { ok: false, error: 'Missing passkey credential ID.' };
+  if (!isValidCredentialId(params.credentialId)) {
+    return { ok: false, error: 'Invalid passkey credential ID format.' };
+  }
+  if (!params.authenticatorData || !params.authenticatorData.trim()) {
+    return { ok: false, error: 'Missing passkey authenticator data.' };
   }
   const cd = parseClientData(params.clientDataJSON);
   if (!cd) {
@@ -117,25 +146,44 @@ export function verifyPasskeyRegistration(params: {
   try {
     const spkiBuf = Buffer.from(params.publicKeySpki, 'base64url');
     const keyObj = crypto.createPublicKey({ key: spkiBuf, format: 'der', type: 'spki' });
-    if (params.publicKeyAlgorithm === -7 && keyObj.asymmetricKeyType !== 'ec') {
-      return { ok: false, error: 'Passkey key type does not match ES256.' };
+    if (params.publicKeyAlgorithm === -7) {
+      if (keyObj.asymmetricKeyType !== 'ec' || keyObj.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+        return { ok: false, error: 'Passkey key must be an EC P-256 (prime256v1) key for ES256.' };
+      }
     }
-    if (params.publicKeyAlgorithm === -257 && keyObj.asymmetricKeyType !== 'rsa') {
-      return { ok: false, error: 'Passkey key type does not match RS256.' };
+    if (params.publicKeyAlgorithm === -257) {
+      const modLen = keyObj.asymmetricKeyDetails?.modulusLength ?? 0;
+      if (keyObj.asymmetricKeyType !== 'rsa' || modLen < 2048) {
+        return { ok: false, error: 'Passkey key must be an RSA key (>= 2048 bits) for RS256.' };
+      }
     }
   } catch {
     return { ok: false, error: 'Invalid passkey public key format.' };
   }
 
-  let signCount = 0;
-  if (params.authenticatorData) {
-    const authBuf = Buffer.from(params.authenticatorData, 'base64url');
-    const check = verifyRpIdHashAndFlags(authBuf, resolveExpectedRpId(params.req), true);
-    if (!check.ok) return check;
-    signCount = check.signCount;
+  const authBuf = Buffer.from(params.authenticatorData, 'base64url');
+  const check = verifyRpIdHashAndFlags(authBuf, resolveExpectedRpId(params.req), true);
+  if (!check.ok) return check;
+
+  // Verify attestedCredentialData binds credentialId and includes a COSE public key
+  // Layout after 37-byte header: 16-byte AAGUID (37..52), 2-byte credIdLen (53..54), credId (55..55+len), COSE key
+  if (authBuf.length < 55) {
+    return { ok: false, error: 'Malformed attested credential data.' };
+  }
+  const credIdLen = authBuf.readUInt16BE(53);
+  if (credIdLen === 0 || authBuf.length <= 55 + credIdLen) {
+    return { ok: false, error: 'Attested credential data is truncated.' };
+  }
+  const attestedCredId = authBuf.subarray(55, 55 + credIdLen);
+  const providedCredId = Buffer.from(params.credentialId, 'base64url');
+  if (
+    attestedCredId.length !== providedCredId.length ||
+    !crypto.timingSafeEqual(attestedCredId, providedCredId)
+  ) {
+    return { ok: false, error: 'Passkey credential ID does not match attested authenticator data.' };
   }
 
-  return { ok: true, signCount };
+  return { ok: true, signCount: check.signCount };
 }
 
 export function verifyPasskeyAssertion(params: {
@@ -146,6 +194,9 @@ export function verifyPasskeyAssertion(params: {
   authenticatorData: string;
   signature: string;
 }): { ok: true; nextSignCount: number } | { ok: false; error: string } {
+  if (!isValidCredentialId(params.passkey.id)) {
+    return { ok: false, error: 'Invalid passkey credential ID.' };
+  }
   if (!params.passkey.publicKeySpki) {
     return {
       ok: false,
@@ -174,8 +225,9 @@ export function verifyPasskeyAssertion(params: {
     return rpCheck;
   }
 
+  // WebAuthn Level 2 §7.2 step 21: detect counter rollback including regression to 0
   const prevCount = typeof params.passkey.signCount === 'number' ? params.passkey.signCount : 0;
-  if (prevCount > 0 && rpCheck.signCount > 0 && rpCheck.signCount <= prevCount) {
+  if ((prevCount > 0 || rpCheck.signCount > 0) && rpCheck.signCount <= prevCount) {
     return { ok: false, error: 'Passkey signature counter regression detected.' };
   }
 

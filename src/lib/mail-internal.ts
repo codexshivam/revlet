@@ -277,7 +277,6 @@ export async function syncStalwartUserPrincipal(params: {
   aliases: string[];
   domain: string;
   isCatchAllTarget: boolean;
-  plainPassword?: string;
   requireExisting?: boolean;
   isCreate?: boolean;
   expectedPrincipalId?: string | null;
@@ -370,16 +369,7 @@ export async function syncStalwartUserPrincipal(params: {
               aliases: aliasesMap,
               roles: { '@type': 'User' },
               permissions: { '@type': 'Inherit' },
-              ...(params.plainPassword
-                ? {
-                    credentials: {
-                      '0': {
-                        '@type': 'Password',
-                        secret: params.plainPassword,
-                      },
-                    },
-                  }
-                : {}),
+              credentials: {},
             },
           },
         },
@@ -400,15 +390,6 @@ export async function syncStalwartUserPrincipal(params: {
     aliases: aliasesMap,
     enable: !params.disabled,
   };
-  if (!params.disabled && params.plainPassword) {
-    updateFields.credentials = {
-      '0': {
-        '@type': 'Password',
-        secret: params.plainPassword,
-      },
-    };
-  }
-
   const updRes = await callStalwartJmap([
     [
       'x:Account/set',
@@ -771,7 +752,9 @@ export async function purgeExpiredMailData(): Promise<{
         const privateRecords = await Promise.all(
           ['mailUserMfa', 'mailUserSettings'].map(name => orgDoc.ref.collection(name).get())
         );
+        const deviceRecords = await Promise.all(usersSnap.docs.map(user => user.ref.collection('appPasswords').listDocuments()));
         const allRefs = [
+          ...deviceRecords.flat(),
           ...privateRecords.flatMap(snapshot => snapshot.docs.map(doc => doc.ref)),
           ...usersSnap.docs.map((d) => d.ref),
           ...groupsSnap.docs.map((d) => d.ref),
@@ -934,6 +917,7 @@ export async function purgeExpiredMailData(): Promise<{
           for (const name of ['mailUserMfa', 'mailUserSettings']) {
             for (const id of recordIds) batch.delete(orgDoc.ref.collection(name).doc(id));
           }
+          for (const device of await uDoc.ref.collection('appPasswords').listDocuments()) batch.delete(device);
           batch.delete(uDoc.ref);
           try {
             await batch.commit();

@@ -6,7 +6,7 @@ import {
   verifyMailPasswordHash,
   hashMailPasswordAsync,
 } from '@/lib/security/mail-crypto';
-import { logMailAuditEvent, syncStalwartUserPrincipal } from '@/lib/mail-internal';
+import { logMailAuditEvent } from '@/lib/mail-internal';
 import { sendRevletAccountEmail } from '@/lib/revlet-alerts';
 
 function verifyInternalServiceSecret(req: NextRequest): boolean {
@@ -31,10 +31,9 @@ function verifyInternalServiceSecret(req: NextRequest): boolean {
  * POST /api/mail/v1/password
  * Internal control-plane endpoint to update a mailbox user's password.
  * Verifies current password against Firestore scrypt hash, updates hash,
- * and synchronizes new credentials to Stalwart Mail Server.
+ * and invalidates existing webmail sessions.
  */
 export const maxDuration = 60;
-const PASSWORD_CHANGE_LEASE_MS = 5 * 60_000;
 
 export async function POST(req: NextRequest) {
   if (!verifyInternalServiceSecret(req)) {
@@ -133,69 +132,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Synchronize new credentials to Stalwart Mail Server FIRST so Firestore and Stalwart never diverge
-    const orgData = orgDoc.data() || {};
-    const domain = (orgData.domain || '').toLowerCase().trim();
-
     const newHash = await hashMailPasswordAsync(newPassword);
-    const writer = crypto.randomUUID();
-    const acquired = await adminDb.runTransaction(async tx => {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const changed = await adminDb.runTransaction(async tx => {
       const fresh = await tx.get(userRef);
-      if (!fresh.exists || fresh.get('status') !== 'active' || fresh.get('passwordHash') !== userData.passwordHash ||
-          (fresh.get('passwordChangeWriter') && Number(fresh.get('passwordChangeExpiresAt') || 0) > Date.now())) return false;
-      tx.update(userRef, { passwordChangeWriter: writer, passwordChangeExpiresAt: Date.now() + PASSWORD_CHANGE_LEASE_MS });
+      if (fresh.get('status') !== 'active' || fresh.get('passwordHash') !== userData.passwordHash ||
+          Number(fresh.get('passwordChangeExpiresAt') || 0) > Date.now()) return false;
+      tx.update(userRef, {
+        passwordHash: newHash, updatedAt: nowIso, passwordUpdatedAt: nowIso,
+        sessionRevokedAt: nowMs, sessionsRevokedAt: nowMs,
+        passwordChangeWriter: FieldValue.delete(), passwordChangeExpiresAt: FieldValue.delete(),
+      });
       return true;
     });
-    if (!acquired) return NextResponse.json({ ok: false, error: 'A password update is already in progress.' }, { status: 409 });
-
-    const providerMailbox = {
-      primaryEmail: userData.primaryEmail,
-      displayName: userData.displayName || userData.firstName,
-      orgUnitPath: userData.orgUnitPath || '/',
-      aliases: Array.isArray(userData.aliases) ? userData.aliases : [],
-      domain,
-      isCatchAllTarget: orgData.mailCatchAllUserId === userId,
-      requireExisting: true,
-      expectedPrincipalId: userData.stalwartAccountId || null,
-    };
-    let nowMs = Date.now();
-    let nowIso = new Date(nowMs).toISOString();
-    let safeToRelease = false;
-    try {
-      const updatedPrincipal = await syncStalwartUserPrincipal({ ...providerMailbox, plainPassword: newPassword });
-      if (!updatedPrincipal) throw new Error('Mail server did not confirm the password update.');
-      nowMs = Date.now();
-      nowIso = new Date(nowMs).toISOString();
-      await adminDb.runTransaction(async tx => {
-        const fresh = await tx.get(userRef);
-        if (fresh.get('passwordChangeWriter') !== writer || fresh.get('passwordChangeExpiresAt') <= Date.now() || fresh.get('passwordHash') !== userData.passwordHash)
-          throw new Error('Mailbox credentials changed while updating the password.');
-        tx.update(userRef, {
-          passwordHash: newHash, updatedAt: nowIso, passwordUpdatedAt: nowIso,
-          sessionRevokedAt: nowMs, sessionsRevokedAt: nowMs, passwordChangeWriter: FieldValue.delete(), passwordChangeExpiresAt: FieldValue.delete(),
-        });
-      });
-    } catch {
-      // A failed response may follow a successful commit. Read the authoritative
-      // hash before attempting to restore the provider password.
-      const fresh = await userRef.get().catch(() => null);
-      if (fresh?.get('passwordHash') !== newHash) {
-        if (fresh?.get('passwordHash') === userData.passwordHash && fresh?.get('passwordChangeWriter') === writer && fresh.get('passwordChangeExpiresAt') > Date.now()) {
-          try {
-            safeToRelease = Boolean(await syncStalwartUserPrincipal({ ...providerMailbox, plainPassword: currentPassword }));
-          } catch {
-            console.error('[Mail password] Provider rollback requires reconciliation.', { orgId, userId });
-          }
-        }
-        await logMailAuditEvent({ ...audit, action: 'MAIL_PASSWORD_CHANGE_FAILED', metadata: { rollbackConfirmed: safeToRelease } });
-        return NextResponse.json({ ok: false, error: safeToRelease ? 'Password change failed. Your previous password was restored.' : 'Password change requires reconciliation.' }, { status: 502 });
-      }
-    } finally {
-      if (safeToRelease) await adminDb.runTransaction(async tx => {
-        const fresh = await tx.get(userRef);
-        if (fresh.get('passwordChangeWriter') === writer) tx.update(userRef, { passwordChangeWriter: FieldValue.delete(), passwordChangeExpiresAt: FieldValue.delete() });
-      }).catch(() => console.error('[Mail password] Could not clear password writer.', { orgId, userId }));
-    }
+    if (!changed) return NextResponse.json({ ok: false, error: 'Mailbox changed during password update.' }, { status: 409 });
 
     await logMailAuditEvent({ ...audit, action: 'MAIL_PASSWORD_CHANGED' });
 
@@ -210,8 +161,8 @@ export async function POST(req: NextRequest) {
         title: 'Password Updated',
         subtitle: 'Your RevletMail account password was recently changed.',
         summaryLines: [
-          'The password for your RevletMail account has been updated. Your new password is active immediately across RevletMail webmail, IMAP, and SMTP.',
-          'All previous active sessions have been signed out for your security.',
+          'The password for your RevletMail account has been updated. Your new password is active immediately in webmail.',
+          'All previous webmail sessions have been signed out for your security.',
         ],
         details: [
           { label: 'Mailbox Account', value: targetEmail },

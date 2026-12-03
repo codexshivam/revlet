@@ -1,3 +1,4 @@
+import { retryDeviceSyncJobs } from '@/lib/mail-app-passwords';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { purgeExpiredMailData } from '@/lib/mail-internal';
@@ -30,14 +31,16 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    const devicesSynced = await retryDeviceSyncJobs().then(() => true, () => false);
     const ephemeralOnly = req.nextUrl.searchParams.get('mode') === 'ephemeral';
     const result = ephemeralOnly ? {} : await purgeExpiredMailData();
     const ephemeral = await reconcileEphemeralMail();
-    const ok = ephemeral.failedMailboxes === 0;
+    const ok = devicesSynced && ephemeral.failedMailboxes === 0;
     return NextResponse.json({
       ok,
       ...result,
       ephemeral,
+      devicesSynced,
       executedAt: new Date().toISOString(),
     }, { status: ok ? 200 : 503 });
   } catch (error: any) {

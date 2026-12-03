@@ -1140,7 +1140,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                       setHoldMatter("")
                       setHoldCustodians("")
                       setHoldReason("")
-                      toast({ title: "Legal Hold Activated" })
+                      toast({ title: res.deviceSyncPending ? "Legal hold saved. Device suspension is pending." : "Legal Hold Activated" })
                     }
                     return res
                   })
@@ -1214,7 +1214,9 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                         onClick={() =>
                           runWithStepUp(`Release Legal Hold (${h.matterName})`, async (tok) => {
                             const idToken = await user!.getIdToken()
-                            return releaseLegalHold(idToken, orgId, h.id, tok)
+                            const result = await releaseLegalHold(idToken, orgId, h.id, tok)
+                            if (result.deviceSyncPending) toast({ title: "Hold released. Device access is synchronizing." })
+                            return result
                           })
                         }
                       >

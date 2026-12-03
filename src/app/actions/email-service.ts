@@ -1,5 +1,6 @@
 'use server';
 
+import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
 import crypto from 'crypto';
 import dns from 'dns';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -778,6 +779,7 @@ export async function getMailServiceState(idToken: string, orgId: string) {
     return {
       success: true,
       data: {
+        mailImapPopEnabled: orgData.mailImapPopEnabled !== false,
         mailServiceActive: Boolean(orgData.mailServiceActive),
         dnsServiceActive,
         canManageMailService: hasOrgPermission(permissions, "Email: Admin"),
@@ -869,7 +871,8 @@ export async function activateMailService(idToken: string, orgId: string) {
       }
     }
 
-    await adminDb.collection('organizations').doc(orgId).update({
+    const lifecycleBatch = adminDb.batch();
+    lifecycleBatch.update(adminDb.collection('organizations').doc(orgId), {
       mailServiceActive: true,
       mailLifecycleState: 'active',
       emailForwardingActive: false,
@@ -886,6 +889,9 @@ export async function activateMailService(idToken: string, orgId: string) {
       mailActivatedAt: FieldValue.serverTimestamp(),
       updatedAt: new Date().toISOString(),
     });
+    const deviceJob = enqueueDeviceSync(lifecycleBatch, orgId);
+    await lifecycleBatch.commit();
+    await processDeviceSync(deviceJob).catch(() => console.warn('Mailbox synchronization queued'));
 
     await logMailAuditEvent({
       orgId,
@@ -960,7 +966,8 @@ export async function deactivateMailService(idToken: string, orgId: string, step
       await batch.commit();
     }
 
-    await orgRef.update({
+    const lifecycleBatch = adminDb.batch();
+    lifecycleBatch.update(orgRef, {
       mailServiceActive: false,
       mailLifecycleState: 'scheduled_for_deletion',
       mailDeactivatedAt: deactivatedAt,
@@ -968,6 +975,9 @@ export async function deactivateMailService(idToken: string, orgId: string, step
       mailPurgeCompletedAt: null,
       updatedAt: FieldValue.serverTimestamp(),
     });
+    const deviceJob = enqueueDeviceSync(lifecycleBatch, orgId);
+    await lifecycleBatch.commit();
+    await processDeviceSync(deviceJob).catch(() => console.warn('Mailbox synchronization queued'));
 
     await logMailAuditEvent({
       orgId,
@@ -1449,7 +1459,6 @@ export async function createMailUser(
       aliases: [],
       domain,
       isCatchAllTarget: false,
-      plainPassword: payload.password,
       isCreate: true,
     });
 
@@ -1599,7 +1608,7 @@ export async function resetMailUserPassword(
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     assertStepUpMfa(uid, stepUpToken);
-    const domain = await assertActiveMailDomainBinding(orgId, orgData);
+    await assertActiveMailDomainBinding(orgId, orgData);
     const passwordError = validateMailPassword(newPassword);
     if (passwordError) {
       return { success: false, error: passwordError };
@@ -1620,22 +1629,8 @@ export async function resetMailUserPassword(
     if (userData.status === 'deleted') {
       return { success: false, error: 'Deleted email accounts cannot have their password reset. Recover the account first.' };
     }
-    const isDisabled = userData.status !== 'active';
-
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
-    await syncStalwartUserPrincipal({
-      primaryEmail: userData.primaryEmail,
-      displayName: userData.displayName || userData.firstName,
-      orgUnitPath: userData.orgUnitPath || '/',
-      aliases: Array.isArray(userData.aliases) ? userData.aliases : [],
-      domain,
-      isCatchAllTarget: !isDisabled && orgData.mailCatchAllUserId === userId,
-      plainPassword: newPassword,
-      disabled: isDisabled,
-      expectedPrincipalId: userData.stalwartAccountId || null,
-    });
-
     await userRef.update({
       passwordHash: await hashMailPasswordAsync(newPassword),
       updatedAt: nowIso,
@@ -1888,11 +1883,15 @@ export async function toggleMailUserSuspend(
       expectedPrincipalId: userData.stalwartAccountId || null,
     });
 
-    await userRef.update({
+    const lifecycleBatch = adminDb.batch();
+    lifecycleBatch.update(userRef, {
       status: nextStatus,
       updatedAt,
       ...(suspend ? { sessionRevokedAt: nowMs, sessionsRevokedAt: nowMs } : {}),
     });
+    const deviceJob = enqueueDeviceSync(lifecycleBatch, orgId, [], userId);
+    await lifecycleBatch.commit();
+    await processDeviceSync(deviceJob).catch(() => console.warn('Mailbox synchronization queued'));
 
     // If this account was the catch-all fallback and is now suspended, clear catch-all
     if (suspend && wasCatchAll) {
@@ -1955,7 +1954,8 @@ export async function deleteMailUserAccount(idToken: string, orgId: string, user
       expectedPrincipalId: userData.stalwartAccountId || null,
     });
 
-    await userRef.update({
+    const lifecycleBatch = adminDb.batch();
+    lifecycleBatch.update(userRef, {
       status: 'deleted',
       deletedAt,
       recoverableUntil,
@@ -1963,6 +1963,9 @@ export async function deleteMailUserAccount(idToken: string, orgId: string, user
       sessionRevokedAt: nowMs,
       sessionsRevokedAt: nowMs,
     });
+    const deviceJob = enqueueDeviceSync(lifecycleBatch, orgId, [], userId);
+    await lifecycleBatch.commit();
+    await processDeviceSync(deviceJob).catch(() => console.warn('Mailbox synchronization queued'));
 
     if (orgData.mailCatchAllUserId === userId) {
       await adminDb.collection('organizations').doc(orgId).update({
@@ -2032,13 +2035,17 @@ export async function recoverMailUserAccount(idToken: string, orgId: string, use
     });
 
     const updatedAt = new Date().toISOString();
-    await userRef.update({
+    const lifecycleBatch = adminDb.batch();
+    lifecycleBatch.update(userRef, {
       status: 'active',
       deletedAt: null,
       recoverableUntil: null,
       updatedAt,
       ...(stalwartAccountId && !data.stalwartAccountId ? { stalwartAccountId } : {}),
     });
+    const deviceJob = enqueueDeviceSync(lifecycleBatch, orgId, [], userId);
+    await lifecycleBatch.commit();
+    await processDeviceSync(deviceJob).catch(() => console.warn('Mailbox synchronization queued'));
 
     await logMailAuditEvent({
       orgId,
@@ -2497,7 +2504,6 @@ export async function bulkCreateMailUsers(
           aliases: [],
           domain,
           isCatchAllTarget: false,
-          plainPassword: row.password,
           isCreate: true,
         });
       } catch (providerErr: any) {
@@ -2566,3 +2572,18 @@ export async function bulkCreateMailUsers(
 }
 
 // purgeExpiredMailData moved to @/lib/mail-internal
+
+export async function setMailImapPopPolicy(idToken: string, orgId: string, enabled: boolean, stepUpToken?: string) {
+  try {
+    const { uid, email } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
+    assertStepUpMfa(uid, stepUpToken);
+    if (typeof enabled !== 'boolean') throw new Error('Invalid policy');
+    const batch = adminDb.batch();
+    batch.update(adminDb.collection('organizations').doc(orgId), { mailImapPopEnabled: enabled });
+    const job = enqueueDeviceSync(batch, orgId);
+    await batch.commit();
+    await logMailAuditEvent({ orgId, actorUid: uid, actorEmail: email, target: orgId, action: 'MAIL_EXTERNAL_CLIENT_POLICY', metadata: { enabled } });
+    const deviceSyncPending = !await processDeviceSync(job).catch(() => false);
+    return { success: true, deviceSyncPending };
+  } catch (error: any) { return { success: false, error: error?.message || 'Could not update external client policy.' }; }
+}

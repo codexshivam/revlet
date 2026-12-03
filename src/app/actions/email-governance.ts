@@ -1,5 +1,6 @@
 'use server';
 
+import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import { verifyUserOrgAccess, assertStepUpMfa, hasOrgPermission } from './auth-helper';
@@ -348,11 +349,11 @@ export async function createLegalHold(
       createdAt: new Date().toISOString(),
     };
 
-    const ref = await adminDb
-      .collection('organizations')
-      .doc(orgId)
-      .collection('mailLegalHolds')
-      .add({ ...record, timestamp: FieldValue.serverTimestamp() });
+    const ref = adminDb.collection('organizations').doc(orgId).collection('mailLegalHolds').doc();
+    const batch = adminDb.batch();
+    batch.create(ref, { ...record, timestamp: FieldValue.serverTimestamp() });
+    const job = enqueueDeviceSync(batch, orgId, record.holdAllMailboxes ? [] : custodians);
+    await batch.commit();
 
     await logMailAuditEvent({
       orgId,
@@ -363,7 +364,8 @@ export async function createLegalHold(
       metadata: { matterName, holdAllMailboxes: record.holdAllMailboxes, custodians },
     });
 
-    return { success: true, data: { id: ref.id, ...record } };
+    const deviceSyncPending = !await processDeviceSync(job).catch(() => false);
+    return { success: true, deviceSyncPending, data: { id: ref.id, ...record } };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed to create Legal Hold.' };
   }
@@ -392,12 +394,15 @@ export async function releaseLegalHold(
       throw new Error('Legal Hold not found.');
     }
 
-    await holdRef.update({
+    const batch = adminDb.batch();
+    batch.update(holdRef, {
       status: 'released',
       releasedBy: auth.email || auth.uid,
       releasedAt: new Date().toISOString(),
     });
 
+    const job = enqueueDeviceSync(batch, orgId, holdSnap.get('holdAllMailboxes') ? [] : (holdSnap.get('custodianEmails') ?? holdSnap.get('custodians') ?? []));
+    await batch.commit();
     await logMailAuditEvent({
       orgId,
       actorUid: auth.uid,
@@ -406,7 +411,8 @@ export async function releaseLegalHold(
       target: safeHoldId,
     });
 
-    return { success: true };
+    const deviceSyncPending = !await processDeviceSync(job).catch(() => false);
+    return { success: true, deviceSyncPending };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed to release Legal Hold.' };
   }

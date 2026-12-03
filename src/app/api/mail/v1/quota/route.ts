@@ -191,7 +191,10 @@ export async function POST(req: NextRequest) {
       const d = freshOrgDoc.data() || {};
 
       // Idempotent reservation: return existing submission state so callers reconcile instead of re-sending
-      if (existingSubmissionSnap?.exists) {
+      if (existingSubmissionSnap?.get('refunded') === true && existingSubmissionSnap.get('smtpQueueId') === body.smtpQueueId) {
+        return { allowed: false, smtpCode: 451, smtpMessage: 'Prior queue attempt was refunded.' };
+      }
+      if (existingSubmissionSnap?.exists && existingSubmissionSnap.get('refunded') !== true) {
         const prev = existingSubmissionSnap.data() || {};
         if (prev.fromEmail !== fromEmail || (prev.actorUid && prev.actorUid !== actorUid) ||
             (prev.ownerEmail && prev.ownerEmail !== ownerEmail) ||
@@ -203,6 +206,7 @@ export async function POST(req: NextRequest) {
           allowed: true,
           idempotentReplay: true,
           submissionRecord: {
+            smtpQueueId: prev.smtpQueueId || null, providerConfirmed: !!prev.providerDeliveryUpdatedAt || prev.submissionStatus === 'submitted',
             submissionStatus: prev.submissionStatus || 'pending',
             emailId: prev.emailId || null,
             threadId: prev.threadId || null,
@@ -279,6 +283,9 @@ export async function POST(req: NextRequest) {
       const isNewMonth = Boolean(d.mailMonthlyBucket && d.mailMonthlyBucket !== currentMonthKey);
       const currentMonthlySent = isNewMonth ? 0 : Math.max(0, Number(d.mailMonthlySent ?? 0));
 
+      if (typeof d.mailHourlyLimit === 'number' && (activeHourly[currentHourKey] || 0) + recipientCount > d.mailHourlyLimit) {
+        return { allowed: false, dailySent: rollingDailySent, monthlySent: currentMonthlySent, dailyLimit, monthlyLimit, smtpCode: 451, smtpMessage: '451 4.7.1 Organization hourly outbound quota reached.' };
+      }
       const projectedDaily = rollingDailySent + recipientCount;
       const projectedMonthly = currentMonthlySent + recipientCount;
       const overagesEnabled = d.mailOveragesEnabled === true;
@@ -313,6 +320,7 @@ export async function POST(req: NextRequest) {
           ownerEmail,
           recipients,
           recipientCount,
+          ...(typeof body.smtpQueueId === 'string' ? { smtpQueueId: body.smtpQueueId } : {}),
           submissionStatus: 'pending',
           createdAt: now.toISOString(),
           updatedAt: now.toISOString(),
@@ -429,6 +437,29 @@ export async function PATCH(req: NextRequest) {
       const record = await tx.get(docRef);
       if (!record.exists) throw new Error('Submission reservation is missing.');
       const hasProviderEvents = Boolean(record.data()?.providerDeliveryUpdatedAt);
+      if (body.refundUnaccepted === true) {
+        if (record.get('refunded') === true && body.smtpQueueId && record.get('smtpQueueId') === body.smtpQueueId) return;
+        if (submissionStatus !== 'failed' || !submissionId.startsWith('smtp_') || !body.smtpQueueId ||
+          record.get('smtpQueueId') !== body.smtpQueueId || record.get('submissionStatus') !== 'pending' || hasProviderEvents)
+          throw new Error('Reservation cannot be refunded');
+        const orgRef = docRef.parent.parent!;
+        const org = (await tx.get(orgRef)).data() || {};
+        const count = Number(record.get('recipientCount'));
+        const created = String(record.get('createdAt'));
+        const hour = created.slice(0,13), day = created.slice(0,10), month = created.slice(0,7);
+        const hourly = { ...org.mailHourlyBuckets }, daily = { ...org.mailDailyBuckets };
+        if (hour in hourly) hourly[hour] = Math.max(0, hourly[hour] - count);
+        if (day in daily) daily[day] = Math.max(0, daily[day] - count);
+        const rolling = Object.entries(hourly).reduce((sum,[key,v]) =>
+          Date.parse(key + ':00:00Z') >= nowMs - 86400000 ? sum + Number(v) : sum, 0);
+        const monthly = Math.max(0, Number(org.mailMonthlySent || 0) - (org.mailMonthlyBucket === month ? count : 0));
+        const overagesEnabled = org.mailOveragesEnabled === true;
+        tx.update(orgRef, { mailHourlyBuckets: hourly, mailDailyBuckets: daily, mailDailySent: rolling, mailMonthlySent: monthly,
+          mailDailyOverageSent: overagesEnabled ? Math.max(0, rolling - (org.mailDailyLimit ?? 100)) : 0,
+          mailMonthlyOverageSent: overagesEnabled ? Math.max(0, monthly - (org.mailMonthlyLimit ?? 1000)) : 0 });
+        tx.update(docRef, { refunded: true, submissionStatus: 'failed', updatedAt: new Date(nowMs).toISOString() });
+        return;
+      }
       tx.set(docRef,
       {
         submissionStatus,

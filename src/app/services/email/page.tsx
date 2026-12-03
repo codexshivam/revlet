@@ -105,6 +105,7 @@ import {
 import { TablePagination } from "@/components/ui/table-pagination"
 import {
   getMailServiceState,
+  setMailImapPopPolicy,
   activateMailService,
   deactivateMailService,
   syncMailDnsRecords,
@@ -257,6 +258,9 @@ export default function EmailServiceAdminPage() {
     document.title = "Email Service | Revlet Platform"
   }, [activeTab, isEffectiveServiceActive])
 
+  const [externalPolicy, setExternalPolicy] = useState<{ orgId: string; enabled: boolean } | null>(null)
+  const [externalChallenge, setExternalChallenge] = useState<{orgId:string; enabled:boolean} | null>(null)
+  const [savingExternal, setSavingExternal] = useState(false)
   const [securityPolicy, setSecurityPolicy] = useState<{ orgId: string; enforceMfa: boolean } | null>(null)
   const [isUpdatingEnforceMfa, setIsUpdatingEnforceMfa] = useState(false)
   const [pendingSecurityPolicy, setPendingSecurityPolicy] = useState<{ orgId: string; enforceMfa: boolean } | null>(null)
@@ -603,6 +607,7 @@ export default function EmailServiceAdminPage() {
               return
             }
             if (stateRes.success && stateRes.data) {
+              setExternalPolicy({ orgId: selectedOrgId, enabled: stateRes.data.mailImapPopEnabled })
               setLifecycleAccess({
                 orgId: selectedOrgId,
                 canManage: stateRes.data.canManageMailService,
@@ -1875,6 +1880,7 @@ export default function EmailServiceAdminPage() {
                           </DropdownMenuItem>
                         )
                       })}
+                      {canManageMailService && externalPolicy?.orgId === selectedOrgId && externalPolicy && <DropdownMenuItem disabled={savingExternal} onSelect={() => { if (selectedOrgId) setExternalChallenge({orgId:selectedOrgId, enabled:!externalPolicy.enabled}) }}>{externalPolicy.enabled ? "Disable" : "Enable"} external mail clients</DropdownMenuItem>}
                       {canManageMailService && <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
@@ -3023,6 +3029,23 @@ export default function EmailServiceAdminPage() {
           </TabsContent>
         </Tabs>
 
+        <StepUpMfaDialog open={!!externalChallenge && externalChallenge.orgId === selectedOrgId}
+          onOpenChange={open => { if (!open) setExternalChallenge(null) }} actionLabel="Change external mail client access"
+          onVerified={async token => {
+            const target = externalChallenge
+            setExternalChallenge(null)
+            if (!target || !user || target.orgId !== selectedOrgId) return
+            setSavingExternal(true)
+            try {
+              const result = await setMailImapPopPolicy(await user.getIdToken(), target.orgId, target.enabled, token)
+              if (!result.success) throw new Error()
+              if (lifecycleOrgRef.current === target.orgId) {
+                setExternalPolicy(target)
+                if (result.deviceSyncPending) toast({ title: "Policy saved. Device access is synchronizing." })
+              }
+            } catch { toast({ variant: "destructive", title: "External client policy update failed" }) }
+            finally { setSavingExternal(false) }
+          }} />
         <StepUpMfaDialog
           open={Boolean(deactivationChallengeOrg)}
           onOpenChange={(open) => { if (!open) setDeactivationChallengeOrg(null) }}

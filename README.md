@@ -34,14 +34,22 @@ Modern organizations lose hours every week switching between disconnected infras
 
 | Capability | Designed for Teams | Powered Under the Hood |
 | :--- | :--- | :--- |
-| **Business Email Service** | Custom `@domain` mailboxes, 1-to-1 aliases, 1-to-many mailing groups, catch-all routing, and Organizational Units | Hybrid **Stalwart Mail** (JMAP + Principal Directory) + **Amazon SES v2** outbound relay with 2048-bit RSA DKIM signing |
+| **Business Email Service** | Custom `@domain` mailboxes, 1-to-1 aliases, 1-to-many mailing groups, catch-all routing, and Organizational Units | Hybrid **Stalwart Mail** (JMAP + IMAPS `993` + POP3S `995` + SMTPS `465`) + **Amazon SES v2** outbound relay with 2048-bit RSA DKIM signing |
+| **External Mail Clients & App Passwords** | Connect Apple Mail, Outlook, or Thunderbird with per-device revocable App Passwords and org-admin kill switch | Argon2id (`hash-wasm`) device credentials synced out-of-band to Stalwart, proxy session kick, and `DATA`-stage HTTP MTA Hook (`/api/mail/v1/mta-hook`) |
 | **Delegated Shared Mailboxes** | Provision team inboxes (`support@`, `sales@`) with `FULL_ACCESS`, `SEND_AS`, or `READ_ONLY` delegate permissions | Automated **Stalwart** `x:MailingList` routing + live directory synchronization (`/api/mail/v1/directory`) and SES sender authorization |
-| **Enterprise Governance & DLP** | Quarantine Console, outbound DLP rules (SSN, PAN, API keys, regex), Transport rules, eDiscovery Legal Holds, and SIEM exports | Real-time policy synchronization (`/api/mail/v1/governance`), JMAP quarantine release delivery, and `JSON`/`NDJSON`/`CSV`/`CEF` audit streams |
+| **Enterprise Governance & DLP** | Quarantine Console, outbound DLP rules (SSN, PAN, API keys, regex), Transport rules, eDiscovery Legal Holds, and SIEM exports | Unified policy evaluator (`mail-dlp-evaluator.ts`) for both webmail and SMTP `465`, JMAP quarantine release, and `JSON`/`NDJSON`/`CSV`/`CEF` audit streams |
 | **Deliverability & Protection** | Automated DNS health checks with one-click record repair and proactive reputation protection | Live SPF/DKIM/DMARC verification, cryptographically signed **AWS SNS** bounce/complaint webhooks, and auto-pause thresholds |
-| **Data Retention & Recovery** | Safe 14-day recovery window for deleted accounts and deactivated domains, with Legal Hold purge immunity | Scheduled purge pipeline (`purgeExpiredMailData`) with Legal Hold enforcement and branded owner alerts from `alerts@revlet.me` |
+| **Data Retention & Recovery** | Safe 14-day recovery window for deleted accounts and deactivated domains, with Legal Hold purge immunity | Scheduled purge pipeline (`purgeExpiredMailData`) with Legal Hold enforcement, device-credential suspension, and branded owner alerts |
 | **Authoritative DNS Management** | Clean record management (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `SRV`, `NS`) with search, pagination, and proxy toggles | Authenticated server actions (`dns-service.ts`) with multi-page sync, conflict cleanup, and zone snapshot rollbacks |
-| **2-Step Verification & Step-Up MFA** | Authenticator App (TOTP), Passkeys / Hardware Security Keys, Recovery Email OTP, Backup Codes, and org-wide MFA policies | AES-256-GCM encrypted MFA secrets (`mfa.ts`) and cryptographic Step-Up tokens guarding destructive & compliance actions |
+| **2-Step Verification & Step-Up MFA** | Authenticator App (TOTP), Passkeys / Hardware Security Keys, Recovery Email OTP, Backup Codes, and org-wide MFA policies | AES-256-GCM encrypted MFA secrets (`mail-mfa-record.ts`), shared Firestore revocation/rate-limit state, and cryptographic Step-Up tokens |
 | **Granular Team Management** | Assign `Org: Admin` or scoped roles (`DNS:*`, `Email:*`, `Security: Admin`, `Compliance: Admin`, `HelpDesk: Admin`) | Zero-trust server-side enforcement via `verifyUserOrgAccess` and scoped Firestore team memberships |
+
+---
+
+## System Architecture
+
+- **Hosting & Runtime:** Next.js 15 (`WEB_COMPUTE` SSR) on **AWS Amplify (`ap-south-1`)** with **Firebase Auth + Firestore** (with TTL overrides on `mailRateLimits`, `mailSecurityState`, `mailQuotaSubmissions`, `mailSnoozes`), **Firebase Crashlytics** web telemetry, and **Cloudflare Workers** (`revlet-cron-scheduler`) for scheduled dispatch, ephemeral retention, and R2 attachment transfers.
+- **Mail & Relay Pipeline:** **Stalwart Mail Server** (`mx.revlet.me` behind Caddy) handles JMAP (`443`), IMAPS (`993`), POP3S (`995`), and SMTPS (`465`). All outbound SMTP submissions pass through `POST /api/mail/v1/mta-hook` (512 KiB limit) for sender authorization, `mailOutboundPaused` checks, DLP/disclaimer evaluation, atomic quota reservation, and signed `X-Revlet-Submission` stamping before **AWS SES v2** relay and **AWS SNS** bounce/delivery reconciliation.
 
 ---
 

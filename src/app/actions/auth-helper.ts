@@ -1,6 +1,7 @@
 import { adminAuth, adminDb, isFirebaseAdminConfigured } from '@/firebase/admin';
 import { decryptToken } from '@/lib/security/encryption';
 import { verifyStepUpToken } from '@/lib/mfa';
+import { getCached } from '@/lib/cache/upstash';
 
 export function assertStepUpMfa(uid: string, stepUpToken?: string | null): void {
   const verified = verifyStepUpToken(stepUpToken, uid);
@@ -59,19 +60,25 @@ export async function verifyUserOrgAccess(
     throw new Error(`Authentication failed: ${err?.message || "Invalid or expired session token."}`);
   }
 
-  let orgDoc;
+  const orgRef = adminDb.collection('organizations').doc(orgId);
+  let orgData: FirebaseFirestore.DocumentData | null | undefined;
   try {
-    orgDoc = await adminDb.collection('organizations').doc(orgId).get();
+    orgData = await getCached(
+      `org:doc:${orgId}`,
+      async () => {
+        const snap = await orgRef.get();
+        return snap.exists ? (snap.data() ?? null) : null;
+      },
+      30
+    );
   } catch (err: any) {
     console.error("[Auth Helper] Firestore organization lookup failed:", err?.message);
     throw new Error(`Database access failed: ${err?.message || "Unable to read organization data."}`);
   }
-  
-  if (!orgDoc.exists) {
+
+  if (!orgData) {
     throw new Error("Organization not found.");
   }
-
-  const orgData = orgDoc.data();
   if (orgData?.status === 'Pending Deletion' && !options?.allowPendingDeletion) {
     throw new Error("This organization is currently being deleted and cannot be modified.");
   }
@@ -88,7 +95,7 @@ export async function verifyUserOrgAccess(
     }
 
     // Authoritative UID-keyed membership record: organizations/{orgId}/members/{uid}
-    const memberDocRef = orgDoc.ref.collection('members').doc(decodedToken.uid);
+    const memberDocRef = orgRef.collection('members').doc(decodedToken.uid);
     const memberDocSnap = await memberDocRef.get();
     if (memberDocSnap.exists) {
       const mData = memberDocSnap.data() || {};
@@ -121,7 +128,7 @@ export async function verifyUserOrgAccess(
   if (shouldLoadDnsCredentials) {
     let encryptedTokenEnvelope = orgData?.cloudflareTokenEncrypted;
     try {
-      const secretSnap = await orgDoc.ref.collection('secrets').doc('cloudflare').get();
+      const secretSnap = await orgRef.collection('secrets').doc('cloudflare').get();
       if (secretSnap.exists && secretSnap.data()?.ciphertext) {
         secretData = secretSnap.data();
         encryptedTokenEnvelope = secretData;
@@ -162,7 +169,7 @@ export async function verifyUserOrgAccess(
     }
     // Lazily backfill dnsMode on legacy organizations so future checks are direct
     if (!orgData?.dnsMode && resolvedDnsMode) {
-      orgDoc.ref.update({ dnsMode: resolvedDnsMode }).catch(() => {});
+      orgRef.update({ dnsMode: resolvedDnsMode }).catch(() => {});
     }
   }
 

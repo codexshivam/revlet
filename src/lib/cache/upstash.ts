@@ -20,10 +20,25 @@ export function hashKey(key: string): string {
 }
 
 export async function getCached<T>(key: string, fetcher: () => Promise<T>, ttl: number): Promise<T> {
-  const cached = await cache.get(key);
-  if (cached) return cached as T;
+  if (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) {
+    return fetcher();
+  }
+  try {
+    const cached = await cache.get<T>(key);
+    if (cached !== null && cached !== undefined) {
+      return typeof cached === 'string' ? (JSON.parse(cached) as T) : cached;
+    }
+  } catch {
+    // Fall through to fetcher on cache error
+  }
   const data = await fetcher();
-  await cache.set(key, JSON.stringify(data), { ex: Math.floor(ttl) });
+  try {
+    if (data !== null && data !== undefined) {
+      await cache.set(key, data, { ex: Math.floor(ttl) });
+    }
+  } catch {
+    // Non-fatal cache write error
+  }
   return data;
 }
 

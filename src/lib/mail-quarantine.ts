@@ -22,6 +22,9 @@ export async function persistQuarantine(body: Record<string, any>) {
   const holdsSnap = await orgRef.collection('mailLegalHolds').where('status', '==', 'active').limit(1).get();
   const underLegalHold = !holdsSnap.empty;
 
+  // Per-org quarantine retention (default 90 days, configurable per org)
+  const orgRetentionDays = orgData.mailQuarantineRetentionDays || 90;
+
   const data: Record<string, any> = {
     sender: senderEmail,
     orgDomain: orgDomain || null,
@@ -44,9 +47,9 @@ export async function persistQuarantine(body: Record<string, any>) {
     underLegalHold,
   };
 
-  // T8: Add TTL expiry for quarantine (90 days) unless under legal hold
+  // T8: Add TTL expiry for quarantine (per-org retention days) unless under legal hold
   if (isRetentionEnabled('mailQuarantine') && !underLegalHold) {
-    const days = getRetentionDays('mailQuarantine');
+    const days = orgData.mailQuarantineRetentionDays || getRetentionDays('mailQuarantine');
     data.expireAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
   }
 

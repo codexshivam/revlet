@@ -60,6 +60,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Missing required fields' }, { status: 400 });
     }
 
+    if (action === 'no action') return NextResponse.json({ ok: true, action: 'delivered' });
+
     const scoreNum = typeof score === 'number' ? score : parseFloat(String(score)) || 0;
     const recipients = Array.isArray(to) ? to : [to].flat();
 
@@ -140,7 +142,7 @@ export async function POST(req: NextRequest) {
       status: 'quarantined',
       receivedAt: new Date().toISOString(),
       timestamp: Timestamp.now(),
-      underLegalHold: false,
+      underLegalHold,
       rspamd: {
         action,
         score: scoreNum,
@@ -153,8 +155,8 @@ export async function POST(req: NextRequest) {
     };
 
     // Per-org quarantine retention (default 90 days)
-    if (!underLegalHold) {
-      const days = typeof orgData.mailQuarantineRetentionDays === 'number' ? orgData.mailQuarantineRetentionDays : 90;
+    if (!underLegalHold && isRetentionEnabled('mailQuarantine')) {
+      const days = orgData.mailQuarantineRetentionDays || getRetentionDays('mailQuarantine');
       const expireAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
       Object.assign(quarantineData, { expireAt });
     }
@@ -163,10 +165,7 @@ export async function POST(req: NextRequest) {
       .collection('organizations')
       .doc(orgSnap.docs[0].id)
       .collection('mailQuarantine')
-      .add({
-        ...quarantineData,
-        expireAt: Timestamp.fromMillis(Date.now() + 90 * 24 * 60 * 60 * 1000),
-      });
+      .add(quarantineData);
 
     // Log audit event
     await adminDb.collection('organizations').doc(orgSnap.docs[0].id).collection('mailAuditLogs').add({

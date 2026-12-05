@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { resolveTxt } from 'node:dns/promises';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 import { verifyUserOrgAccess, assertStepUpMfa } from '@/app/actions/auth-helper';
@@ -38,45 +40,52 @@ export async function GET(req: NextRequest) {
 
     const orgData = orgSnap.data() || {};
     const domain = (orgData.domain || '').toLowerCase().trim();
-    const mtaSts = orgData.mtaSts || {
+    const mtaSts = {
       mode: 'testing',
       mx: 'mx.revlet.me',
       max_age: 86400,
+      ...orgData.mtaSts,
     };
+    const policyId = createHash('sha256').update(JSON.stringify([mtaSts.mode, mtaSts.mx, mtaSts.mx2 || '', mtaSts.max_age])).digest('hex').slice(0, 24);
 
-        const responseData = {
-          ok: true,
-          data: {
-            domain,
-            mtaSts: {
-              ...mtaSts,
-              policyUrl: `https://mta-sts.${domain}/.well-known/mta-sts.txt`,
-              dnsRecords: [
-                {
-                  id: 'mta-sts-txt',
-                  type: 'TXT',
-                  name: `_mta-sts.${domain}`,
-                  content: `v=STSv1; id=${new Date().toISOString().slice(0, 10).replace(/-/g, '')}000000`,
-                  ttl: 'Auto',
-                  required: true,
-                },
-                {
-                  id: 'tls-rpt-txt',
-                  type: 'TXT',
-                  name: `_smtp._tls.${domain}`,
-                  content: `v=TLSRPTv1; rua=mailto:tls-rpt@revlet.me`,
-                  ttl: 'Auto',
-                  required: true,
-                },
-              ],
+    const txt = domain ? await resolveTxt(`_mta-sts.${domain}`).catch(() => []) : [];
+    const dnsVerified = txt.some(record => {
+      const tags = record.join('').split(';').map(tag => tag.trim());
+      return tags.includes('v=STSv1') && tags.includes(`id=${policyId}`);
+    });
+
+    return NextResponse.json({
+      ok: true,
+      data: {
+        domain,
+        mtaSts: {
+          ...mtaSts,
+          dnsVerified,
+          policyUrl: `https://mta-sts.${domain}/.well-known/mta-sts.txt`,
+          dnsRecords: [
+            {
+              id: 'mta-sts-txt',
+              type: 'TXT',
+              name: `_mta-sts.${domain}`,
+              content: `v=STSv1; id=${policyId}`,
+              ttl: 'Auto',
+              required: true,
             },
-          },
-        };
-
-        return NextResponse.json(responseData);
-    } catch (error: any) {
-      return NextResponse.json({ ok: false, error: error.message || 'Internal error' }, { status: 500 });
-    }
+            {
+              id: 'tls-rpt-txt',
+              type: 'TXT',
+              name: `_smtp._tls.${domain}`,
+              content: `v=TLSRPTv1; rua=mailto:tls-rpt@revlet.me`,
+              ttl: 'Auto',
+              required: true,
+            },
+          ],
+        },
+      },
+    });
+  } catch (error: any) {
+    return NextResponse.json({ ok: false, error: error.message || 'Internal error' }, { status: 500 });
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -107,21 +116,22 @@ export async function POST(req: NextRequest) {
 
     assertStepUpMfa(auth.uid, stepUpToken);
 
-    if (mode && !['testing', 'enforce'].includes(mode)) {
+    if (mode !== undefined && !['testing', 'enforce'].includes(mode)) {
       return NextResponse.json({ ok: false, error: 'Mode must be "testing" or "enforce"' }, { status: 400 });
     }
 
-    if (mx && !mx.includes('.')) {
+    const hostname = /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
+    if (mx !== undefined && (typeof mx !== 'string' || mx.length > 253 || !hostname.test(mx))) {
       return NextResponse.json({ ok: false, error: 'Invalid MX hostname' }, { status: 400 });
     }
 
-    if (mx2 && !mx2.includes('.')) {
+    if (mx2 !== undefined && (typeof mx2 !== 'string' || mx2.length > 253 || (mx2 !== '' && !hostname.test(mx2)))) {
       return NextResponse.json({ ok: false, error: 'Invalid MX2 hostname' }, { status: 400 });
     }
 
     if (max_age !== undefined) {
       const maxAgeNum = Number(max_age);
-      if (isNaN(maxAgeNum) || maxAgeNum < 3600 || maxAgeNum > 31557600) {
+      if (!Number.isInteger(maxAgeNum) || maxAgeNum < 3600 || maxAgeNum > 31557600) {
         return NextResponse.json({ ok: false, error: 'max_age must be between 3600 and 31557600 seconds' }, { status: 400 });
       }
     }

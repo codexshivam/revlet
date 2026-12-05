@@ -1,8 +1,38 @@
+import { resolveTxt } from 'node:dns/promises';
+import { cfFetch } from '@/app/actions/dns-client';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 import { verifyUserOrgAccess, assertStepUpMfa } from '@/app/actions/auth-helper';
 
 export const dynamic = 'force-dynamic';
+
+async function readTxt(name: string) {
+  return (await resolveTxt(name).catch(() => [])).map(parts => parts.join(''));
+}
+
+function tags(record: string) {
+  return new Map(record.split(';').map(part => {
+    const separator = part.indexOf('=');
+    return [part.slice(0, separator).trim().toLowerCase(), part.slice(separator + 1).trim()];
+  }));
+}
+
+async function dmarcEnforced(domain: string) {
+  const records = (await readTxt(`_dmarc.${domain}`)).map(tags).filter(record => record.get('v') === 'DMARC1');
+  if (records.length !== 1) return false;
+  const policy = records[0];
+  return /^(quarantine|reject)$/i.test(policy.get('p') || '') && (policy.get('pct') ?? '100') === '100';
+}
+
+function httpsAssetUrl(value: unknown) {
+  if (typeof value !== 'string' || value.length > 2048 || /[;\r\n]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.hash;
+  } catch {
+    return false;
+  }
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -35,6 +65,12 @@ export async function GET(req: NextRequest) {
     const orgData = orgSnap.data() || {};
     const domain = (orgData.domain || '').toLowerCase().trim();
     const bimi = orgData.bimi || {};
+    const enforced = domain ? await dmarcEnforced(domain) : false;
+    const bimiRecords = domain ? (await readTxt(`default._bimi.${domain}`)).map(tags)
+      .filter(record => record.get('v') === 'BIMI1') : [];
+    const [record] = bimiRecords;
+    const dnsVerified = bimi.enabled && bimiRecords.length === 1 && record.get('l') === bimi.logoUrl &&
+      (record.get('a') || '') === (bimi.vmcUrl || '');
 
     return NextResponse.json({
       ok: true,
@@ -47,13 +83,14 @@ export async function GET(req: NextRequest) {
           selector: bimi.selector || 'default',
           publishedAt: bimi.publishedAt || null,
           lastCheckedAt: bimi.lastCheckedAt || null,
-          dnsVerified: Boolean(bimi.dnsVerified),
+          dnsVerified: Boolean(dnsVerified),
+          dnsRecordPresent: bimiRecords.length > 0,
         },
         dmarcStatus: {
-          dmarcEnforced: false,
+          dmarcEnforced: enforced,
         },
         prerequisites: {
-          dmarcEnforced: false,
+          dmarcEnforced: enforced,
           logoValid: false,
           vmcValid: false,
         },
@@ -106,133 +143,68 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Organization has no domain configured' }, { status: 400 });
     }
 
+    if (!['validate', 'publish', 'disable'].includes(action)) {
+      return NextResponse.json({ ok: false, error: 'Invalid action' }, { status: 400 });
+    }
+
+    const logoValid = httpsAssetUrl(logoUrl);
+    const vmcValid = httpsAssetUrl(vmcUrl);
+    const enforced = action === 'disable' ? false : await dmarcEnforced(domain);
     if (action === 'validate') {
-      if (!logoUrl) {
-        return NextResponse.json({ ok: false, error: 'logoUrl is required' }, { status: 400 });
-      }
-
-      let logoValid = false;
-      let logoSvg = '';
-      try {
-        const logoRes = await fetch(logoUrl, { method: 'GET', signal: AbortSignal.timeout(10_000) });
-        if (logoRes.ok) {
-          const contentType = logoRes.headers.get('content-type');
-          if (contentType?.includes('svg') || contentType?.includes('xml')) {
-            logoSvg = await logoRes.text();
-            logoValid = logoSvg.includes('<svg') && logoSvg.includes('</svg>') && logoSvg.includes('<title>');
-          }
-        }
-      } catch {
-        logoValid = false;
-      }
-
-      let vmcValid = false;
-      let vmcData = null;
-      if (vmcUrl) {
-        try {
-          const vmcRes = await fetch(vmcUrl, { method: 'GET', signal: AbortSignal.timeout(10_000) });
-          if (vmcRes.ok) {
-            const pem = await vmcRes.text();
-            vmcValid = pem.includes('BEGIN CERTIFICATE') && pem.includes('END CERTIFICATE');
-            vmcData = { url: vmcUrl, pem: pem.slice(0, 200) + '...' };
-          }
-        } catch {
-          vmcValid = false;
-        }
-      }
-
-      let dmarcEnforced = false;
-
-      return NextResponse.json({
-        ok: true,
-        data: {
-          logoValid,
-          vmcValid,
-          dmarcEnforced,
-          prerequisitesMet: logoValid && (vmcUrl ? vmcValid : true) && dmarcEnforced,
-          logoSvgPreview: logoSvg.slice(0, 200),
-          vmcData,
-        },
-      });
+      return NextResponse.json({ ok: true, data: {
+        logoValid, vmcValid, dmarcEnforced: enforced, prerequisitesMet: logoValid && (!vmcUrl || vmcValid) && enforced,
+      } });
+    }
+    if (action === 'publish' && (!enforced || !logoValid || (vmcUrl && !vmcValid))) {
+      return NextResponse.json({ ok: false, error: 'Publishing requires enforced DMARC and valid HTTPS asset URLs.' }, { status: 400 });
     }
 
-    if (action === 'publish') {
-      if (!logoUrl) {
-        return NextResponse.json({ ok: false, error: 'logoUrl is required' }, { status: 400 });
-      }
-
-      let logoValid = false;
-      let logoSvg = '';
-      try {
-        const logoRes = await fetch(logoUrl, { method: 'GET', signal: AbortSignal.timeout(10_000) });
-        if (logoRes.ok) {
-          const contentType = logoRes.headers.get('content-type');
-          if (contentType?.includes('svg') || contentType?.includes('xml')) {
-            logoSvg = await logoRes.text();
-            logoValid = logoSvg.includes('<svg') && logoSvg.includes('</svg>') && logoSvg.includes('<title>');
-          }
+    const name = `default._bimi.${domain}`;
+    const content = `v=BIMI1; l=${logoUrl}${vmcUrl ? `; a=${vmcUrl}` : ''}`;
+    const zoneId = orgData.cloudflareZoneId;
+    let managed = false;
+    if (zoneId) {
+      const dnsAccess = await verifyUserOrgAccess(idToken, orgId, zoneId);
+      if (dnsAccess.cfToken) {
+        const endpoint = `/zones/${zoneId}/dns_records`;
+        const query = new URLSearchParams({ type: 'TXT', name });
+        const result = await cfFetch(`${endpoint}?${query}`, {}, dnsAccess.cfToken);
+        if (!result.success || !Array.isArray(result.result)) throw new Error('Could not read BIMI DNS records.');
+        const records = result.result.filter((record: { name: string; type: string; content: string }) =>
+          record.name === name && record.type === 'TXT' && /^"?v=BIMI1(?:;|$)/i.test(record.content));
+        if (records.length > 1) throw new Error('Resolve duplicate BIMI TXT records before making changes.');
+        const existing = records[0];
+        if (action === 'publish') {
+          const updated = await cfFetch(existing ? `${endpoint}/${existing.id}` : endpoint, {
+            method: existing ? 'PATCH' : 'POST',
+            body: JSON.stringify({ name, type: 'TXT', content, ttl: 1 }),
+          }, dnsAccess.cfToken);
+          if (!updated.success) throw new Error('Could not publish BIMI DNS.');
+        } else if (existing) {
+          const removed = await cfFetch(`${endpoint}/${existing.id}`, { method: 'DELETE' }, dnsAccess.cfToken);
+          if (!removed.success) throw new Error('Could not remove BIMI DNS.');
         }
-      } catch {
-        logoValid = false;
+        managed = true;
       }
-
-      if (!logoValid) {
-        return NextResponse.json({ ok: false, error: 'Invalid SVG logo' }, { status: 400 });
-      }
-
-      let dmarcEnforced = false;
-
-      const selector = 'default';
-      const recordName = `${selector}._bimi`;
-      let recordContent = `v=BIMI1; l=${logoUrl}`;
-      if (vmcUrl) {
-        recordContent += `; a=${vmcUrl}`;
-      }
-
-      await adminDb.collection('organizations').doc(orgId).update({
-        bimi: {
-          enabled: true,
-          logoUrl,
-          vmcUrl: vmcUrl || null,
-          selector: 'default',
-          publishedAt: new Date().toISOString(),
-          dnsVerified: false,
-        },
-        updatedAt: new Date().toISOString(),
-      });
-
-      const dnsRecord = {
-        id: 'bimi-default',
-        type: 'TXT',
-        name: `${selector}._bimi.${domain}`,
-        content: recordContent,
-        ttl: 'Auto',
-        required: true,
-      };
-
-      return NextResponse.json({
-        ok: true,
-        data: {
-          dnsRecord,
-          message: 'BIMI record generated. Publish this TXT record in your DNS to enable BIMI.',
-          recordContent,
-        },
-      });
     }
 
-    if (action === 'disable') {
-      await adminDb.collection('organizations').doc(orgId).update({
-        bimi: {
-          enabled: false,
-          disabledAt: new Date().toISOString(),
-        },
-        updatedAt: new Date().toISOString(),
-      });
+    const now = new Date().toISOString();
+    await orgRef.update({
+      bimi: action === 'publish'
+        ? { enabled: true, logoUrl, vmcUrl: vmcUrl || null, selector: 'default', publishedAt: now }
+        : { enabled: false, disabledAt: now },
+      updatedAt: now,
+    });
 
-      return NextResponse.json({ ok: true, message: 'BIMI disabled' });
-    }
+    return NextResponse.json({
+      ok: true,
+      data: {
+        managed, name,
+        message: managed ? 'Managed DNS updated. Allow time for DNS propagation.' :
+          action === 'publish' ? `Publish the generated TXT record at ${name}.` : `Remove the TXT record at ${name} from your DNS provider.`,
+      },
+    });
 
-    return NextResponse.json({ ok: false, error: 'Invalid action' }, { status: 400 });
   } catch (error: any) {
     console.error('[BIMI] Error:', error);
     return NextResponse.json({ ok: false, error: error.message || 'Internal error' }, { status: 500 });

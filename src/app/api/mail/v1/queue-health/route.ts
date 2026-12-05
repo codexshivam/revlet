@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { adminAuth, adminDb } from '@/firebase/admin';
+import { adminDb } from '@/firebase/admin';
 import { verifyUserOrgAccess } from '@/app/actions/auth-helper';
-import { callStalwartJmap } from '@/lib/mail-internal';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,40 +52,6 @@ export async function GET(req: NextRequest) {
     const bounceRate7d = sentBaseline > 0 ? Number(((mailBounceCount / sentBaseline) * 100).toFixed(2)) : 0;
     const complaintRate7d = sentBaseline > 0 ? Number(((orgData.mailComplaintCount ?? 0) / sentBaseline) * 100).toFixed(2) : 0;
 
-    // Get Stalwart queue depth via JMAP
-    let stalwartQueue: { total: number; deferred: number; oldestAgeMs: number } | null = null;
-    try {
-      if (orgData.cloudflareZoneId) {
-        // Query Stalwart admin API via JMAP
-        const responses = await callStalwartJmap([
-          ['Query', { accountId: 'a', filter: { inMailbox: 'queue' }, sort: [{ property: 'receivedAt', isAscending: true }], limit: 1000 }, 'q'],
-          ['Get', { accountId: 'a', '#ids': { resultOf: 'q', name: 'Queue', path: '/receivedAt' }, properties: ['receivedAt'] }, 'g'],
-        ]);
-
-        const query = responses.find(([m]) => m === 'Query')?.[1];
-        const details = responses.find(([m]) => m === 'Get')?.[1];
-
-        if (!Array.isArray(query?.ids) || !Array.isArray(details?.list)) throw new Error('Queue metrics unavailable');
-        const totalQueued = Array.isArray(query?.ids) ? query.ids.length : 0;
-        const deferredCount = Array.isArray(details?.list) ? details.list.filter((m: any) => m?.receivedAt && Date.now() - new Date(m.receivedAt).getTime() > 3600000).length : 0;
-        const oldestMessage = Array.isArray(details?.list) && details.list.length > 0
-          ? details.list.reduce((oldest: Date | null, m: any) => {
-              if (!m?.receivedAt) return oldest;
-              const d = new Date(m.receivedAt);
-              return oldest === null || d < oldest ? d : oldest;
-            }, null as Date | null)
-          : null;
-
-        stalwartQueue = {
-          total: totalQueued,
-          deferred: deferredCount,
-          oldestAgeMs: oldestMessage ? Date.now() - oldestMessage.getTime() : 0,
-        };
-      }
-    } catch (e) {
-      console.warn('[Queue Health] Stalwart query failed:', e);
-    }
-
     // Determine health status
     let healthStatus: 'healthy' | 'warning' | 'critical' = 'healthy';
     const warnings: string[] = [];
@@ -105,12 +70,6 @@ export async function GET(req: NextRequest) {
     } else if (orgData.mailComplaintRate > 0.08) {
       warnings.push(`Complaint rate ${orgData.mailComplaintRate}% exceeds 0.08%`);
     }
-    if (stalwartQueue && stalwartQueue.deferred > 500) {
-      critical.push(`Stalwart has ${stalwartQueue.deferred} deferred messages`);
-    } else if (stalwartQueue && stalwartQueue.deferred > 100) {
-      warnings.push(`Stalwart has ${stalwartQueue.deferred} deferred messages`);
-    }
-
     if (critical.length > 0) healthStatus = 'critical';
     else if (warnings.length > 0) healthStatus = 'warning';
 
@@ -124,10 +83,10 @@ export async function GET(req: NextRequest) {
         bounceRate7d,
         complaintRate7d: Number(complaintRate7d),
         mailOutboundPaused,
-        monthlySent: mailMonthlySent,
+        monthlySent: mailMonthlyBucket === currentMonthKey ? mailMonthlySent : 0,
         monthlyBounceCount: orgData.mailBounceCount ?? 0,
         monthlyComplaintCount: orgData.mailComplaintCount ?? 0,
-        stalwartQueue,
+        stalwartQueue: null,
         warnings,
         critical,
         lastUpdated: new Date().toISOString(),

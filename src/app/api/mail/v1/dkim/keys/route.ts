@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 import { verifyUserOrgAccess, assertStepUpMfa } from '@/app/actions/auth-helper';
+import { resolveTxt } from 'node:dns/promises';
 import { encryptToken, decryptToken } from '@/lib/security/encryption';
 
 export const dynamic = 'force-dynamic';
@@ -33,8 +34,12 @@ export async function GET(req: NextRequest) {
 
     const orgData = orgSnap.data() || {};
 
-    const nextSelector = orgData.dkimSelector === 'revlet2' ? 'revlet1' : 'revlet2';
-    const candidate = await orgSnap.ref.collection('privateSecrets').doc(`dkim-${nextSelector}`).get();
+    const nextSelector = (orgData.mailDkimSelector || orgData.dkimSelector) === 'revlet1' ? 'revlet2' : 'revlet1';
+    const domain = String(orgData.domain || '').trim().toLowerCase();
+    const [candidate, binding] = await Promise.all([
+      orgRef.collection('privateSecrets').doc(`dkim-${nextSelector}`).get(),
+      domain ? adminDb.collection('mailDomainBindings').doc(domain).get() : null,
+    ]);
     const stagingKeyPublicKey = candidate.get('status') === 'staging'
       ? candidate.get('publicKey')?.replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s/g, '') || null
       : null;
@@ -43,8 +48,9 @@ export async function GET(req: NextRequest) {
       ok: true,
       data: {
         dkimMode: orgData.mailDkimMode || 'easydkim',
-        dkimSelector: orgData.dkimSelector || 'revlet1',
+        dkimSelector: orgData.mailDkimSelector || orgData.dkimSelector || 'revlet',
         nextSelector,
+        rotationRestricted: Boolean(orgData.mailSesIdentityProvisioned || orgData.mailServiceActive || binding?.get('sesIdentityCreated')),
         stagingKeyPublicKey,
         stagingKeyStatus: stagingKeyPublicKey ? 'staging' : 'none',
         availableSelectors: ['revlet1', 'revlet2'],
@@ -94,10 +100,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Organization has no domain configured' }, { status: 400 });
     }
 
-    const currentSelector = orgData.dkimSelector || 'revlet1';
-    const availableSelectors = ['revlet1', 'revlet2'];
-    const currentSelectorIndex = availableSelectors.indexOf(orgData.dkimSelector || 'revlet1');
-    const nextSelector = availableSelectors[(availableSelectors.indexOf(orgData.dkimSelector || 'revlet1') + 1) % availableSelectors.length];
+    const bindingRef = adminDb.collection('mailDomainBindings').doc(domain);
+    const binding = (await bindingRef.get()).data();
+    if (orgData.mailSesIdentityProvisioned || orgData.mailServiceActive || binding?.sesIdentityCreated) {
+      return NextResponse.json({ ok: false, error: 'This sending identity requires a coordinated provider key migration.' }, { status: 409 });
+    }
+
+    const currentSelector = orgData.mailDkimSelector || orgData.dkimSelector || 'revlet';
+    const nextSelector = currentSelector === 'revlet1' ? 'revlet2' : 'revlet1';
 
     if (action === 'generate') {
       // Generate new 2048-bit RSA keypair
@@ -118,6 +128,7 @@ export async function POST(req: NextRequest) {
       const privateKeyEncrypted = encryptToken(privateKey);
 
       await adminDb.runTransaction(async (tx) => {
+        if ((await tx.get(selectorRef)).get('status') === 'staging') throw new Error('A staging key already exists.');
         tx.set(selectorRef, {
           publicKey,
           privateKeyEncrypted,
@@ -160,44 +171,42 @@ export async function POST(req: NextRequest) {
 
     const selectorData = selectorSnap.data() || {};
 
-    // Decrypt private key if needed for BYODKIM activation
-    if (orgData.mailDkimMode === 'byodkim' && selectorData.privateKeyEncrypted) {
-      const _decryptedPem = decryptToken(selectorData.privateKeyEncrypted);
-      // Note: AWS SES BYODKIM PutEmailIdentityDkimSigningAttributes can be invoked here when SESv2 client is wired
-      void _decryptedPem;
+    const txt = await resolveTxt(`${nextSelector}._domainkey.${domain}`).catch(() => []);
+    const publicKey = selectorData.publicKey.replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s/g, '');
+    if (!txt.some(parts => parts.join('').split(';').some(tag => tag.trim() === `p=${publicKey}`))) {
+      return NextResponse.json({ ok: false, error: 'Publish the staging DKIM TXT record and wait for DNS to resolve before activating.' }, { status: 409 });
     }
 
-    // Switch active selector
-    await adminDb.runTransaction(async (tx) => {
-      // Archive old selector
-      const oldSelector = orgData.dkimSelector || 'revlet1';
-      const oldSelectorRef = adminDb.collection('organizations').doc(orgId).collection('privateSecrets').doc(`dkim-${oldSelector}`);
-      tx.update(oldSelectorRef, { status: 'archived', archivedAt: new Date().toISOString() });
-
-      // Activate new selector
-      tx.update(adminDb.collection('organizations').doc(orgId).collection('privateSecrets').doc(`dkim-${nextSelector}`), {
-        status: 'active',
-        activatedAt: new Date().toISOString(),
+    const privateKey = decryptToken(selectorData.privateKeyEncrypted)
+      .replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
+    const oldSelectorRef = orgRef.collection('privateSecrets').doc(`dkim-${currentSelector}`);
+    await adminDb.runTransaction(async tx => {
+      const [freshOrg, freshBinding, staging, old] = await Promise.all([
+        tx.get(orgRef), tx.get(bindingRef), tx.get(selectorRef), tx.get(oldSelectorRef),
+      ]);
+      const settings = freshOrg.data() || {};
+      if (settings.mailServiceActive || settings.mailSesIdentityProvisioned || freshBinding.get('sesIdentityCreated') ||
+          (settings.mailDkimSelector || settings.dkimSelector || 'revlet') !== currentSelector ||
+          staging.get('status') !== 'staging' || staging.get('publicKey') !== selectorData.publicKey) {
+        throw new Error('The signing configuration changed. Reload before activating.');
+      }
+      const activatedAt = new Date().toISOString();
+      if (old.exists) tx.update(oldSelectorRef, { status: 'archived', archivedAt: activatedAt });
+      tx.update(selectorRef, { status: 'active', activatedAt });
+      tx.set(orgRef.collection('privateSecrets').doc('dkim'), {
+        publicKey, privateKeyEncrypted: encryptToken(privateKey), selector: nextSelector, updatedAt: activatedAt,
       });
-
-      // Update org
-      tx.update(adminDb.collection('organizations').doc(orgId), {
-        dkimSelector: nextSelector,
-        dkimSelectorUpdatedAt: new Date().toISOString(),
-        mailDkimPublicKey: selectorData.publicKey,
-        mailDkimSelector: nextSelector,
-        updatedAt: new Date().toISOString(),
+      tx.update(orgRef, {
+        dkimSelector: nextSelector, dkimSelectorUpdatedAt: activatedAt, mailDkimMode: 'byodkim',
+        mailDkimPublicKey: publicKey, mailDkimSelector: nextSelector, updatedAt: activatedAt,
       });
     });
-
-    // Update DNS record in Cloudflare if managed
-    // TODO: Auto-provision DNS via Cloudflare API
 
     return NextResponse.json({
       ok: true,
       data: {
         activeSelector: nextSelector,
-        message: `Activated DKIM selector ${nextSelector}. DNS propagation may take up to 48 hours.`,
+        message: `Activated DKIM selector ${nextSelector}. The key is ready for sending identity provisioning.`,
       },
     });
   } catch (error: any) {

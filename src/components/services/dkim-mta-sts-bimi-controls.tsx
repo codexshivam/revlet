@@ -47,7 +47,11 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
   const [bimiLogoValid, setBimiLogoValid] = useState(false)
   const [bimiVmcValid, setBimiVmcValid] = useState(false)
   const [bimiDmarcEnforced, setBimiDmarcEnforced] = useState(false)
-  const [bimiPreview, setBimiPreview] = useState("")
+  const [bimiDnsRecordPresent, setBimiDnsRecordPresent] = useState(false)
+  const [bimiDnsVerified, setBimiDnsVerified] = useState(false)
+  const [rotationRestricted, setRotationRestricted] = useState(false)
+  const [policyDnsVerified, setPolicyDnsVerified] = useState(false)
+  const [policyRecords, setPolicyRecords] = useState<Array<{ name: string; content: string }>>([])
 
   const loadData = useCallback(async () => {
     const currentUser = user
@@ -62,6 +66,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
       const data = await res.json()
       if (!data.ok) throw new Error()
       if (data.ok) {
+        setRotationRestricted(Boolean(data.data.rotationRestricted))
         setDkimMode(data.data.dkimMode)
         setDkimSelector(data.data.dkimSelector)
         setDkimPublicKey(data.data.publicKey)
@@ -82,6 +87,8 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
       const data = await res.json()
       if (!data.ok) throw new Error()
       if (data.ok) {
+        setPolicyDnsVerified(Boolean(data.data.mtaSts.dnsVerified))
+        setPolicyRecords(data.data.mtaSts.dnsRecords || [])
         setMtaStsMode(data.data.mtaSts.mode)
         setMtaStsMx(data.data.mtaSts.mx)
         setMtaStsMx2(data.data.mtaSts.mx2 || "")
@@ -99,6 +106,8 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
       const data = await res.json()
       if (!data.ok) throw new Error()
       if (data.ok) {
+        setBimiDnsRecordPresent(Boolean(data.data.bimi.dnsRecordPresent))
+        setBimiDnsVerified(Boolean(data.data.bimi.dnsVerified))
         setBimiEnabled(data.data.bimi.enabled)
         setBimiLogoUrl(data.data.bimi.logoUrl || "")
         setBimiVmcUrl(data.data.bimi.vmcUrl || "")
@@ -212,7 +221,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
         setBimiLogoValid(Boolean(result.data.logoValid))
         setBimiVmcValid(Boolean(result.data.vmcValid))
         setBimiDmarcEnforced(Boolean(result.data.dmarcEnforced))
-        toast({ title: "BIMI validation complete", description: result.data.logoValid ? "Logo passed the format check." : "Logo failed the format check." })
+        toast({ title: "BIMI validation complete", description: result.data.prerequisitesMet ? "DMARC and HTTPS URL checks passed." : "Review DMARC enforcement and asset URLs." })
       }
       return { ...result, refresh: false }
     })
@@ -227,7 +236,9 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
         headers: { Authorization: `Bearer ${await currentUser.getIdToken()}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ orgId, action: 'publish', logoUrl: bimiLogoUrl, vmcUrl: bimiVmcUrl, stepUpToken: token })
       })
-      return res.json()
+      const result = await res.json()
+      if (result.ok) toast({ title: "BIMI configuration updated", description: result.data.message })
+      return result
     })
   }
 
@@ -241,7 +252,9 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
         headers: { Authorization: `Bearer ${await currentUser.getIdToken()}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ orgId, action: 'disable', stepUpToken: token })
       })
-      return res.json()
+      const result = await res.json()
+      if (result.ok) toast({ title: "BIMI configuration updated", description: result.data.message })
+      return result
     })
   }
 
@@ -281,14 +294,15 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
           </div>
 
           <div className="flex flex-wrap gap-2 pt-2 border-t border-border">
-            <Button size="sm" onClick={handleGenerateKey} disabled={busy || stagingKeyStatus === 'staging'}>
+            <Button size="sm" onClick={handleGenerateKey} disabled={busy || rotationRestricted || stagingKeyStatus === 'staging'}>
               Generate staging key
             </Button>
-            <Button size="sm" variant="outline" onClick={() => { if (confirm("Activate this key after publishing its DNS record?")) void handleActivateKey() }} disabled={busy || stagingKeyStatus !== 'staging'}>
+            <Button size="sm" variant="outline" onClick={() => { if (confirm("Activate this key after publishing its DNS record?")) void handleActivateKey() }} disabled={busy || rotationRestricted || stagingKeyStatus !== 'staging'}>
               Activate staging key
             </Button>
           </div>
 
+          {rotationRestricted && <p className="text-sm text-muted-foreground">Active sending identities require a coordinated provider key migration.</p>}
           {stagingKeyPublic && (
             <div className="pt-2 border-t border-border space-y-2">
               <p className="text-xs font-medium text-foreground">Staging Public Key (publish this DNS record):</p>
@@ -381,10 +395,13 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
             <div className="rounded-lg border border-border bg-card p-3 space-y-1.5 text-xs">
               <p className="font-medium text-foreground">Required DNS Records:</p>
               <div className="break-all font-mono text-xs text-muted-foreground bg-muted p-3 rounded space-y-1">
-                <div>_mta-sts.{domain} TXT &quot;v=STSv1; id=YYYYMMDDHHMMSS&quot;</div>
-                <div>_smtp._tls.{domain} TXT &quot;v=TLSRPTv1; rua=mailto:tls-rpt@revlet.me&quot;</div>
+                {policyRecords.map(record => <div key={record.name}>{record.name} TXT {record.content}</div>)}
               </div>
-              <p className="text-xs text-muted-foreground">Publish these TXT records in DNS and verify the hosted policy before enabling enforcement.</p>
+              <p className="text-xs text-muted-foreground">
+                {policyDnsVerified ? "The saved policy ID was found in DNS." : "The saved policy ID is pending in DNS."}
+                {" "}Serve the saved policy over HTTPS at the policy host before enabling enforcement.
+              </p>
+              <a className="break-all underline underline-offset-4" href={`/api/mail/v1/mta-sts/${encodeURIComponent(domain)}/.well-known/mta-sts.txt`} target="_blank" rel="noreferrer">View saved policy text</a>
             </div>
 
             <Button onClick={handleSaveMtaSts} disabled={busy || !mtaStsMx.trim() || mtaStsMaxAge < 3600 || mtaStsMaxAge > 31557600 || !Number.isInteger(mtaStsMaxAge)}>
@@ -418,7 +435,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
                   placeholder="https://example.com/bimi-logo.svg"
                   className="w-full h-10 text-sm border border-input rounded-lg px-3 py-1.5 text-sm bg-card"
                 />
-                {bimiLogoValid && <span className="text-xs text-emerald-600">Valid SVG with &lt;title&gt;</span>}
+                {bimiLogoValid && <span className="text-xs text-emerald-600">HTTPS logo URL accepted</span>}
               </div>
               <div className="space-y-2">
                 <label htmlFor={fieldId + "-vmc"} className="text-xs font-medium">VMC Certificate URL (optional for Yahoo, required for Gmail)</label>
@@ -428,7 +445,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
                   placeholder="https://example.com/bimi-vmc.pem"
                   className="w-full h-10 text-sm border border-input rounded-lg px-3 py-1.5 text-sm bg-card"
                 />
-                {bimiVmcValid && <span className="text-xs text-emerald-600">Valid PEM</span>}
+                {bimiVmcValid && <span className="text-xs text-emerald-600">HTTPS certificate URL accepted</span>}
               </div>
               <div className="space-y-2">
                 <label htmlFor={fieldId + "-dmarc"} className="text-xs font-medium">DMARC Policy</label>
@@ -453,7 +470,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
                   ) : (
                     <span>✗</span>
                   )}
-                  <span>Valid SVG logo with &lt;title&gt; element</span>
+                  <span>HTTPS logo URL</span>
                 </div>
                 <div className="flex items-center gap-2">
                   {bimiVmcValid ? (
@@ -463,7 +480,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
                   ) : (
                     <span>✗</span>
                   )}
-                  <span>Valid VMC certificate (.pem)</span>
+                  <span>HTTPS certificate URL</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <span>{bimiDmarcEnforced ? '✓' : '✗'}</span>
@@ -479,7 +496,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
           <div className="pt-2 border-t border-border space-y-2">
             <div className="flex items-center gap-2">
               <span className={`px-2 py-0.5 rounded text-xs ${bimiEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-muted text-muted-foreground'}`}>
-                {bimiEnabled ? "Enabled" : "Disabled"}
+                {bimiEnabled ? (bimiDnsVerified ? "DNS verified" : "DNS pending") : (bimiDnsRecordPresent ? "DNS record still present" : "Disabled")}
               </span>
               <span className="text-xs text-muted-foreground">BIMI Status</span>
             </div>
@@ -491,18 +508,18 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
                 disabled={busy || !bimiLogoUrl.startsWith("https://") || (!!bimiVmcUrl && !bimiVmcUrl.startsWith("https://"))}
                 className="min-h-9 px-3 py-1.5 text-xs border border-input text-foreground hover:bg-muted rounded-lg"
               >
-                Validate
+                Check DNS and URLs
               </Button>
               <Button
                 size="sm"
                 variant="outline"
                 onClick={handlePublishBimi}
-                disabled={busy || !bimiLogoValid || (!!bimiVmcUrl && !bimiVmcValid)}
+                disabled={busy || !bimiDmarcEnforced || !bimiLogoValid || (!!bimiVmcUrl && !bimiVmcValid)}
                 className="min-h-9 px-3 py-1.5 text-xs border border-input text-foreground hover:bg-muted rounded-lg"
               >
                 Save BIMI configuration
               </Button>
-              {bimiEnabled && (
+              {(bimiEnabled || bimiDnsRecordPresent) && (
                 <Button
                   size="sm"
                   variant="destructive"
@@ -516,7 +533,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
             </div>
 
             <p className="text-xs text-muted-foreground">
-              DNS record: <code className="font-mono text-xs">default._bimi.{domain} TXT &quot;v=BIMI1; l=https://...; a=https://...&quot;</code>
+              DNS record: <code className="font-mono text-xs">default._bimi.{domain} TXT v=BIMI1; l={bimiLogoUrl || "https://…"}{bimiVmcUrl ? `; a=${bimiVmcUrl}` : ""}</code>
             </p>
           </div>
         </div>

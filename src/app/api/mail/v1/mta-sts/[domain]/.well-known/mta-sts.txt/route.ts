@@ -34,10 +34,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ doma
     const orgData = orgSnap.data() || {};
 
     // Get MTA-STS config from org
-    const mtaStsConfig = orgData.mtaSts || {
+    const mtaStsConfig = {
       mode: 'testing',
       mx: 'mx.revlet.me',
       max_age: 86400,
+      ...orgData.mtaSts,
     };
 
     // Generate MTA-STS policy
@@ -58,7 +59,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ doma
       status: 200,
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
-        'Cache-Control': 'public, max-age=86400',
+        'Cache-Control': 'public, max-age=60',
         'Access-Control-Allow-Origin': '*',
       },
     });

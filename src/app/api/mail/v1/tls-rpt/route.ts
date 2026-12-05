@@ -1,143 +1,86 @@
+import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
-import { logMailAuditEvent } from '@/lib/mail-internal';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const TLS_RPT_SECRET = (process.env.STALWART_MTA_HOOK_SECRET || '').trim();
 
+function count(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
 export async function POST(req: NextRequest) {
   try {
-    // Verify the hook secret
     const providedSecret = req.headers.get('x-tls-rpt-secret') || req.headers.get('x-stalwart-mta-hook-secret');
     if (!TLS_RPT_SECRET || providedSecret !== TLS_RPT_SECRET) {
       return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
     }
 
     const contentType = req.headers.get('content-type') || '';
-    let payload: Record<string, any>;
-
-    if (contentType.includes('application/json')) {
-      payload = await req.json();
-    } else if (contentType.includes('application/tlsrpt+json')) {
-      const text = await req.text();
-      try {
-        payload = JSON.parse(text);
-      } catch {
-        return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 });
-      }
-    } else {
+    if (!contentType.includes('application/json') && !contentType.includes('application/tlsrpt+json')) {
       return NextResponse.json({ ok: false, error: 'Unsupported content type' }, { status: 415 });
     }
 
-    // Parse TLS-RPT report (RFC 8460)
-    const { 
-      report_metadata, 
-      policies 
-    } = payload;
-
-    if (!report_metadata || !policies) {
+    const payload = await req.json().catch(() => null);
+    const metadata = payload?.report_metadata;
+    const sender = payload?.['organization-name'] ?? metadata?.organization;
+    const start = payload?.['date-range']?.['start-datetime'] ?? metadata?.date_range?.begin;
+    const reportId = payload?.['report-id'] ?? metadata?.report_id;
+    const reportStart = new Date(typeof start === 'number' ? start * 1000 : Date.parse(start));
+    const timestamp = reportStart.getTime();
+    const receivedAt = new Date();
+    if (typeof sender !== 'string' || !sender.trim() || !Array.isArray(payload?.policies) ||
+        !payload.policies.length || (reportId !== undefined && typeof reportId !== 'string') ||
+        (!metadata && (!Number.isFinite(timestamp) || !reportId))) {
       return NextResponse.json({ ok: false, error: 'Invalid TLS-RPT format' }, { status: 400 });
     }
 
-    const { organization, date_range, contact } = report_metadata;
-    const domain = policies?.[0]?.policy?.domain;
-
-    if (!domain) {
-      return NextResponse.json({ ok: false, error: 'Missing domain in policy' }, { status: 400 });
+    const date = Number.isFinite(timestamp) ? reportStart.toISOString().slice(0, 10) : receivedAt.toISOString().slice(0, 10);
+    const grouped = new Map<string, { passed: number; failed: number; policies: unknown[] }>();
+    for (const entry of payload.policies) {
+      const rawDomain = entry?.policy?.['policy-domain'] ?? entry?.policy?.domain;
+      const domain = typeof rawDomain === 'string' ? rawDomain.trim().toLowerCase().replace(/\.$/, '') : '';
+      const passed = count(entry?.summary?.['total-successful-session-count'] ?? entry?.summary?.total_successful_sessions);
+      const failed = count(entry?.summary?.['total-failure-session-count'] ?? entry?.summary?.total_failure_sessions);
+      if (!domain || domain.includes('/') || passed === null || failed === null) {
+        return NextResponse.json({ ok: false, error: 'Invalid TLS-RPT policy summary' }, { status: 400 });
+      }
+      const totals = grouped.get(domain) ?? { passed: 0, failed: 0, policies: [] };
+      grouped.set(domain, { passed: totals.passed + passed, failed: totals.failed + failed, policies: [...totals.policies, entry] });
     }
 
-    const normalizedDomain = domain.toLowerCase().trim();
-
-    // Find organization by domain
-    const orgSnap = await adminDb
-      .collection('organizations')
-      .where('domain', '==', domain)
-      .where('mailServiceActive', '==', true)
-      .limit(1)
-      .get();
-
-    if (orgSnap.empty) {
-      // Silently accept for domains not managed by Revlet
-      return NextResponse.json({ ok: true, skipped: 'no matching org' });
-    }
-
-    const orgId = orgSnap.docs[0].id;
-    const orgRef = adminDb.collection('organizations').doc(orgId);
-
-    const policiesArray = Array.isArray(policies) ? policies : [policies];
-
-    for (const policy of policiesArray) {
-      const { 
-        policy: { 
-          domain: policyDomain, 
-          mode, 
-          mx, 
-          max_age 
-        },
-        summary: { 
-          total_successful_sessions, 
-          total_failure_sessions, 
-          failure_details 
-        } 
-      } = policy;
-
-      // Store TLS-RPT report
-      const reportDate = new Date().toISOString().slice(0, 10);
-      const reportRef = adminDb
-        .collection('organizations')
-        .doc(orgId)
-        .collection('tlsRptReports')
-        .doc(`${new Date().toISOString()}-${Math.random().toString(36).slice(2)}`);
-
-      await reportRef.set({
-        orgId,
-        domain: policyDomain,
-        mode,
-        mx: Array.isArray(mx) ? mx : [mx],
-        max_age,
-        total_successful_sessions: Number(total_successful_sessions) || 0,
-        total_failure_sessions: Number(total_failure_sessions) || 0,
-        failure_details: Array.isArray(failure_details) ? failure_details : [],
-        receivedAt: new Date().toISOString(),
-        timestamp: Timestamp.now(),
-      });
-
-      // Update daily aggregate
-      const dayRef = adminDb
-        .collection('organizations')
-        .doc(orgId)
-        .collection('tlsRptDailyStats')
-        .doc(new Date().toISOString().slice(0, 10));
-
-      await dayRef.set({
-        date: new Date().toISOString().slice(0, 10),
-        domain: policyDomain,
-        total_successful_sessions: FieldValue.increment(Number(total_successful_sessions) || 0),
-        total_failure_sessions: FieldValue.increment(Number(total_failure_sessions) || 0),
-        updatedAt: Timestamp.now(),
-      }, { merge: true });
-
-      // Log audit
-      await logMailAuditEvent({
-        orgId,
-        actorUid: 'tls-rpt-engine',
-        actorEmail: 'tls-rpt@revlet.me',
-        action: 'TLS_RPT_RECEIVED',
-        target: policyDomain,
-        metadata: { 
-          mode, 
-          mx: Array.isArray(mx) ? mx : [mx],
-          success: total_successful_sessions,
-          failures: total_failure_sessions,
-        },
+    const identity = reportId || JSON.stringify(payload);
+    for (const [domain, totals] of grouped) {
+      const orgs = await adminDb.collection('organizations')
+        .where('domain', '==', domain).where('mailServiceActive', '==', true).limit(1).get();
+      if (orgs.empty) continue;
+      const org = orgs.docs[0].ref;
+      const key = createHash('sha256').update(JSON.stringify([sender, domain, identity])).digest('hex');
+      const report = org.collection('tlsRptReports').doc(key);
+      const daily = org.collection('tlsRptDailyStats').doc(date);
+      await adminDb.runTransaction(async tx => {
+        if ((await tx.get(report)).exists) return;
+        tx.create(report, {
+          orgId: org.id, domain, date, reportId: reportId ?? null, sender, policies: totals.policies,
+          total_successful_sessions: totals.passed,
+          total_failure_sessions: totals.failed,
+          receivedAt: receivedAt.toISOString(),
+          timestamp: Timestamp.fromDate(receivedAt),
+        });
+        tx.set(daily, {
+          domain, date,
+          total_successful_sessions: FieldValue.increment(totals.passed),
+          total_failure_sessions: FieldValue.increment(totals.failed),
+          updatedAt: Timestamp.fromDate(receivedAt),
+        }, { merge: true });
       });
     }
 
     return NextResponse.json({ ok: true });
-  } catch (error: any) {
+  } catch (error) {
     console.error('[TLS-RPT] Error:', error);
     return NextResponse.json({ ok: false, error: 'Internal server error' }, { status: 500 });
   }

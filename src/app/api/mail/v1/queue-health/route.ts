@@ -54,7 +54,7 @@ export async function GET(req: NextRequest) {
     const complaintRate7d = sentBaseline > 0 ? Number(((orgData.mailComplaintCount ?? 0) / sentBaseline) * 100).toFixed(2) : 0;
 
     // Get Stalwart queue depth via JMAP
-    let stalwartQueue = { total: 0, deferred: 0, oldestAgeMs: 0 };
+    let stalwartQueue: { total: number; deferred: number; oldestAgeMs: number } | null = null;
     try {
       if (orgData.cloudflareZoneId) {
         // Query Stalwart admin API via JMAP
@@ -66,6 +66,7 @@ export async function GET(req: NextRequest) {
         const query = responses.find(([m]) => m === 'Query')?.[1];
         const details = responses.find(([m]) => m === 'Get')?.[1];
 
+        if (!Array.isArray(query?.ids) || !Array.isArray(details?.list)) throw new Error('Queue metrics unavailable');
         const totalQueued = Array.isArray(query?.ids) ? query.ids.length : 0;
         const deferredCount = Array.isArray(details?.list) ? details.list.filter((m: any) => m?.receivedAt && Date.now() - new Date(m.receivedAt).getTime() > 3600000).length : 0;
         const oldestMessage = Array.isArray(details?.list) && details.list.length > 0
@@ -104,13 +105,10 @@ export async function GET(req: NextRequest) {
     } else if (orgData.mailComplaintRate > 0.08) {
       warnings.push(`Complaint rate ${orgData.mailComplaintRate}% exceeds 0.08%`);
     }
-    if (orgData.mailOutboundPaused) {
-      critical.push('Outbound mail is paused');
-    }
-    if (stalwartQueue.deferred > 100) {
-      warnings.push(`Stalwart has ${stalwartQueue.deferred} deferred messages`);
-    } else if (stalwartQueue.deferred > 500) {
+    if (stalwartQueue && stalwartQueue.deferred > 500) {
       critical.push(`Stalwart has ${stalwartQueue.deferred} deferred messages`);
+    } else if (stalwartQueue && stalwartQueue.deferred > 100) {
+      warnings.push(`Stalwart has ${stalwartQueue.deferred} deferred messages`);
     }
 
     if (critical.length > 0) healthStatus = 'critical';
@@ -129,11 +127,7 @@ export async function GET(req: NextRequest) {
         monthlySent: mailMonthlySent,
         monthlyBounceCount: orgData.mailBounceCount ?? 0,
         monthlyComplaintCount: orgData.mailComplaintCount ?? 0,
-        stalwartQueue: {
-          total: stalwartQueue.total,
-          deferred: stalwartQueue.deferred,
-          oldestAgeMs: stalwartQueue.oldestAgeMs,
-        },
+        stalwartQueue,
         warnings,
         critical,
         lastUpdated: new Date().toISOString(),

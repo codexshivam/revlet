@@ -1,23 +1,11 @@
 "use client"
 
-import { useCallback, useState, useEffect } from "react"
+import { useCallback, useState, useEffect, useId } from "react"
 import { useUser } from "@/firebase"
 import { toast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
-import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Switch } from "@/components/ui/switch"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Badge } from "@/components/ui/badge"
 import { StepUpMfaDialog } from "@/components/security/step-up-mfa-dialog"
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs"
-import { Key, Shield, Image, Link, CheckCircle2, AlertTriangle, Loader2, Save, Copy, Eye, EyeOff } from "lucide-react"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 interface DkimMtaStsBimiControlsProps {
   orgId: string
@@ -27,7 +15,9 @@ interface DkimMtaStsBimiControlsProps {
 
 export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsBimiControlsProps) {
   const { user } = useUser()
+  const fieldId = useId()
   const [activeTab, setActiveTab] = useState<"dkim" | "mta-sts" | "bimi">("dkim")
+  const [loadFailed, setLoadFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [stepUpToken, setStepUpToken] = useState<string | null>(null)
@@ -40,7 +30,6 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
   const [dkimSelector, setDkimSelector] = useState("revlet1")
   const [dkimPublicKey, setDkimPublicKey] = useState<string | null>(null)
   const [dkimSelectorUpdatedAt, setDkimSelectorUpdatedAt] = useState<string | null>(null)
-  const [availableSelectors] = useState(["revlet1", "revlet2"])
   const [nextSelector, setNextSelector] = useState("revlet2")
   const [stagingKeyStatus, setStagingKeyStatus] = useState<"none" | "staging" | "active">("none")
   const [stagingKeyPublic, setStagingKeyPublic] = useState<string | null>(null)
@@ -64,12 +53,14 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
     const currentUser = user
     if (!currentUser) return
     setLoading(true)
+    setLoadFailed(false)
     try {
       const idToken = await currentUser.getIdToken()
       const res = await fetch(`/api/mail/v1/dkim/keys?orgId=${orgId}`, {
         headers: { Authorization: `Bearer ${idToken}` }
       })
       const data = await res.json()
+      if (!data.ok) throw new Error()
       if (data.ok) {
         setDkimMode(data.data.dkimMode)
         setDkimSelector(data.data.dkimSelector)
@@ -80,7 +71,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
         setNextSelector(data.data.nextSelector || "revlet2")
       }
     } catch (err: any) {
-      console.error('Failed to load DKIM config:', err)
+      setLoadFailed(true)
     }
 
     try {
@@ -89,6 +80,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
         headers: { Authorization: `Bearer ${idToken}` }
       })
       const data = await res.json()
+      if (!data.ok) throw new Error()
       if (data.ok) {
         setMtaStsMode(data.data.mtaSts.mode)
         setMtaStsMx(data.data.mtaSts.mx)
@@ -96,52 +88,53 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
         setMtaStsMaxAge(data.data.mtaSts.max_age)
       }
     } catch (err) {
-      console.error('Failed to load MTA-STS config:', err)
+      setLoadFailed(true)
     }
 
     try {
       const idToken = await currentUser.getIdToken()
-      const res = await fetch(`/api/mail/v1/bimi/config?orgId=${orgId}`, {
+      const res = await fetch(`/api/mail/v1/bimi?orgId=${orgId}`, {
         headers: { Authorization: `Bearer ${idToken}` }
       })
       const data = await res.json()
+      if (!data.ok) throw new Error()
       if (data.ok) {
         setBimiEnabled(data.data.bimi.enabled)
         setBimiLogoUrl(data.data.bimi.logoUrl || "")
         setBimiVmcUrl(data.data.bimi.vmcUrl || "")
         setBimiLogoValid(data.data.bimi.logoValid || false)
         setBimiVmcValid(data.data.bimi.vmcValid || false)
-        setBimiDmarcEnforced(data.data.bimi.dmarcEnforced)
-        setBimiPreview(data.data.bimi.logoUrl || "")
+        setBimiDmarcEnforced(Boolean(data.data.dmarcStatus?.dmarcEnforced))
       }
     } catch (err) {
-      console.error('Failed to load BIMI config:', err)
+      setLoadFailed(true)
     }
-  }, [])
+    setLoading(false)
+  }, [user, orgId])
 
   useEffect(() => {
     loadData()
-  }, [])
+  }, [loadData])
 
   const runWithStepUp = useCallback(async (
     label: string,
-    fn: (token: string) => Promise<{ success: boolean; error?: string }>
+    fn: (token: string) => Promise<{ ok: boolean; error?: string; refresh?: boolean }>
   ) => {
     const activeToken = stepUpToken || ""
     setBusy(true)
     try {
       const res = await fn(activeToken)
-      if (!res.success && res.error?.includes("MFA_STEP_UP_REQUIRED")) {
+      if (!res.ok && res.error?.includes("MFA_STEP_UP_REQUIRED")) {
         setMfaActionLabel(label)
         setPendingAction(() => async (freshToken: string) => {
           setBusy(true)
           try {
             setStepUpToken(freshToken)
             const retry = await fn(freshToken)
-            if (!retry.success) {
+            if (!retry.ok) {
               toast({ variant: "destructive", title: "Action Failed", description: retry.error })
             } else {
-              loadData()
+              if (retry.refresh !== false) await loadData()
             }
           } catch (retryErr: any) {
             toast({ variant: "destructive", title: "Action Failed", description: retryErr?.message })
@@ -152,17 +145,17 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
         setMfaPromptOpen(true)
         return
       }
-      if (!res.success) {
+      if (!res.ok) {
         toast({ variant: "destructive", title: "Action Failed", description: res.error })
         return
       }
-      loadData()
+      if (res.refresh !== false) await loadData()
     } catch (err: any) {
       toast({ variant: "destructive", title: "Action Failed", description: err?.message })
     } finally {
       setBusy(false)
     }
-  }, [])
+  }, [loadData, stepUpToken])
 
   // DKIM Actions
   const handleGenerateKey = async () => {
@@ -172,7 +165,7 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
       const res = await fetch(`/api/mail/v1/dkim/keys`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${await currentUser.getIdToken()}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orgId, action: 'generate' })
+        body: JSON.stringify({ orgId, action: 'generate', stepUpToken: token })
       })
       return res.json()
     })
@@ -186,19 +179,6 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
         method: 'POST',
         headers: { Authorization: `Bearer ${await currentUser.getIdToken()}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ orgId, action: 'activate', stepUpToken: token })
-      })
-      return res.json()
-    })
-  }
-
-  const handleRotateKey = async () => {
-    const currentUser = user
-    if (!currentUser) return
-    await runWithStepUp("Rotate DKIM Key", async (token) => {
-      const res = await fetch(`/api/mail/v1/dkim/keys`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${await currentUser.getIdToken()}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ orgId, action: 'rotate', stepUpToken: token })
       })
       return res.json()
     })
@@ -220,25 +200,28 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
 
   // BIMI Actions
   const handleValidateBimi = async () => {
-    const currentUser = user
-    if (!currentUser) return
-    const res = await fetch(`/api/mail/v1/bimi`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${await currentUser.getIdToken()}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orgId, action: 'validate', logoUrl: bimiLogoUrl, vmcUrl: bimiVmcUrl })
+    if (!user) return
+    await runWithStepUp("Validate BIMI", async token => {
+      const response = await fetch("/api/mail/v1/bimi", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${await user.getIdToken()}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ orgId, action: "validate", logoUrl: bimiLogoUrl, vmcUrl: bimiVmcUrl, stepUpToken: token }),
+      })
+      const result = await response.json()
+      if (result.ok) {
+        setBimiLogoValid(Boolean(result.data.logoValid))
+        setBimiVmcValid(Boolean(result.data.vmcValid))
+        setBimiDmarcEnforced(Boolean(result.data.dmarcEnforced))
+        toast({ title: "BIMI validation complete", description: result.data.logoValid ? "Logo passed the format check." : "Logo failed the format check." })
+      }
+      return { ...result, refresh: false }
     })
-    const data = await res.json()
-    if (data.ok) {
-      toast({ title: "Validation Complete", description: data.data.prerequisitesMet ? "All prerequisites met" : "Some prerequisites not met" })
-    } else {
-      toast({ variant: "destructive", title: "Validation Failed", description: data.error })
-    }
   }
 
   const handlePublishBimi = async () => {
     const currentUser = user
     if (!currentUser) return
-    await runWithStepUp("Publish BIMI Record", async (token) => {
+    await runWithStepUp("Save BIMI configuration", async (token) => {
       const res = await fetch(`/api/mail/v1/bimi`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${await currentUser.getIdToken()}`, 'Content-Type': 'application/json' },
@@ -262,174 +245,149 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
     })
   }
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text)
-    toast({ title: "Copied to clipboard" })
-  }
-
-  useEffect(() => {
-    loadData()
-  }, [])
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'active': return 'bg-emerald-100 text-emerald-800'
-      case 'staging': return 'bg-amber-100 text-amber-800'
-      case 'archived': return 'bg-slate-100 text-slate-600'
-      case 'staging': return 'bg-amber-100 text-amber-800'
-      default: return 'bg-slate-100 text-slate-600'
-    }
-  }
-
   const renderDkimTab = () => (
     <div className="space-y-4 pt-4">
-      <div className="rounded-xl border border-slate-200/80 bg-white shadow-none">
-        <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50/40 flex items-center justify-between gap-4">
+      <div className="rounded-xl border border-border bg-card shadow-none">
+        <div className="px-4 py-3 border-b border-border bg-muted/40 flex items-center justify-between gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A1 1 0 0111 5h3a1 1 0 011 1v3.5a2.5 2.5 0 01-4.9 0v-3.5a2.5 2.5 0 014.9 0v1.5" /></svg>
+            <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
               DKIM Key Management
             </h3>
-            <p className="text-xs text-slate-500">Manage DKIM signing keys and selectors. Dual-selector rotation ensures zero-downtime key changes.</p>
+            <p className="text-xs text-muted-foreground">Manage DKIM signing keys and selectors. Publish the staging selector in DNS before activating it.</p>
           </div>
         </div>
-        <div className="space-y-4 pt-4">
-          <div className="space-y-2 text-xs text-slate-600">
+        <div className="space-y-4 p-5">
+          <div className="space-y-2 text-xs text-muted-foreground">
             <div className="flex items-center justify-between">
               <span>Active Selector</span>
-              <span className="px-2 py-0.5 rounded text-xs font-mono bg-slate-100 text-slate-700">{dkimSelector}</span>
+              <span className="px-2 py-0.5 rounded text-xs font-mono bg-muted text-foreground">{dkimSelector}</span>
             </div>
             <div className="flex items-center justify-between">
               <span>Signing Mode</span>
-              <span className="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700 capitalize">{dkimMode}</span>
+              <span className="px-2 py-0.5 rounded text-xs bg-muted text-foreground capitalize">{dkimMode}</span>
             </div>
             <div className="flex items-center justify-between">
               <span>Public Key</span>
-              <span className="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">{dkimPublicKey ? "Configured" : "Not set"}</span>
+              <span className="px-2 py-0.5 rounded text-xs bg-muted text-foreground">{dkimPublicKey ? "Configured" : "Not set"}</span>
             </div>
             <div className="flex items-center justify-between">
               <span>Last Rotated</span>
-              <span className="text-slate-500">{dkimSelectorUpdatedAt ? new Date(dkimSelectorUpdatedAt).toLocaleDateString() : "Never"}</span>
+              <span className="text-muted-foreground">{dkimSelectorUpdatedAt ? new Date(dkimSelectorUpdatedAt).toLocaleDateString() : "Never"}</span>
             </div>
             <div className="flex items-center justify-between">
               <span>Staging Selector</span>
-              <span className="px-2 py-0.5 rounded text-xs capitalize bg-slate-100 text-slate-700">{stagingKeyStatus || 'none'}</span>
+              <span className="px-2 py-0.5 rounded text-xs capitalize bg-muted text-foreground">{stagingKeyStatus || 'none'}</span>
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap gap-2 pt-2 border-t border-border">
             <Button size="sm" onClick={handleGenerateKey} disabled={busy || stagingKeyStatus === 'staging'}>
-              <span className="w-3 h-3 mr-1">⚙</span>
-              Generate New Key (Staging)
+              Generate staging key
             </Button>
-            <Button size="sm" variant="outline" onClick={handleActivateKey} disabled={busy || stagingKeyStatus !== 'staging'}>
-              Activate Staging Key
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => {}} disabled={busy}>
-              Rotate (Generate + Activate)
+            <Button size="sm" variant="outline" onClick={() => { if (confirm("Activate this key after publishing its DNS record?")) void handleActivateKey() }} disabled={busy || stagingKeyStatus !== 'staging'}>
+              Activate staging key
             </Button>
           </div>
 
           {stagingKeyPublic && (
-            <div className="pt-2 border-t border-slate-100 space-y-2">
-              <p className="text-xs font-medium text-slate-700">Staging Public Key (publish this DNS record):</p>
+            <div className="pt-2 border-t border-border space-y-2">
+              <p className="text-xs font-medium text-foreground">Staging Public Key (publish this DNS record):</p>
               <div className="relative">
                 <textarea
                   readOnly
+                  aria-label="Staging DKIM TXT value"
                   value={`v=DKIM1; k=rsa; p=${stagingKeyPublic}`}
-                  className="w-full min-h-[60px] font-mono text-[10px] p-2 rounded border border-slate-200 bg-slate-50 text-[10px]"
+                  className="w-full min-h-[60px] font-mono text-xs p-2 rounded border border-slate-200 bg-muted text-xs"
                   rows={3}
                 />
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => navigator.clipboard.writeText(`v=DKIM1; k=rsa; p=${stagingKeyPublic}`).then(() => toast({ title: "Copied" }))}
-                  className="text-xs border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg px-3 py-1.5"
+                  onClick={() => navigator.clipboard.writeText(`v=DKIM1; k=rsa; p=${stagingKeyPublic}`).then(() => toast({ title: "Copied" }), () => toast({ variant: "destructive", title: "Could not copy DNS record" }))}
+                  className="text-xs border border-input text-foreground hover:bg-muted rounded-lg px-3 py-1.5"
                 >
                   Copy DNS Record
                 </Button>
-                <p className="text-[10px] text-slate-500">
-                  Record name: <code className="font-mono text-[10px]">{nextSelector}._domainkey.{domain}</code>
+                <p className="text-xs text-muted-foreground">
+                  Record name: <code className="font-mono text-xs">{nextSelector}._domainkey.{domain}</code>
                 </p>
               </div>
             </div>
-            )}
-          </div>
+          )}
         </div>
       </div>
-    )
+    </div>
+  )
 
   const renderMtaStsTab = () => (
     <div className="space-y-4">
-      <div className="rounded-xl border border-slate-200/80 bg-white shadow-none">
-        <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50/40 flex items-center justify-between gap-4">
+      <div className="rounded-xl border border-border bg-card shadow-none">
+        <div className="px-4 py-3 border-b border-border bg-muted/40 flex items-center justify-between gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.338 9-6.7 9-11.622 0-1.125-.208-2.167-.584-1.532" /></svg>
+            <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
               MTA-STS Policy
             </h3>
-            <p className="text-xs text-slate-500">Enforce strict TLS for inbound mail. Publish policy at mta-sts.{domain}/.well-known/mta-sts.txt</p>
+            <p className="text-xs text-muted-foreground">Enforce strict TLS for inbound mail. Publish policy at mta-sts.{domain}/.well-known/mta-sts.txt</p>
           </div>
         </div>
         <div className="space-y-4 p-4">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <label className="text-xs font-medium">Policy Mode</label>
-              <select
+              <label htmlFor={fieldId + "-mode"} className="text-xs font-medium">Policy Mode</label>
+              <select id={fieldId + "-mode"}
                 value={mtaStsMode}
                 onChange={(e) => setMtaStsMode(e.target.value as "testing" | "enforce")}
-                className="w-full h-8 text-sm border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+                className="w-full h-10 text-sm border border-input rounded-lg px-3 py-1.5 text-sm bg-card"
               >
                 <option value="testing">Testing (recommended for new domains)</option>
                 <option value="enforce">Enforce</option>
               </select>
             </div>
             <div className="space-y-2">
-              <label className="text-xs font-medium">Primary MX Host</label>
-              <input
+              <label htmlFor={fieldId + "-mx"} className="text-xs font-medium">Primary MX Host</label>
+              <input id={fieldId + "-mx"}
                 value={mtaStsMx}
                 onChange={(e) => setMtaStsMx(e.target.value)}
                 placeholder="mx.revlet.me"
-                className="w-full h-8 text-sm border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+                className="w-full h-10 text-sm border border-input rounded-lg px-3 py-1.5 text-sm bg-card"
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <label className="text-xs font-medium">Backup MX (optional)</label>
-              <input
+              <label htmlFor={fieldId + "-mx2"} className="text-xs font-medium">Backup MX (optional)</label>
+              <input id={fieldId + "-mx2"}
                 value={mtaStsMx2}
                 onChange={(e) => setMtaStsMx2(e.target.value)}
                 placeholder="mx2.revlet.me"
-                className="w-full h-8 text-sm border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+                className="w-full h-10 text-sm border border-input rounded-lg px-3 py-1.5 text-sm bg-card"
               />
             </div>
             <div className="space-y-2">
-              <label className="text-xs font-medium">Max Age (seconds)</label>
-              <input
+              <label htmlFor={fieldId + "-age"} className="text-xs font-medium">Max Age (seconds)</label>
+              <input id={fieldId + "-age"}
                 type="number"
                 value={mtaStsMaxAge}
                 onChange={(e) => setMtaStsMaxAge(Number(e.target.value))}
-                className="w-full h-8 text-sm border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+                className="w-full h-10 text-sm border border-input rounded-lg px-3 py-1.5 text-sm bg-card"
                 min="3600"
                 max="31557600"
               />
-              <p className="text-[10px] text-slate-500">Recommended: 86400 (1 day) for testing, 604800 (1 week) for enforce</p>
+              <p className="text-xs text-muted-foreground">Recommended: 86400 (1 day) for testing, 604800 (1 week) for enforce</p>
             </div>
           </div>
 
-          <div className="pt-2 border-t border-slate-100 space-y-2">
-            <div className="rounded-lg border border-slate-200/80 bg-white p-3 space-y-1.5 text-xs">
-              <p className="font-medium text-slate-700">Required DNS Records:</p>
-              <div className="font-mono text-[10px] text-slate-600 bg-slate-50 p-2 rounded space-y-1">
+          <div className="pt-2 border-t border-border space-y-2">
+            <div className="rounded-lg border border-border bg-card p-3 space-y-1.5 text-xs">
+              <p className="font-medium text-foreground">Required DNS Records:</p>
+              <div className="break-all font-mono text-xs text-muted-foreground bg-muted p-3 rounded space-y-1">
                 <div>_mta-sts.{domain} TXT &quot;v=STSv1; id=YYYYMMDDHHMMSS&quot;</div>
                 <div>_smtp._tls.{domain} TXT &quot;v=TLSRPTv1; rua=mailto:tls-rpt@revlet.me&quot;</div>
               </div>
-              <p className="text-[10px] text-slate-500">Publish these TXT records in Cloudflare DNS, then verify with curl.</p>
+              <p className="text-xs text-muted-foreground">Publish these TXT records in DNS and verify the hosted policy before enabling enforcement.</p>
             </div>
 
-            <Button onClick={handleSaveMtaSts} disabled={busy} className="w-full min-h-10 px-4 py-2 bg-primary hover:bg-primary/95 text-white text-sm font-medium rounded-lg">
-              <span className="w-3.5 h-3.5 mr-1.5">💾</span>
+            <Button onClick={handleSaveMtaSts} disabled={busy || !mtaStsMx.trim() || mtaStsMaxAge < 3600 || mtaStsMaxAge > 31557600 || !Number.isInteger(mtaStsMaxAge)}>
               Save MTA-STS Config
             </Button>
           </div>
@@ -440,55 +398,54 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
 
   const renderBimiTab = () => (
     <div className="space-y-4">
-      <div className="rounded-xl border border-slate-200/80 bg-white shadow-none">
-        <div className="px-4 py-3 border-b border-slate-200/80 bg-slate-50/40 flex items-center justify-between gap-4">
+      <div className="rounded-xl border border-border bg-card shadow-none">
+        <div className="px-4 py-3 border-b border-border bg-muted/40 flex items-center justify-between gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <svg className="w-4 h-4 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 14m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
+            <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
               BIMI (Brand Indicators for Message Identification)
             </h3>
-            <p className="text-xs text-slate-500">Display your brand logo in supported inboxes (Gmail, Apple Mail, Yahoo). Requires DMARC p=quarantine/reject and VMC for Gmail.</p>
+            <p className="text-xs text-muted-foreground">Display your brand logo in supported inboxes (Gmail, Apple Mail, Yahoo). Requires DMARC p=quarantine/reject and VMC for Gmail.</p>
           </div>
         </div>
         <div className="space-y-4 p-4">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-3">
               <div className="space-y-2">
-                <label className="text-xs font-medium">Logo URL (SVG Tiny PS, HTTPS)</label>
-                <input
+                <label htmlFor={fieldId + "-logo"} className="text-xs font-medium">Logo URL (SVG Tiny PS, HTTPS)</label>
+                <input id={fieldId + "-logo"}
                   value={bimiLogoUrl}
-                  onChange={(e) => setBimiLogoUrl(e.target.value)}
+                  onChange={e => { setBimiLogoUrl(e.target.value); setBimiLogoValid(false) }}
                   placeholder="https://example.com/bimi-logo.svg"
-                  className="w-full h-8 text-sm border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+                  className="w-full h-10 text-sm border border-input rounded-lg px-3 py-1.5 text-sm bg-card"
                 />
                 {bimiLogoValid && <span className="text-xs text-emerald-600">Valid SVG with &lt;title&gt;</span>}
               </div>
               <div className="space-y-2">
-                <label className="text-xs font-medium">VMC Certificate URL (optional for Yahoo, required for Gmail)</label>
-                <input
+                <label htmlFor={fieldId + "-vmc"} className="text-xs font-medium">VMC Certificate URL (optional for Yahoo, required for Gmail)</label>
+                <input id={fieldId + "-vmc"}
                   value={bimiVmcUrl}
-                  onChange={(e) => setBimiVmcUrl(e.target.value)}
+                  onChange={e => { setBimiVmcUrl(e.target.value); setBimiVmcValid(false) }}
                   placeholder="https://example.com/bimi-vmc.pem"
-                  className="w-full h-8 text-sm border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+                  className="w-full h-10 text-sm border border-input rounded-lg px-3 py-1.5 text-sm bg-card"
                 />
                 {bimiVmcValid && <span className="text-xs text-emerald-600">Valid PEM</span>}
               </div>
               <div className="space-y-2">
-                <label className="text-xs font-medium">DMARC Policy</label>
-                <select
+                <label htmlFor={fieldId + "-dmarc"} className="text-xs font-medium">DMARC Policy</label>
+                <select id={fieldId + "-dmarc"}
                   value={bimiDmarcEnforced ? "enforced" : "none"}
-                  onChange={(e) => setBimiDmarcEnforced(e.target.value === "enforced")}
-                  className="w-full h-8 text-sm border border-slate-300 rounded-lg px-3 py-1.5 text-sm bg-white"
+
+                  className="w-full h-10 text-sm border border-input rounded-lg px-3 py-1.5 text-sm bg-card"
                   disabled
                 >
                   <option value="enforced">Enforced (p=quarantine/reject, pct=100)</option>
-                  <option value="none">Not Enforced (p=none or missing)</option>
+                  <option value="none">Enforcement unverified</option>
                 </select>
-                <p className="text-[10px] text-slate-500">BIMI requires DMARC p=quarantine/reject with pct=100</p>
+                <p className="text-xs text-muted-foreground">BIMI requires DMARC p=quarantine/reject with pct=100</p>
               </div>
             </div>
             <div className="space-y-3 border-l-2 border-slate-200 pl-4">
-              <h4 className="text-xs font-medium text-slate-700">Prerequisites Check</h4>
+              <h4 className="text-xs font-medium text-foreground">Prerequisites Check</h4>
               <div className="space-y-1.5 text-xs">
                 <div className="flex items-center gap-2">
                   {bimiLogoValid ? (
@@ -513,27 +470,26 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
                   <span>DMARC enforced (p=quarantine/reject, pct=100)</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span>✓</span>
-                  <span>Logo hosted over HTTPS</span>
+                  <span>Logo URL must use HTTPS</span>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="pt-2 border-t border-slate-100 space-y-2">
+          <div className="pt-2 border-t border-border space-y-2">
             <div className="flex items-center gap-2">
-              <span className={`px-2 py-0.5 rounded text-xs ${bimiEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+              <span className={`px-2 py-0.5 rounded text-xs ${bimiEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-muted text-muted-foreground'}`}>
                 {bimiEnabled ? "Enabled" : "Disabled"}
               </span>
-              <span className="text-xs text-slate-500">BIMI Status</span>
+              <span className="text-xs text-muted-foreground">BIMI Status</span>
             </div>
 
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
                 onClick={handleValidateBimi}
-                disabled={busy || !bimiLogoUrl}
-                className="min-h-9 px-3 py-1.5 text-xs border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg"
+                disabled={busy || !bimiLogoUrl.startsWith("https://") || (!!bimiVmcUrl && !bimiVmcUrl.startsWith("https://"))}
+                className="min-h-9 px-3 py-1.5 text-xs border border-input text-foreground hover:bg-muted rounded-lg"
               >
                 Validate
               </Button>
@@ -541,10 +497,10 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
                 size="sm"
                 variant="outline"
                 onClick={handlePublishBimi}
-                disabled={busy || !bimiLogoValid}
-                className="min-h-9 px-3 py-1.5 text-xs border border-slate-300 text-slate-700 hover:bg-slate-50 rounded-lg"
+                disabled={busy || !bimiLogoValid || (!!bimiVmcUrl && !bimiVmcValid)}
+                className="min-h-9 px-3 py-1.5 text-xs border border-input text-foreground hover:bg-muted rounded-lg"
               >
-                Publish BIMI Record
+                Save BIMI configuration
               </Button>
               {bimiEnabled && (
                 <Button
@@ -559,8 +515,8 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
               )}
             </div>
 
-            <p className="text-[10px] text-slate-500">
-              DNS record: <code className="font-mono text-[10px]">default._bimi.{domain} TXT &quot;v=BIMI1; l=https://...; a=https://...&quot;</code>
+            <p className="text-xs text-muted-foreground">
+              DNS record: <code className="font-mono text-xs">default._bimi.{domain} TXT &quot;v=BIMI1; l=https://...; a=https://...&quot;</code>
             </p>
           </div>
         </div>
@@ -569,37 +525,37 @@ export function DkimMtaStsBimiControls({ orgId, domain, className }: DkimMtaStsB
     )
 
   return (
-    <div className={className}>
-      <div className="flex flex-wrap gap-1 rounded-xl border border-zinc-200 bg-zinc-50 p-1 mb-4">
-        <button
-          type="button"
-          aria-pressed={activeTab === "dkim"}
-          onClick={() => setActiveTab("dkim")}
-          className="min-h-11 text-sm"
-        >
-          DKIM Keys & Rotation
-        </button>
-        <button
-          type="button"
-          aria-pressed={activeTab === "mta-sts"}
-          onClick={() => setActiveTab("mta-sts")}
-          className="min-h-11 text-sm"
-        >
-          MTA-STS & TLS-RPT
-        </button>
-        <button
-          type="button"
-          aria-pressed={activeTab === "bimi"}
-          onClick={() => setActiveTab("bimi")}
-          className="min-h-11 text-sm"
-        >
-          BIMI
-        </button>
-      </div>
-
-      {activeTab === "dkim" && renderDkimTab()}
-      {activeTab === "mta-sts" && renderMtaStsTab()}
-      {activeTab === "bimi" && renderBimiTab()}
-    </div>
+    <section className={className} aria-label="Domain mail security">
+      <h3 className="mb-3 text-base font-semibold">Domain mail security</h3>
+      {loading ? <p role="status" className="text-sm text-muted-foreground">Loading domain configuration…</p> : loadFailed ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border p-5">
+          <p role="status" className="text-sm">Could not load domain configuration.</p>
+          <Button variant="outline" onClick={() => void loadData()}>Retry</Button>
+        </div>
+      ) : (
+        <Tabs value={activeTab} onValueChange={value => setActiveTab(value as typeof activeTab)}>
+          <TabsList className="h-auto min-h-10 flex-wrap justify-start">
+            <TabsTrigger value="dkim">DKIM</TabsTrigger>
+            <TabsTrigger value="mta-sts">MTA-STS</TabsTrigger>
+            <TabsTrigger value="bimi">BIMI</TabsTrigger>
+          </TabsList>
+          <TabsContent value="dkim">{renderDkimTab()}</TabsContent>
+          <TabsContent value="mta-sts">{renderMtaStsTab()}</TabsContent>
+          <TabsContent value="bimi">{renderBimiTab()}</TabsContent>
+        </Tabs>
+      )}
+      <StepUpMfaDialog
+        open={mfaPromptOpen}
+        onOpenChange={open => {
+          setMfaPromptOpen(open)
+          if (!open) setPendingAction(null)
+        }}
+        actionLabel={mfaActionLabel}
+        onVerified={async token => {
+          await pendingAction?.(token)
+          setPendingAction(null)
+        }}
+      />
+    </section>
   )
 }

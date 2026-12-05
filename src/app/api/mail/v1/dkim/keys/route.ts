@@ -33,11 +33,20 @@ export async function GET(req: NextRequest) {
 
     const orgData = orgSnap.data() || {};
 
+    const nextSelector = orgData.dkimSelector === 'revlet2' ? 'revlet1' : 'revlet2';
+    const candidate = await orgSnap.ref.collection('privateSecrets').doc(`dkim-${nextSelector}`).get();
+    const stagingKeyPublicKey = candidate.get('status') === 'staging'
+      ? candidate.get('publicKey')?.replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s/g, '') || null
+      : null;
+
     return NextResponse.json({
       ok: true,
       data: {
         dkimMode: orgData.mailDkimMode || 'easydkim',
         dkimSelector: orgData.dkimSelector || 'revlet1',
+        nextSelector,
+        stagingKeyPublicKey,
+        stagingKeyStatus: stagingKeyPublicKey ? 'staging' : 'none',
         availableSelectors: ['revlet1', 'revlet2'],
         hasPrivateKey: Boolean(orgData.mailDkimPrivateKey),
         publicKey: orgData.mailDkimPublicKey || null,

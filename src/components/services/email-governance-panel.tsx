@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
+import { getGovernanceSnapshot } from "@/app/actions/governance-widgets"
 import { useUser } from "@/firebase"
 import { toast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
@@ -86,6 +87,18 @@ interface EmailGovernancePanelProps {
 
 export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePanelProps) {
   const { user } = useUser()
+  const [snapshot, setSnapshot] = useState<{ orgId: string; data?: Awaited<ReturnType<typeof getGovernanceSnapshot>>; failed?: boolean }>()
+  const [snapshotRetry, setSnapshotRetry] = useState(0)
+  useEffect(() => {
+    if (!user) return
+    let cancelled = false
+    user.getIdToken().then(token => getGovernanceSnapshot(token, orgId)).then(
+      data => { if (!cancelled) setSnapshot({ orgId, data }) },
+      () => { if (!cancelled) setSnapshot({ orgId, failed: true }) },
+    )
+    return () => { cancelled = true }
+  }, [user, orgId, snapshotRetry])
+  const widgetData = snapshot?.orgId === orgId ? snapshot.data : undefined
   const [requestedSection, setActiveSection] = useState<"shared" | "quarantine" | "dlp" | "ediscovery" | "audit">(
     mode || "quarantine"
   )
@@ -1315,12 +1328,19 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
         </Card>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <MailHealthCard orgId={orgId} />
-        <QuarantineRetentionSelector orgId={orgId} domain={domain} />
-      </div>
-      <DmarcTlsrptSummary orgId={orgId} />
-      <DkimMtaStsBimiControls orgId={orgId} domain={domain} />
+      <MailHealthCard key={orgId} orgId={orgId} />
+      {widgetData ? (
+        <>
+          <QuarantineRetentionSelector key={orgId} orgId={orgId} days={widgetData.retention} canEdit={widgetData.canEdit} />
+          <DmarcTlsrptSummary data={widgetData} />
+          {widgetData.canEdit && <DkimMtaStsBimiControls key={orgId} orgId={orgId} domain={domain} />}
+        </>
+      ) : snapshot?.orgId === orgId && snapshot.failed ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border p-5" role="status">
+          <p className="text-sm">Could not load retention and reporting.</p>
+          <Button variant="outline" onClick={() => { setSnapshot(undefined); setSnapshotRetry(value => value + 1) }}>Retry</Button>
+        </div>
+      ) : <p role="status" className="text-sm text-muted-foreground">Loading retention and reporting…</p>}
 
       <StepUpMfaDialog
         open={mfaPromptOpen}

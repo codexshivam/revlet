@@ -1,96 +1,65 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useId, useState } from "react"
+import { saveQuarantineRetention } from "@/app/actions/governance-widgets"
 import { useUser } from "@/firebase"
-import { toast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Shield, Loader2, Save, AlertTriangle } from "lucide-react"
 
-interface QuarantineRetentionSelectorProps {
+export function QuarantineRetentionSelector({ orgId, days, canEdit }: {
   orgId: string
-  domain: string
-  currentRetentionDays?: number
-  className?: string
-}
-
-export function QuarantineRetentionSelector({ orgId, domain, currentRetentionDays = 90, className }: QuarantineRetentionSelectorProps) {
+  days: number
+  canEdit: boolean
+}) {
   const { user } = useUser()
-  const [retentionDays, setRetentionDays] = useState<number>(currentRetentionDays)
+  const id = useId()
+  const [saved, setSaved] = useState(days)
+  const [selected, setSelected] = useState(days)
   const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [message, setMessage] = useState("")
 
-  const saveRetention = useCallback(async () => {
-    if (!user) return
+  async function save() {
+    if (!user || saving || selected === saved) return
     setSaving(true)
+    setMessage("")
     try {
-      const idToken = await user.getIdToken()
-      const res = await fetch(`/api/mail/v1/organization/${orgId}`, {
-        method: 'PATCH',
-        headers: {
-          'Authorization': `Bearer ${idToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ mailQuarantineRetentionDays: retentionDays })
-      })
-      
-      const data = await res.json()
-      if (data.success) {
-        toast({ title: "Quarantine retention updated" })
-        setSaved(true)
-        setTimeout(() => setSaved(false), 3000)
-      } else {
-        toast({ variant: "destructive", title: "Failed", description: data.error })
-      }
-    } catch (err: any) {
-      toast({ variant: "destructive", title: "Failed", description: err.message })
+      const result = await saveQuarantineRetention(await user.getIdToken(), orgId, selected)
+      if (!result.success) throw new Error()
+      setSaved(selected)
+      setMessage("Retention saved.")
+    } catch {
+      setMessage("Could not save retention. Try again.")
     } finally {
       setSaving(false)
     }
-  }, [user, orgId, retentionDays])
+  }
 
   return (
-    <div className="rounded-xl border border-slate-200/80 bg-white p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-medium text-slate-900">Quarantine Retention</h3>
-          <p className="text-xs text-slate-500">
-            How long flagged messages stay in quarantine before auto-deletion.
-            Legal holds override this setting.
-          </p>
-        </div>
-        {saving && (
-          <span className="text-[10px] text-slate-500">Saving…</span>
+    <Card className="shadow-none">
+      <CardHeader className="p-5">
+        <CardTitle className="text-base">Quarantine retention</CardTitle>
+        <CardDescription>Sets the expiry period for newly quarantined messages. Legal holds take precedence.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 px-5 pb-5">
+        <p className="text-sm text-muted-foreground">Current policy <strong className="text-foreground">{saved} days</strong></p>
+        {canEdit && (
+          <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); void save() }}>
+            <div className="space-y-1">
+              <label htmlFor={id} className="block text-sm font-medium">Retention period</label>
+              <select id={id} value={selected} disabled={saving} onChange={event => { setSelected(Number(event.target.value)); setMessage("") }}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm">
+                {[...new Set([30, 60, 90, 180, days])].sort((a, b) => a - b).map(value => (
+                  <option key={value} value={value}>{value} days</option>
+                ))}
+              </select>
+            </div>
+            <Button type="submit" disabled={!user || saving || selected === saved || ![30, 60, 90, 180].includes(selected)}>
+              {saving ? "Saving…" : "Save policy"}
+            </Button>
+          </form>
         )}
-      </div>
-
-      <div className="flex items-center gap-3">
-        <Select value={String(retentionDays)} onValueChange={(v) => setRetentionDays(Number(v))} disabled={saving}>
-          <SelectTrigger className="w-36 min-h-10 text-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="30">30 days</SelectItem>
-            <SelectItem value="60">60 days</SelectItem>
-            <SelectItem value="90">90 days (default)</SelectItem>
-            <SelectItem value="180">180 days</SelectItem>
-          </SelectContent>
-        </Select>
-        <Button
-          size="sm"
-          disabled={saving}
-          onClick={saveRetention}
-          className="min-h-10 bg-primary hover:bg-primary/95 text-white text-sm font-medium px-4 py-2 rounded-lg"
-        >
-          Save
-        </Button>
-      </div>
-
-      <p className="text-[10px] text-slate-500">
-        Legal holds override this retention period. Messages under legal hold are never auto-deleted.
-      </p>
-    </div>
+        {message && <p role="status" className="text-sm">{message}</p>}
+      </CardContent>
+    </Card>
   )
 }

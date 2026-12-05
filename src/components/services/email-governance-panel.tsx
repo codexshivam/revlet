@@ -38,6 +38,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { StepUpMfaDialog } from "@/components/security/step-up-mfa-dialog"
+import { MailHealthCard } from "@/components/services/mail-health-card"
+import { DmarcTlsrptSummary } from "@/components/services/dmarc-tlsrpt-summary"
+import { DkimMtaStsBimiControls } from "@/components/services/dkim-mta-sts-bimi-controls"
+import { QuarantineRetentionSelector } from "@/components/services/quarantine-retention-selector"
 import {
   getGovernanceOverview,
   createLegalHold,
@@ -1310,6 +1314,13 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
           </CardContent>
         </Card>
       )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <MailHealthCard orgId={orgId} />
+        <QuarantineRetentionSelector orgId={orgId} domain={domain} />
+      </div>
+      <DmarcTlsrptSummary orgId={orgId} />
+      <DkimMtaStsBimiControls orgId={orgId} domain={domain} />
 
       <StepUpMfaDialog
         open={mfaPromptOpen}

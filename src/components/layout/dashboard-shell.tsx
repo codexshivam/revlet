@@ -1,5 +1,6 @@
 "use client"
 
+import { LegalLinks } from '@/components/privacy/legal-links'
 import * as React from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
@@ -306,6 +307,7 @@ function DashboardShellInner({
                 ) : (
                   children
                 )}
+                <LegalLinks />
               </div>
             </div>
           </main>

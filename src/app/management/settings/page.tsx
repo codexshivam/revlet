@@ -603,13 +603,13 @@ export default function SettingsPage() {
         <MfaEnrollmentCard />
 
         {/* 5. Data & Privacy (Personal Export & Erasure) */}
-        <Card className="rounded-xl border border-slate-200/80 shadow-none bg-white">
+        <Card id="privacy" className="rounded-xl border border-slate-200/80 shadow-none bg-white">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-headline font-semibold text-slate-900">
               Data &amp; Privacy
             </CardTitle>
             <CardDescription className="text-xs text-slate-500">
-              Download a machine-readable copy of your personal account data or permanently erase your account. Delete any organizations you own from Account Home first.
+              Download a machine-readable copy of your personal account data or permanently erase your account. Delete any organizations you own from Account Home first. Read our <a href="https://revlet.me/privacy/" target="_blank" rel="noopener noreferrer" className="underline hover:text-slate-900">Privacy Policy</a>, <a href="https://revlet.me/terms/" target="_blank" rel="noopener noreferrer" className="underline hover:text-slate-900">Terms</a> and <a href="https://revlet.me/cookies/" target="_blank" rel="noopener noreferrer" className="underline hover:text-slate-900">Cookie Policy</a>, or write to <a href="mailto:revlet@shivm.co" className="underline hover:text-slate-900">revlet@shivm.co</a> for other data requests.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

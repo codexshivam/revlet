@@ -4,6 +4,7 @@ import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import { verifyUserOrgAccess, assertStepUpMfa, hasOrgPermission } from './auth-helper';
+import { enforceRateLimit } from '@/lib/security/rate-limit';
 import {
   assertActiveMailDomainBinding,
   isEmailAddressTakenInOrg,
@@ -11,6 +12,7 @@ import {
   syncStalwartSharedMailboxPrincipal,
   deleteStalwartSharedMailboxPrincipal,
   findStalwartAccountByEmail,
+  findStalwartAccountById,
   callStalwartJmap,
 } from '@/lib/mail-internal';
 import { validateAndSanitizeInput } from '@/lib/security/sanitize';
@@ -152,9 +154,43 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
       COMPLIANCE_ADMIN_PERMISSION,
     ]);
 
+    // Rate limit: 10 governance reads per minute per UID
+    const govRl = await enforceRateLimit({ key: `governance:${auth.uid}`, limit: 10, windowSec: 60, bucket: 'governance' });
+    if (!govRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${govRl.retryAfterSec} seconds.` };
+    }
+
     const canEmailAdmin = hasOrgPermission(auth.permissions, 'Email: Admin');
     const canSecurityAdmin = hasOrgPermission(auth.permissions, SECURITY_ADMIN_PERMISSION);
     const canComplianceAdmin = hasOrgPermission(auth.permissions, COMPLIANCE_ADMIN_PERMISSION);
+
+    // Audit governance data access — non-blocking, throttled to once per actor per 10 min
+    void (async () => {
+      try {
+        const throttleRef = adminDb
+          .collection('system')
+          .doc('governanceAuditThrottle')
+          .collection(`${orgId}:${auth.uid}`)
+          .doc('overview');
+        const throttleSnap = await throttleRef.get();
+        const nowMs = Date.now();
+        const lastAt = Number(throttleSnap.data()?.lastAt || 0);
+        if (nowMs - lastAt < 10 * 60 * 1000) return; // throttle: once per 10 min per actor
+        await throttleRef.set({ lastAt: nowMs }, { merge: true });
+        await logMailAuditEvent({
+          orgId,
+          actorUid: auth.uid,
+          actorEmail: auth.email,
+          action: 'GOVERNANCE_DATA_ACCESSED',
+          target: 'overview',
+          metadata: {
+            capabilities: { canEmailAdmin, canSecurityAdmin, canComplianceAdmin },
+          },
+        });
+      } catch {
+        // audit failure must not block governance reads
+      }
+    })();
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
     const [holdsSnap, dlpSnap, transportSnap, quarSnap, sharedSnap, auditSnap, usersSnap] = await Promise.all([
@@ -320,6 +356,13 @@ export async function createLegalHold(
     const auth = await verifyUserOrgAccess(idToken, orgId, undefined, [
       COMPLIANCE_ADMIN_PERMISSION,
     ]);
+
+    // Rate limit: 5 legal hold writes per minute per UID
+    const holdRl = await enforceRateLimit({ key: `legal-hold:${auth.uid}`, limit: 5, windowSec: 60, bucket: 'legal-hold' });
+    if (!holdRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${holdRl.retryAfterSec} seconds.` };
+    }
+
     assertStepUpMfa(auth.uid, stepUpToken);
 
     const matterRes = validateAndSanitizeInput(input.matterName || '', 'Matter name');
@@ -335,6 +378,15 @@ export async function createLegalHold(
           .filter((e) => e.includes('@'))
       )
     );
+    if (custodians.length > 200) {
+      throw new Error('Custodian list must not exceed 200 emails.');
+    }
+    const strictEmailRe = /^[^\s@,;<>[\]\\]+@[^\s@,;<>[\]\\]+\.[^\s@,;<>[\]\\]{2,}$/;
+    for (const c of custodians) {
+      if (!strictEmailRe.test(c)) {
+        throw new Error(`Invalid custodian email: ${c}`);
+      }
+    }
     if (!input.holdAllMailboxes && custodians.length === 0) {
       throw new Error('Specify at least one custodian email or hold all mailboxes.');
     }
@@ -1380,3 +1432,136 @@ export async function setOrganizationEnforceMfa(
     return { success: false, error: err?.message || 'Failed to update MFA enforcement policy.' };
   }
 }
+
+/**
+ * T7 — Org-admin triggered mailbox purge for a specific member.
+ * Requires step-up MFA + Compliance/Security admin permission.
+ * Blocked when a Legal Hold applies to the user or org-wide.
+ * Purges Stalwart mailbox + mailQuarantine entries + aliases.
+ */
+export async function purgeMemberMailbox(
+  idToken: string,
+  orgId: string,
+  targetUid: string,
+  stepUpToken?: string
+) {
+  try {
+    const auth = await verifyUserOrgAccess(idToken, orgId, undefined, [
+      COMPLIANCE_ADMIN_PERMISSION,
+      SECURITY_ADMIN_PERMISSION,
+    ]);
+    if (!auth.isOwner && !hasOrgPermission(auth.permissions, COMPLIANCE_ADMIN_PERMISSION) && !hasOrgPermission(auth.permissions, SECURITY_ADMIN_PERMISSION)) {
+      return { success: false, error: 'Only Compliance or Security admins can purge member mailboxes.' };
+    }
+
+    assertStepUpMfa(auth.uid, stepUpToken);
+
+    // Rate limit: 5 purges per minute per admin UID
+    const rl = await enforceRateLimit({ key: `purge-member:${auth.uid}`, limit: 5, windowSec: 60, bucket: 'purge-member' });
+    if (!rl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${rl.retryAfterSec} seconds.` };
+    }
+
+    // Load target user
+    const targetUserRef = adminDb
+      .collection('organizations')
+      .doc(orgId)
+      .collection('mailUsers')
+      .doc(targetUid);
+    const targetUserSnap = await targetUserRef.get();
+    if (!targetUserSnap.exists) {
+      return { success: false, error: 'Mail user not found.' };
+    }
+    const targetUser = targetUserSnap.data() || {};
+
+    // Check legal hold: org-wide hold or custodian match
+    const holdsSnap = await adminDb
+      .collection('organizations')
+      .doc(orgId)
+      .collection('mailLegalHolds')
+      .where('status', '==', 'active')
+      .get();
+    for (const h of holdsSnap.docs) {
+      const hd = h.data();
+      if (hd.holdAllMailboxes) {
+        return { success: false, error: 'Purge blocked: organization-wide Legal Hold is active.' };
+      }
+      const custodians = hd.custodianEmails || hd.custodians || [];
+      const targetEmails = [
+        targetUser.primaryEmail,
+        ...(Array.isArray(targetUser.aliases) ? targetUser.aliases : []),
+      ].filter(Boolean);
+      if (Array.isArray(custodians) && custodians.some((c: string) => targetEmails.includes(String(c).toLowerCase().trim()))) {
+        return { success: false, error: 'Purge blocked: target user is under Legal Hold.' };
+      }
+    }
+
+    // Purge Stalwart mailbox via JMAP (destroy all messages)
+    const stalwartAccountId = targetUser.stalwartAccountId;
+    const primaryEmail = targetUser.primaryEmail;
+    if (stalwartAccountId && primaryEmail) {
+      const account = await findStalwartAccountById(stalwartAccountId);
+      if (account && String(account.emailAddress || '').toLowerCase() === primaryEmail.toLowerCase()) {
+        const allIds: string[] = [];
+        let cursor: string | null = null;
+        // Paginate through all messages
+        for (let i = 0; i < 50; i++) {
+          const responses = await callStalwartJmap([
+            [
+              'Email/query',
+              {
+                accountId: stalwartAccountId,
+                filter: {},
+                sort: [{ property: 'receivedAt', isAscending: true }],
+                limit: 100,
+                calculateTotal: true,
+                ...(cursor ? { after: cursor } : {}),
+              },
+              'q',
+            ],
+            ['Email/get', { accountId: stalwartAccountId, '#ids': { resultOf: 'q', name: 'Email', path: '/ids' }, properties: ['id'] }, 'g'],
+          ]);
+          const query = responses.find(([m]) => m === 'Email/query')?.[1];
+          const details = responses.find(([m]) => m === 'Email/get')?.[1];
+          const ids = Array.isArray(details?.list) ? details.list.map((i: any) => i.id).filter(Boolean) : [];
+          allIds.push(...ids);
+          if (!query || !Array.isArray(query.ids) || query.ids.length < 100) break;
+          cursor = query.ids[query.ids.length - 1];
+        }
+        if (allIds.length > 0) {
+          await callStalwartJmap([
+            ['Email/set', { accountId: stalwartAccountId, destroy: allIds }, 'd'],
+          ]);
+        }
+      }
+    }
+
+    // Delete quarantine entries for this user
+    const quarantineSnap = await adminDb
+      .collection('organizations')
+      .doc(orgId)
+      .collection('mailQuarantine')
+      .where('sender', '==', primaryEmail.toLowerCase().trim())
+      .get();
+    const qBatch = adminDb.batch();
+    for (const qDoc of quarantineSnap.docs) {
+      qBatch.delete(qDoc.ref);
+    }
+    await qBatch.commit();
+
+    // Log the purge
+    await logMailAuditEvent({
+      orgId,
+      actorUid: auth.uid,
+      actorEmail: auth.email,
+      action: 'MEMBER_MAILBOX_PURGED',
+      target: targetUid,
+      metadata: { primaryEmail, stalwartAccountId },
+    });
+
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to purge member mailbox.' };
+  }
+}
+

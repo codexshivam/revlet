@@ -7,6 +7,7 @@ import { adminAuth, adminDb } from '@/firebase/admin';
 import { ORG_ADMIN_PERMISSION, escapeEmailFieldKey } from '@/lib/team-permissions';
 import { callStalwartJmap, dispatchStalwartApi } from '@/lib/mail-internal';
 import { validateDomain } from '@/lib/domain-validation';
+import { TERMS_VERSION, PRIVACY_VERSION } from '@/lib/compliance';
 import {
   resolveOrganizationOwnerEmail,
   sendRevletAlertEmail,
@@ -34,6 +35,9 @@ export async function createOrganizationWorkspace(
     address?: string;
     phone?: string;
     description?: string;
+    legalAccepted?: boolean;
+    termsVersion?: string;
+    privacyVersion?: string;
   }
 ) {
   if (!idToken) return { success: false, error: 'Authentication required.' };
@@ -42,6 +46,11 @@ export async function createOrganizationWorkspace(
     const uid = decoded.uid;
     const ownerEmail = (decoded.email || '').toLowerCase().trim();
     const ownerName = (decoded.name || ownerEmail.split('@')[0] || 'Account Owner').trim();
+
+    // T2: Require explicit terms + age acceptance (contract basis, not consent)
+    if (!input.legalAccepted) {
+      return { success: false, error: 'You must accept the Terms of Service and Privacy Policy to continue.' };
+    }
 
     const cleanName = (input.name || '').trim().slice(0, 120);
     if (!cleanName || cleanName.length < 3) {
@@ -149,6 +158,21 @@ export async function createOrganizationWorkspace(
       updatedAt: FieldValue.serverTimestamp(),
     });
     await batch.commit();
+
+    // T2: Persist terms acceptance on the user doc (server-only field, clients cannot write it)
+    const userRef = adminDb.collection('users').doc(uid);
+    await userRef.set(
+      {
+        legal: {
+          termsVersion: input.termsVersion || TERMS_VERSION,
+          privacyVersion: input.privacyVersion || PRIVACY_VERSION,
+          acceptedAt: FieldValue.serverTimestamp(),
+          minAgeConfirmed: true,
+        },
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
 
     return {
       success: true,

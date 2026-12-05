@@ -16,6 +16,7 @@ import { TurnstileWidget } from "@/components/security/turnstile-widget"
 import { checkAndClaimInvitations } from "@/app/actions/team"
 import { createOrganizationWorkspace } from "@/app/actions/organization"
 import { validateDomain } from "@/lib/domain-validation"
+import { MIN_AGE, PRIVACY_VERSION, TERMS_VERSION } from "@/lib/compliance"
 
 export default function SignupPage() {
   const router = useRouter()
@@ -36,6 +37,8 @@ export default function SignupPage() {
     email: "",
     password: "",
   })
+
+  const [legalAccepted, setLegalAccepted] = useState(false)
 
   // Stored state for created auth credentials across steps
   const [createdUserData, setCreatedUserData] = useState<{
@@ -260,6 +263,9 @@ export default function SignupPage() {
         contactEmail: activeUser.email,
         contactPhone: orgFormData.phone.trim(),
         description: "",
+        legalAccepted: legalAccepted,
+        termsVersion: TERMS_VERSION,
+        privacyVersion: PRIVACY_VERSION,
       })
 
       if (!orgRes.success || !orgRes.data?.id) {
@@ -429,37 +435,50 @@ export default function SignupPage() {
                 onToken={setTurnstileToken}
               />
 
+              <div className="flex items-start gap-2 mt-3">
+                <input
+                  type="checkbox"
+                  id="legal-accept"
+                  checked={legalAccepted}
+                  onChange={(e) => setLegalAccepted(e.target.checked)}
+                  required
+                  className="mt-1 h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary"
+                />
+                <label
+                  htmlFor="legal-accept"
+                  className="text-xs text-slate-600 leading-relaxed cursor-pointer select-none"
+                >
+                  I am at least <strong>{MIN_AGE}</strong> years old and I agree to the{' '}
+                  <a
+                    href="https://revlet.me/terms/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary hover:underline font-medium"
+                  >
+                    Terms of Service (v{TERMS_VERSION})
+                  </a>{" "}
+                  and{' '}
+                  <a
+                    href="https://revlet.me/privacy/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary hover:underline font-medium"
+                  >
+                    Privacy Policy (v{PRIVACY_VERSION})
+                  </a>
+                  .
+                </label>
+              </div>
+
               <Button
                 type="submit"
                 className="w-full h-10 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg mt-2 shadow-none flex items-center justify-center gap-2"
-                disabled={isLoading}
+                disabled={isLoading || !legalAccepted}
               >
                 {isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {isLoading ? "Checking..." : "Continue to Organization Setup"}
               </Button>
             </form>
-
-            <p className="text-xs text-slate-400 text-center leading-relaxed pt-1">
-              By continuing, you agree to our{" "}
-              <a
-                href="https://revlet.me/terms/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-700 hover:underline"
-              >
-                Terms of Service
-              </a>{" "}
-              and{" "}
-              <a
-                href="https://revlet.me/privacy/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-700 hover:underline"
-              >
-                Privacy Policy
-              </a>
-              .
-            </p>
 
             <div className="pt-4 border-t border-slate-100 text-center text-xs text-slate-500">
               Already have an account?{" "}

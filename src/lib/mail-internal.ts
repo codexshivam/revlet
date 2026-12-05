@@ -1,9 +1,10 @@
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import {
   resolveOrganizationOwnerEmail,
   sendRevletAlertEmail,
 } from '@/lib/revlet-alerts';
+import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
 
 async function stalwartJsonRequest(
   urlStr: string,
@@ -48,19 +49,27 @@ export async function logMailAuditEvent(params: {
   metadata?: Record<string, unknown>;
 }) {
   try {
+    const data: Record<string, any> = {
+      actorUid: params.actorUid,
+      actorEmail: params.actorEmail || null,
+      action: params.action,
+      target: params.target,
+      metadata: params.metadata || {},
+      createdAt: new Date().toISOString(),
+      timestamp: FieldValue.serverTimestamp(),
+    };
+
+    // T8: Add TTL expiry for audit logs (dry-run-safe: only when retention is enabled)
+    if (isRetentionEnabled('mailAuditLogs')) {
+      const days = getRetentionDays('mailAuditLogs');
+      data.expireAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
+    }
+
     await adminDb
       .collection('organizations')
       .doc(params.orgId)
       .collection('mailAuditLogs')
-      .add({
-        actorUid: params.actorUid,
-        actorEmail: params.actorEmail || null,
-        action: params.action,
-        target: params.target,
-        metadata: params.metadata || {},
-        createdAt: new Date().toISOString(),
-        timestamp: FieldValue.serverTimestamp(),
-      });
+      .add(data);
   } catch (err) {
     console.warn('[Revlet Mail Audit] Non-fatal audit log write warning:', err);
   }

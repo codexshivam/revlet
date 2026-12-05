@@ -11,6 +11,7 @@ import {
   logEvent,
   setUserId,
   setUserProperties,
+  setAnalyticsCollectionEnabled as firebaseSetAnalyticsCollectionEnabled,
 } from 'firebase/analytics';
 import {
   Crashlytics,
@@ -35,6 +36,65 @@ let crashlyticsInstance: Crashlytics | null = null;
 let initPromise: Promise<TelemetryHandles> | null = null;
 let currentTelemetryUid: string | null = null;
 let flushListenersAttached = false;
+let telemetryConsented = false; // default off until consent given
+
+const TELEMETRY_CONSENT_KEY = 'revlet_cookie_preferences_v1';
+
+// Load persisted consent on module load (client-side only)
+if (typeof window !== 'undefined' && window.localStorage) {
+  telemetryConsented = readTelemetryConsent();
+}
+
+function readTelemetryConsent(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    const raw = window.localStorage.getItem(TELEMETRY_CONSENT_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && parsed.telemetry === true;
+  } catch {
+    return false;
+  }
+}
+
+function writeTelemetryConsent(enabled: boolean, policyVersion: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const payload = {
+      telemetry: enabled,
+      updatedAt: new Date().toISOString(),
+      policyVersion,
+    };
+    window.localStorage.setItem(TELEMETRY_CONSENT_KEY, JSON.stringify(payload));
+  } catch {
+    // Non-fatal: storage may be blocked
+  }
+}
+
+/**
+ * Returns whether the user has consented to telemetry (default off).
+ */
+export function hasTelemetryConsent(): boolean {
+  return telemetryConsented;
+}
+
+/**
+ * Sets telemetry consent and persists it. When disabled, Firebase Analytics
+ * collection is turned off so no data is sent to Google.
+ */
+export function setTelemetryConsent(enabled: boolean, policyVersion = COMPLIANCE_PRIVACY_VERSION): void {
+  telemetryConsented = enabled;
+  writeTelemetryConsent(enabled, policyVersion);
+  if (analyticsInstance) {
+    try {
+      firebaseSetAnalyticsCollectionEnabled(analyticsInstance, enabled);
+    } catch {
+      // Non-fatal
+    }
+  }
+}
+
+const COMPLIANCE_PRIVACY_VERSION = '2026-12-05';
 
 export interface CrashReportMeta {
   fatal?: boolean;
@@ -152,8 +212,8 @@ export async function initFirebaseTelemetry(app?: FirebaseApp): Promise<Telemetr
     // 1. Initialize Firebase Crashlytics (Web SDK — automatic unhandled error & breadcrumb capture)
     const crashlytics = getOrInitCrashlytics(targetApp);
 
-    // 2. Initialize Firebase Performance Monitoring
-    if (!performanceInstance) {
+    // 2. Initialize Firebase Performance Monitoring (only with consent)
+    if (!performanceInstance && telemetryConsented) {
       try {
         performanceInstance = getPerformance(targetApp);
       } catch {
@@ -162,13 +222,20 @@ export async function initFirebaseTelemetry(app?: FirebaseApp): Promise<Telemetr
     }
 
     // 3. Initialize Firebase Analytics with automatic page_view disabled so raw query/token URLs never leak
-    if (!analyticsInstance) {
+    // Only initialize when the user has consented to telemetry.
+    if (!analyticsInstance && telemetryConsented) {
       try {
         const supported = await isAnalyticsSupported();
         if (supported) {
           analyticsInstance = initializeAnalytics(targetApp, {
             config: { send_page_view: false },
           });
+          // Apply current consent state immediately
+          try {
+            firebaseSetAnalyticsCollectionEnabled(analyticsInstance, telemetryConsented);
+          } catch {
+            // Non-fatal
+          }
         }
       } catch {
         // Ignore if blocked by content blockers or unsupported browser
@@ -367,19 +434,23 @@ export function FirebaseTelemetryObserver({ app, auth }: { app: FirebaseApp; aut
     if (isSensitiveRoute(pathname)) return;
     let cancelled = false;
 
-    void initFirebaseTelemetry(app).then(({ analytics }) => {
-      if (cancelled || !analytics) return;
-      try {
-        const sanitizedLocation = `${window.location.origin}${safePath}`;
-        logEvent(analytics, 'page_view', {
-          page_path: safePath,
-          page_location: sanitizedLocation,
-          page_title: document.title,
-        });
-      } catch {
-        // Non-fatal
-      }
-    });
+    // Only init telemetry (Analytics/Performance) when the user has consented.
+    // Crashlytics is initialized eagerly regardless (error diagnostics are essential).
+    if (telemetryConsented) {
+      void initFirebaseTelemetry(app).then(({ analytics }) => {
+        if (cancelled || !analytics) return;
+        try {
+          const sanitizedLocation = `${window.location.origin}${safePath}`;
+          logEvent(analytics, 'page_view', {
+            page_path: safePath,
+            page_location: sanitizedLocation,
+            page_title: document.title,
+          });
+        } catch {
+          // Non-fatal
+        }
+      });
+    }
 
     return () => {
       cancelled = true;

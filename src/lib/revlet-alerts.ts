@@ -29,14 +29,24 @@ export async function callAwsSesV2Api(
   const region = (
     process.env.REVLET_AWS_REGION ||
     process.env.AWS_REGION ||
-    'ap-south-1'
+    ''
   ).trim();
+
+  if (!region) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Configuration Error: REVLET_AWS_REGION must be set in production.');
+    }
+    console.warn(
+      '[revlet-alerts] REVLET_AWS_REGION is not set; defaulting to ap-south-1 for dev only. Set REVLET_AWS_REGION in production.'
+    );
+  }
 
   if (!accessKeyId || !secretAccessKey) {
     return { ok: false, status: 0, data: null };
   }
 
-  const host = `email.${region}.amazonaws.com`;
+  const effectiveRegion = region || 'ap-south-1';
+  const host = `email.${effectiveRegion}.amazonaws.com`;
   const bodyStr = bodyObj ? JSON.stringify(bodyObj) : '';
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');

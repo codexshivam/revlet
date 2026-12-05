@@ -6,6 +6,7 @@ import { adminAuth, adminDb } from '@/firebase/admin';
 import { assertStepUpMfa } from './auth-helper';
 import { escapeEmailFieldKey } from '@/lib/team-permissions';
 import { getEnrolledFactorCounts } from '@/lib/mfa-store';
+import { sendRevletAlertEmail } from '@/lib/revlet-alerts';
 
 /**
  * Exports all personal account data held by Revlet for the signed-in user
@@ -179,12 +180,13 @@ export async function deletePersonalAccount(
     await adminAuth.revokeRefreshTokens(uid);
 
     const userRef = adminDb.collection('users').doc(uid);
-    const [memberOrgsSnap, teamSnap, privMfaSnap, passkeysSnap, challengesSnap] = await Promise.all([
+    const [memberOrgsSnap, teamSnap, privMfaSnap, passkeysSnap, challengesSnap, ticketsSnap] = await Promise.all([
       adminDb.collection('organizations').where('memberIds', 'array-contains', uid).get(),
       adminDb.collection('teamMembers').where('memberUid', '==', uid).get(),
       userRef.collection('privateMfa').get(),
       userRef.collection('mfaPasskeys').get(),
       userRef.collection('mfaChallenges').get(),
+      adminDb.collection('supportTickets').where('ownerId', '==', uid).get(),
     ]);
 
     const permKey = `memberPermissions.${escapeEmailFieldKey(email)}`;
@@ -207,6 +209,25 @@ export async function deletePersonalAccount(
     for (const d of [...privMfaSnap.docs, ...passkeysSnap.docs, ...challengesSnap.docs]) {
       ops.push((b) => b.delete(d.ref));
     }
+
+    // T4: Anonymize support tickets on erasure (keep ticket id/status/timestamps, redact PII)
+    let anonymizedTicketsCount = 0;
+    for (const ticketDoc of ticketsSnap.docs) {
+      ops.push((b) =>
+        b.update(ticketDoc.ref, {
+          ownerId: 'erased',
+          userEmail: FieldValue.delete(),
+          name: FieldValue.delete(),
+          description: FieldValue.delete(),
+          attachments: FieldValue.delete(),
+          subject: '[redacted]',
+          category: FieldValue.delete(),
+          anonymizedAt: new Date().toISOString(),
+          timestamp: FieldValue.serverTimestamp(),
+        })
+      );
+      anonymizedTicketsCount++;
+    }
     ops.push((b) => b.delete(userRef));
 
     for (let i = 0; i < ops.length; i += 400) {
@@ -221,12 +242,34 @@ export async function deletePersonalAccount(
       uidHash,
       removedMembershipsCount: memberOrgsSnap.size,
       removedTeamDocsCount: teamSnap.size,
+      anonymizedTicketsCount,
       erasedAt: new Date().toISOString(),
       timestamp: FieldValue.serverTimestamp(),
     });
 
     // Permanently delete Firebase Auth user
     await adminAuth.deleteUser(uid);
+
+    // T5: Erasure confirmation email — captured before Auth deletion, non-sensitive, non-fatal
+    void (async () => {
+      try {
+        await sendRevletAlertEmail({
+          to: email,
+          subject: '[Revlet] Your account erasure is complete',
+          title: 'Account Erasure Confirmed',
+          subtitle: 'Revlet Platform',
+          summaryLines: [
+            'Your personal account data has been erased from Revlet Platform.',
+          ],
+          details: [
+            { label: 'What was erased', value: 'Firebase Auth identity, profile, MFA factors, org memberships, and support ticket PII.' },
+            { label: 'Retained', value: 'Anonymized erasure receipt (no personal data) and org-owned data under your former organization’s retention policy.' },
+          ],
+        });
+      } catch {
+        // Non-fatal: erasure succeeds even if the confirmation email fails
+      }
+    })();
 
     return { success: true };
   } catch (err: any) {

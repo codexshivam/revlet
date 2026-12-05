@@ -8,7 +8,9 @@ import {
   ADMIN_ALL_PERMISSIONS,
   SERVICE_PERMISSION_OPTIONS,
 } from '@/lib/team-permissions';
+import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
 import { verifyStepUpToken } from '@/lib/mfa';
+import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { getEnrolledFactorCounts } from '@/lib/mfa-store';
 import { sendRevletAlertEmail } from '@/lib/revlet-alerts';
 import { assertStepUpMfa } from './auth-helper';
@@ -68,12 +70,17 @@ async function writeTeamAuditLog(
     const batch = adminDb.batch();
     for (const orgId of uniqueOrgIds) {
       const logRef = adminDb.collection('organizations').doc(orgId).collection('teamAuditLogs').doc();
-      batch.set(logRef, {
+      const logData: Record<string, any> = {
         ...entry,
         orgId,
         timestamp: FieldValue.serverTimestamp(),
         createdAt: new Date().toISOString(),
-      });
+      };
+      if (isRetentionEnabled('teamAuditLogs')) {
+        const days = getRetentionDays('teamAuditLogs');
+        logData.expireAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
+      }
+      batch.set(logRef, logData);
     }
     await batch.commit();
   } catch (err) {
@@ -249,6 +256,13 @@ export async function inviteTeamMember(
 ) {
   try {
     const caller = await verifyCaller(idToken);
+
+    // Rate limit: 5 invites per minute per UID
+    const inviteRl = await enforceRateLimit({ key: `invite:${caller.uid}`, limit: 5, windowSec: 60, bucket: 'invite' });
+    if (!inviteRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${inviteRl.retryAfterSec} seconds.` };
+    }
+
     const targetEmail = (params.email || '').toLowerCase().trim();
     const orgIds = Array.from(new Set((params.organizationIds || []).filter(Boolean)));
     const fallbackAccessMode: 'admin' | 'services' = params.accessMode === 'admin' ? 'admin' : 'services';
@@ -998,6 +1012,13 @@ export async function deleteTeamMember(idToken: string, memberId: string, stepUp
 export async function resendTeamInvitation(idToken: string, memberId: string) {
   try {
     const caller = await verifyCaller(idToken);
+
+    // Rate limit: 5 invite resends per minute per UID
+    const resendRl = await enforceRateLimit({ key: `invite-resend:${caller.uid}`, limit: 5, windowSec: 60, bucket: 'invite-resend' });
+    if (!resendRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${resendRl.retryAfterSec} seconds.` };
+    }
+
     const memberRef = adminDb.collection('teamMembers').doc(memberId);
     const memberSnap = await memberRef.get();
     if (!memberSnap.exists) {
@@ -1168,6 +1189,13 @@ export async function acceptInvitationByToken(
 ) {
   try {
     const caller = await verifyCaller(idToken);
+
+    // Rate limit: 10 invitation acceptances per minute per UID
+    const acceptRl = await enforceRateLimit({ key: `invite-accept:${caller.uid}`, limit: 10, windowSec: 60, bucket: 'invite-accept' });
+    if (!acceptRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${acceptRl.retryAfterSec} seconds.` };
+    }
+
     if (!caller.email || !caller.emailVerified) {
       return {
         success: false,

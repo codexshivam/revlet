@@ -204,7 +204,6 @@ export async function updateOrganizationWorkspace(
     contactPhone?: string;
     contactEmail?: string;
     description?: string;
-    mailQuarantineRetentionDays?: number;
   }
 ) {
   if (!idToken || !orgId) {
@@ -234,15 +233,9 @@ export async function updateOrganizationWorkspace(
       return { success: false, error: 'Contact phone number must be 7–20 digits.' };
     }
 
-    const quarantineRetentionDays = input.mailQuarantineRetentionDays;
-    const validQuarantineRetention = [30, 60, 90, 180];
-    if (quarantineRetentionDays !== undefined && !validQuarantineRetention.includes(quarantineRetentionDays)) {
-      return { success: false, error: 'Quarantine retention must be one of: 30, 60, 90, 180 days.' };
-    }
-
     const orgRef = adminDb.collection('organizations').doc(orgId);
     const batch = adminDb.batch();
-    const updateData: Record<string, any> = {
+    batch.update(orgRef, {
       name: cleanName,
       address: (input.address || '').trim().slice(0, 240),
       phone: (input.phone || '').trim().slice(0, 40),
@@ -252,17 +245,13 @@ export async function updateOrganizationWorkspace(
       contactEmail: cleanContactEmail,
       description: (input.description || '').trim().slice(0, 500),
       updatedAt: FieldValue.serverTimestamp(),
-    };
-    if (quarantineRetentionDays !== undefined) {
-      updateData.mailQuarantineRetentionDays = quarantineRetentionDays;
-    }
-    batch.update(orgRef, updateData);
+    });
     batch.set(orgRef.collection('teamAuditLogs').doc(), {
       action: 'org.update_metadata',
       orgId,
       actorUid: authResult.uid,
       actorEmail: authResult.email || '',
-      details: { name: cleanName, contactEmail: cleanContactEmail, currentEmail: cleanCurrentEmail, mailQuarantineRetentionDays: quarantineRetentionDays },
+      details: { name: cleanName, contactEmail: cleanContactEmail, currentEmail: cleanCurrentEmail },
       timestamp: FieldValue.serverTimestamp(),
       createdAt: new Date().toISOString(),
     });

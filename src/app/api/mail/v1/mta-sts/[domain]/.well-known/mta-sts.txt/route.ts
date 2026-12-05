@@ -7,9 +7,10 @@ export const dynamic = 'force-dynamic';
  * GET /api/mail/v1/mta-sts/[domain]/.well-known/mta-sts.txt
  * Serves MTA-STS policy for a domain
  */
-export async function GET(req: NextRequest, { params }: { params: { domain: string } }) {
+export async function GET(req: NextRequest, { params }: { params: Promise<{ domain: string }> }) {
   try {
-    const domain = params.domain?.toLowerCase().trim().replace(/\.$/, '');
+    const resolvedParams = await params;
+    const domain = resolvedParams.domain?.toLowerCase().trim().replace(/\.$/, '');
     if (!domain) {
       return NextResponse.json({ ok: false, error: 'Missing domain' }, { status: 400 });
     }

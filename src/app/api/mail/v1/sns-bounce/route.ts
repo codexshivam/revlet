@@ -7,12 +7,12 @@ import {
   sendRevletAlertEmail,
   sendRevletMailerDaemonEmail,
 } from '@/lib/revlet-alerts';
+import { cache } from '@/lib/cache/upstash';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const SAFE_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
-const snsCertCache = new Map<string, string>();
 
 const AWS_SNS_HOSTS = new Map<string, string>([
   ['sns.us-east-1.amazonaws.com', 'https://sns.us-east-1.amazonaws.com'],
@@ -113,7 +113,7 @@ async function verifyAwsSnsSignature(msg: Record<string, any>): Promise<boolean>
     return false;
   }
 
-  let pem = snsCertCache.get(safeCertUrl);
+  let pem = (await cache.get(`sns:cert:${safeCertUrl}`)) as string | null;
   if (!pem) {
     const certRes = await fetch(safeCertUrl, {
       method: 'GET',
@@ -124,8 +124,7 @@ async function verifyAwsSnsSignature(msg: Record<string, any>): Promise<boolean>
     if (!certRes.ok) return false;
     pem = await certRes.text();
     if (!pem.includes('BEGIN CERTIFICATE')) return false;
-    if (snsCertCache.size > 50) snsCertCache.clear();
-    snsCertCache.set(safeCertUrl, pem);
+    await cache.set(`sns:cert:${safeCertUrl}`, pem, { ex: 86400 }); // 24h TTL
   }
 
   const algorithm = sigVersion === '2' ? 'RSA-SHA256' : 'RSA-SHA1';

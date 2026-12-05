@@ -7,6 +7,13 @@
  * Authenticates callers via Firebase ID token and asserts organization tenancy.
  */
 
+export interface OrgDkimConfig {
+  mode: 'byodkim' | 'easydkim';
+  selector: string;
+  publicKey: string;
+  tokens: string[];
+}
+
 import { assertStepUpMfa, verifyUserOrgAccess } from './auth-helper';
 import { cfFetch } from './dns-client';
 import { adminDb } from '@/firebase/admin';

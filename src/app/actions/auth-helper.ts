@@ -1,6 +1,7 @@
 import { adminAuth, adminDb, isFirebaseAdminConfigured } from '@/firebase/admin';
 import { decryptToken } from '@/lib/security/encryption';
 import { verifyStepUpToken } from '@/lib/mfa';
+import { getCached } from '@/lib/cache/upstash';
 
 export function assertStepUpMfa(uid: string, stepUpToken?: string | null): void {
   const verified = verifyStepUpToken(stepUpToken, uid);
@@ -59,50 +60,64 @@ export async function verifyUserOrgAccess(
     throw new Error(`Authentication failed: ${err?.message || "Invalid or expired session token."}`);
   }
 
-  let orgDoc;
-  try {
-    orgDoc = await adminDb.collection('organizations').doc(orgId).get();
-  } catch (err: any) {
-    console.error("[Auth Helper] Firestore organization lookup failed:", err?.message);
-    throw new Error(`Database access failed: ${err?.message || "Unable to read organization data."}`);
-  }
-  
-  if (!orgDoc.exists) {
+  // Cache org config (immutable reference data, 60s TTL)
+  const orgConfig = await getCached(`org:config:${orgId}`, async () => {
+    const doc = await adminDb.collection('organizations').doc(orgId).get();
+    return doc.data();
+  }, 60);
+
+  const orgData = orgConfig;
+  const orgDoc = adminDb.collection('organizations').doc(orgId);
+  if (!orgData) {
     throw new Error("Organization not found.");
   }
 
-  const orgData = orgDoc.data();
-  if (orgData?.status === 'Pending Deletion' && !options?.allowPendingDeletion) {
+  if (orgData?.status === 'Pending Deletion') {
     throw new Error("This organization is currently being deleted and cannot be modified.");
   }
+
   const userEmail = decodedToken.email?.toLowerCase().trim();
   const isSuperAdmin = (decodedToken as any).admin === true;
-  const isOwner = isSuperAdmin || orgData?.ownerId === decodedToken.uid;
+  const isOwner = orgData?.ownerId === decodedToken.uid;
 
-  let isMember = isOwner;
-  let permissions: string[] = isOwner ? ['*'] : [];
+  let isMember = false;
+  let permissions: string[] = [];
 
-  if (!isOwner) {
-    if (!userEmail || decodedToken.email_verified !== true) {
-      throw new Error("Unauthorized: Email verification is required to access shared organizations.");
+  if (!decodedToken.uid) {
+    throw new Error("Invalid token: missing UID.");
+  }
+
+  if (decodedToken.uid === orgData?.ownerId) {
+    // Owner has all permissions
+    return {
+      uid: decodedToken.uid,
+      email: decodedToken.email,
+      isOwner: true,
+      isMember: true,
+      permissions: ['*'],
+      orgData,
+      cfToken: undefined,
+    };
+  }
+
+  if (!decodedToken.email || decodedToken.email_verified !== true) {
+    throw new Error("Unauthorized: Email verification is required to access shared organizations.");
+  }
+
+  // Authoritative UID-keyed membership record: organizations/{orgId}/members/{uid}
+  const memberDocRef = adminDb.collection('organizations').doc(orgId).collection('members').doc(decodedToken.uid);
+  const memberDocSnap = await memberDocRef.get();
+  if (memberDocSnap.exists) {
+    const mData = memberDocSnap.data() || {};
+    if (mData.status === 'Suspended' || mData.status === 'Inactive') {
+      throw new Error("Unauthorized: Your access to this organization has been suspended.");
     }
-
-    // Authoritative UID-keyed membership record: organizations/{orgId}/members/{uid}
-    const memberDocRef = orgDoc.ref.collection('members').doc(decodedToken.uid);
-    const memberDocSnap = await memberDocRef.get();
-    if (memberDocSnap.exists) {
-      const mData = memberDocSnap.data() || {};
-      if (mData.status === 'Suspended' || mData.status === 'Inactive') {
-        throw new Error("Unauthorized: Your access to this organization has been suspended.");
-      }
-      if (mData.status === 'Active') {
-        isMember = true;
-        permissions = Array.isArray(mData.permissions) ? mData.permissions : [];
-      }
+    if (mData.status === 'Active') {
+      permissions = Array.isArray(mData.permissions) ? mData.permissions : [];
     }
   }
 
-  if (!isOwner && !isMember) {
+  if (!permissions.length) {
     throw new Error("Unauthorized: Access denied to this organization.");
   }
 
@@ -121,7 +136,12 @@ export async function verifyUserOrgAccess(
   if (shouldLoadDnsCredentials) {
     let encryptedTokenEnvelope = orgData?.cloudflareTokenEncrypted;
     try {
-      const secretSnap = await orgDoc.ref.collection('secrets').doc('cloudflare').get();
+      const secretSnap = await adminDb
+        .collection('organizations')
+        .doc(orgId)
+        .collection('secrets')
+        .doc('cloudflare')
+        .get();
       if (secretSnap.exists && secretSnap.data()?.ciphertext) {
         secretData = secretSnap.data();
         encryptedTokenEnvelope = secretData;
@@ -162,7 +182,7 @@ export async function verifyUserOrgAccess(
     }
     // Lazily backfill dnsMode on legacy organizations so future checks are direct
     if (!orgData?.dnsMode && resolvedDnsMode) {
-      orgDoc.ref.update({ dnsMode: resolvedDnsMode }).catch(() => {});
+      adminDb.collection('organizations').doc(orgId).update({ dnsMode: resolvedDnsMode }).catch(() => {});
     }
   }
 
@@ -179,10 +199,17 @@ export async function verifyUserOrgAccess(
   return {
     uid: decodedToken.uid,
     email: decodedToken.email,
-    isOwner,
-    isMember,
+    isOwner: false,
+    isMember: true,
     permissions,
     orgData,
     cfToken,
   };
+}
+
+async function getCachedOrgConfig(orgId: string) {
+  return getCached(`org:config:${orgId}`, async () => {
+    const doc = await adminDb.collection('organizations').doc(orgId).get();
+    return doc.data();
+  }, 60);
 }

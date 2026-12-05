@@ -3,7 +3,7 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import { logMailAuditEvent } from '@/lib/mail-internal';
 import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
-import { enforceRateLimit } from '@/lib/security/rate-limit';
+import { enforceRateLimit } from '@/lib/security/rate-limit-upstash';
 import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';

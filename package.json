@@ -53,6 +53,7 @@
     "@revenuecat/purchases-js": "^1.79.0",
     "@types/mailparser": "^3.9.0",
     "@types/nodemailer": "^8.0.2",
+    "@upstash/redis": "^1.41.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.0.0",

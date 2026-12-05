@@ -326,7 +326,7 @@ export function EmailBillingPanel({
             <div>
               <span className="font-semibold">RevenueCat SDK key pending:</span> Add{' '}
               <code className="rounded bg-amber-100/80 px-1 py-0.5 font-mono text-[11px]">NEXT_PUBLIC_REVENUECAT_API_KEY</code>{' '}
-              (your Test Store <code className="font-mono text-[11px]">test_…</code> or Paddle Web key) in Vercel to activate live checkout buttons.
+              (your Test Store <code className="font-mono text-[11px]">test_…</code> or Paddle Web key) in your AWS Amplify environment variables to activate live checkout buttons.
             </div>
           </div>
         )}

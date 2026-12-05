@@ -130,3 +130,38 @@ This guide covers the **Do Now**, **Do Next**, and **BIMI Support** roadmap for 
      - One-click "Publish BIMI Record" to Cloudflare DNS.
 4. **Verify:**
    - `dig TXT default._bimi.<domain>` returns the valid `v=BIMI1; ...` record.
+
+---
+
+## Phase 4: Frontend UI Wiring (`revlet` Dashboard)
+
+The backend endpoints are live, but no frontend `.tsx` components are wired to them yet. Add the UI panels below under **Organization → Email / Governance** (follow `revlet-brand-voice` zero-chroma Sovereign Obsidian / Machined Titanium styling, and pass `Authorization: Bearer <idToken>` from Firebase Auth).
+
+### 1. Mail Health & Queue Dashboard Card
+- **Where:** `src/components/services/email-governance-panel.tsx` (or a new `src/components/services/mail-health-card.tsx` mounted in the Email Governance tab).
+- **API:** `GET /api/mail/v1/queue-health?orgId=<orgId>`
+- **Display:**
+  - `healthStatus` badge (`healthy` / `warning` / `critical`)
+  - 7-day Bounce Rate % (`bounceRate7d`) and Complaint Rate % (`complaintRate7d`)
+  - `stalwartQueue.total`, `stalwartQueue.deferred`, `stalwartQueue.oldestAgeMs`
+  - `warnings` and `critical` alert banners.
+
+### 2. Per-Org Quarantine Retention Selector
+- **Where:** Email Governance Settings (`src/components/services/email-governance-panel.tsx` or Org Settings).
+- **Action:** `updateOrganizationWorkspace(idToken, orgId, { ..., mailQuarantineRetentionDays })`
+- **Display:** Dropdown with `30`, `60`, `90` (default), `180` days.
+
+### 3. DMARC RUA & TLS-RPT Summary
+- **Where:** Domain DNS / Email Authentication tab.
+- **Data:** Read `organizations/{orgId}/dmarcReports` and `tlsRptReports` (or add a lightweight `GET` route / server action).
+- **Display:** Weekly pass/fail counts, top sending IPs, and TLS failure summary.
+
+### 4. MTA-STS, DKIM Rotation & BIMI Controls
+- **Where:** Domain Email Authentication tab (`src/components/services/`).
+- **APIs:**
+  - **MTA-STS:** `GET` / `POST /api/mail/v1/mta-sts/config` (show `policyUrl`, DNS records `_mta-sts` & `_smtp._tls`, mode toggle `testing` / `enforce`).
+  - **DKIM Rotation:** `GET` / `POST /api/mail/v1/dkim/keys` (`action: 'generate'` to create `revlet1`/`revlet2` staging key + show DNS TXT record; `action: 'activate'` with Step-Up MFA to switch).
+  - **BIMI:** `GET` / `POST /api/mail/v1/bimi/config` (inputs for `https://` SVG Tiny PS URL and optional VMC `.pem` URL; show DMARC `p=quarantine`/`p=reject` prerequisite status).
+
+### 5. Verify
+- Run `npm run typecheck && npm run lint` in `revlet/` after wiring the components, then test each panel in the browser against `localhost:9002`.

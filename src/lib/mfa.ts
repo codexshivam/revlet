@@ -87,23 +87,54 @@ export function buildOtpAuthUri(accountEmail: string, secret: string, issuer = '
   return `otpauth://totp/${label}?secret=${secret}&issuer=${iss}&algorithm=SHA1&digits=6&period=30`;
 }
 
-function getSigningKey(purpose: 'step_up' | 'mfa_session' | 'otp'): Buffer {
-  const secret = (
-    process.env.MFA_SIGNING_SECRET ||
-    process.env.TOKEN_ENCRYPTION_SECRET ||
-    process.env.REVLET_MAIL_INTERNAL_SECRET ||
-    process.env.FIREBASE_SERVICE_ACCOUNT_KEY ||
-    ''
-  ).trim();
-  if (!secret) {
-    throw new Error('Server signing secret is not configured for Step-Up MFA.');
+function getMfaSigningSecret(): string {
+  const secret = process.env.MFA_SIGNING_SECRET;
+  if (process.env.NODE_ENV === 'production') {
+    if (!secret || secret.trim().length < 32) {
+      throw new Error('Configuration Error: MFA_SIGNING_SECRET (>=32 bytes) must be set in production.');
+    }
+    return secret.trim();
   }
+  if (!secret) {
+    const fallback =
+      process.env.TOKEN_ENCRYPTION_SECRET ||
+      process.env.REVLET_MAIL_INTERNAL_SECRET ||
+      process.env.FIREBASE_SERVICE_ACCOUNT_KEY ||
+      '';
+    if (!fallback || !fallback.trim()) {
+      throw new Error('Server signing secret is not configured for Step-Up MFA.');
+    }
+    console.warn(
+      '[mfa] Dev fallback using non-dedicated secret as MFA signing key; set MFA_SIGNING_SECRET for production safety.'
+    );
+    return fallback.trim();
+  }
+  return secret.trim();
+}
+
+function getSigningKey(purpose: 'step_up' | 'mfa_session' | 'otp'): Buffer {
+  const secret = getMfaSigningSecret();
   const infoMap: Record<typeof purpose, string> = {
     step_up: 'revlet-mfa-key',
     mfa_session: 'revlet-mfa-session-key',
     otp: 'revlet-mfa-otp-key',
   };
-  return Buffer.from(crypto.hkdfSync('sha256', secret, 'revlet-stepup-salt', infoMap[purpose], 32));
+  return Buffer.from(
+    crypto.hkdfSync('sha256', secret, `revlet-mfa-salt:${purpose}`, infoMap[purpose], 32) as ArrayBuffer
+  );
+}
+
+function getLegacySigningKey(purpose: 'step_up' | 'mfa_session' | 'otp'): Buffer | null {
+  const secret = process.env.MFA_SIGNING_SECRET;
+  if (!secret || !secret.trim()) return null;
+  const infoMap: Record<typeof purpose, string> = {
+    step_up: 'revlet-mfa-key',
+    mfa_session: 'revlet-mfa-session-key',
+    otp: 'revlet-mfa-otp-key',
+  };
+  return Buffer.from(
+    crypto.hkdfSync('sha256', secret.trim(), 'revlet-stepup-salt', infoMap[purpose], 32) as ArrayBuffer
+  );
 }
 
 export interface StepUpTokenPayload {
@@ -147,13 +178,30 @@ function verifyTokenWithPurpose(
   if (!encoded || !providedSig) return null;
 
   try {
-    const expectedSig = crypto
+    // Dual-verify: try new per-purpose salt key first, then legacy static-salt key
+    let verified = false;
+    const expectedSigNew = crypto
       .createHmac('sha256', getSigningKey(expectedPurpose))
       .update(encoded)
       .digest('base64url');
     const a = Buffer.from(providedSig, 'utf8');
-    const b = Buffer.from(expectedSig, 'utf8');
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const bNew = Buffer.from(expectedSigNew, 'utf8');
+    if (a.length === bNew.length && crypto.timingSafeEqual(a, bNew)) {
+      verified = true;
+    } else {
+      const legacyKey = getLegacySigningKey(expectedPurpose);
+      if (legacyKey) {
+        const expectedSigLegacy = crypto
+          .createHmac('sha256', legacyKey)
+          .update(encoded)
+          .digest('base64url');
+        const bLegacy = Buffer.from(expectedSigLegacy, 'utf8');
+        if (a.length === bLegacy.length && crypto.timingSafeEqual(a, bLegacy)) {
+          verified = true;
+        }
+      }
+    }
+    if (!verified) return null;
 
     const decoded = JSON.parse(
       Buffer.from(encoded, 'base64url').toString('utf8')

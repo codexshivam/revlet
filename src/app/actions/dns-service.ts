@@ -10,6 +10,7 @@
 import { assertStepUpMfa, verifyUserOrgAccess } from './auth-helper';
 import { cfFetch } from './dns-client';
 import { adminDb } from '@/firebase/admin';
+import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { encryptToken } from '@/lib/security/encryption';
 import { FieldValue } from 'firebase-admin/firestore';
 
@@ -236,6 +237,13 @@ export async function createDNSRecord(idToken: string, orgId: string, zoneId: st
   if (!zoneId) return { success: false, error: 'No Zone ID provided' };
   try {
     const verified = await verifyUserOrgAccess(idToken, orgId, zoneId, ['DNS: Edit', 'DNS: Admin']);
+
+    // Rate limit: 30 DNS mutations per minute per UID
+    const dnsRl = await enforceRateLimit({ key: `dns:${verified.uid}`, limit: 30, windowSec: 60, bucket: 'dns' });
+    if (!dnsRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${dnsRl.retryAfterSec} seconds.` };
+    }
+
     const payload = validateAndNormalizeDnsRecord(record);
 
     const data = await cfFetch(`/zones/${zoneId}/dns_records`, {
@@ -277,6 +285,12 @@ export async function updateDNSRecord(
   if (!zoneId || !recordId) return { success: false, error: 'Missing Zone ID or Record ID' };
   try {
     const verified = await verifyUserOrgAccess(idToken, orgId, zoneId, ['DNS: Edit', 'DNS: Admin']);
+
+    // Rate limit: 30 DNS mutations per minute per UID
+    const dnsRl = await enforceRateLimit({ key: `dns:${verified.uid}`, limit: 30, windowSec: 60, bucket: 'dns' });
+    if (!dnsRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${dnsRl.retryAfterSec} seconds.` };
+    }
 
     // Stale-change drift guard: verify the live provider record still matches what the user reviewed
     if (expectedPrevious) {
@@ -325,6 +339,12 @@ export async function deleteDNSRecord(idToken: string, orgId: string, zoneId: st
   try {
     const verified = await verifyUserOrgAccess(idToken, orgId, zoneId, ['DNS: Edit', 'DNS: Admin']);
 
+    // Rate limit: 30 DNS mutations per minute per UID
+    const dnsRl = await enforceRateLimit({ key: `dns:${verified.uid}`, limit: 30, windowSec: 60, bucket: 'dns' });
+    if (!dnsRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${dnsRl.retryAfterSec} seconds.` };
+    }
+
     const data = await cfFetch(`/zones/${zoneId}/dns_records/${recordId}`, {
       method: 'DELETE',
     }, verified.cfToken);
@@ -356,6 +376,13 @@ export async function createZone(
     if (!verified.isOwner) {
       return { success: false, error: 'Only organization owners can provision managed DNS zones.' };
     }
+
+    // Rate limit: 5 zone operations per minute per UID
+    const zoneRl = await enforceRateLimit({ key: `zone:${verified.uid}`, limit: 5, windowSec: 60, bucket: 'zone' });
+    if (!zoneRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${zoneRl.retryAfterSec} seconds.` };
+    }
+
     assertStepUpMfa(verified.uid, stepUpToken);
 
     if (verified.orgData?.dnsMode === 'byot' || verified.orgData?.cloudflareTokenAudit?.zoneId) {
@@ -509,6 +536,13 @@ export async function verifyAndConnectCloudflareToken(
     if (!verified.isOwner) {
       return { success: false, error: 'Only organization owners can connect an edge API token.' };
     }
+
+    // Rate limit: 5 token connections per minute per UID
+    const cfRl = await enforceRateLimit({ key: `cloudflare-token:${verified.uid}`, limit: 5, windowSec: 60, bucket: 'cloudflare-token' });
+    if (!cfRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${cfRl.retryAfterSec} seconds.` };
+    }
+
     assertStepUpMfa(verified.uid, stepUpToken);
 
     const cleanToken = apiToken.trim();
@@ -664,6 +698,13 @@ export async function disconnectCloudflareToken(
     if (!verified.isOwner) {
       return { success: false, error: 'Only organization owners can disable DNS management.' };
     }
+
+    // Rate limit: 5 token disconnects per minute per UID
+    const dcRl = await enforceRateLimit({ key: `cloudflare-disconnect:${verified.uid}`, limit: 5, windowSec: 60, bucket: 'cloudflare-disconnect' });
+    if (!dcRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${dcRl.retryAfterSec} seconds.` };
+    }
+
     assertStepUpMfa(verified.uid, stepUpToken);
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
@@ -893,7 +934,7 @@ function recordSignature(r: any): string {
     const parsedPrio = parseInt(String(r.priority ?? 10), 10);
     prioNorm = String(Number.isNaN(parsedPrio) ? 10 : parsedPrio);
   }
-  return [
+  return JSON.stringify([
     String(r.type || '').toUpperCase(),
     String(r.name || '').toLowerCase(),
     String(r.content || ''),
@@ -901,7 +942,7 @@ function recordSignature(r: any): string {
     r.proxied ? '1' : '0',
     prioNorm,
     canonicalizeRecordData(r.data),
-  ].join('|');
+  ]);
 }
 
 /**
@@ -919,6 +960,13 @@ export async function rollbackZoneSnapshot(
   if (!zoneId || !snapshotId) return { success: false, error: 'Missing parameters' };
   try {
     const verified = await verifyUserOrgAccess(idToken, orgId, zoneId, ['DNS: Admin']);
+
+    // Rate limit: 5 rollback operations per minute per UID
+    const rbRl = await enforceRateLimit({ key: `dns-rollback:${verified.uid}`, limit: 5, windowSec: 60, bucket: 'dns-rollback' });
+    if (!rbRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${rbRl.retryAfterSec} seconds.` };
+    }
+
     assertStepUpMfa(verified.uid, stepUpToken);
 
     // 1. Fetch & validate snapshot (completeness + zone ownership)
@@ -1206,6 +1254,13 @@ export async function importZoneFileRecords(
   }
   try {
     const verified = await verifyUserOrgAccess(idToken, orgId, zoneId, ['DNS: Edit', 'DNS: Admin']);
+
+    // Rate limit: 5 zone imports per minute per UID
+    const importRl = await enforceRateLimit({ key: `dns-import:${verified.uid}`, limit: 5, windowSec: 60, bucket: 'dns-import' });
+    if (!importRl.allowed) {
+      return { success: false, error: `Rate limited. Retry after ${importRl.retryAfterSec} seconds.` };
+    }
+
     assertStepUpMfa(verified.uid, stepUpToken);
 
     const boundOrigin = (verified.orgData?.cloudflareZoneName || verified.orgData?.domain || '')

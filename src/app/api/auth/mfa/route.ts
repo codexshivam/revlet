@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/firebase/admin';
+import { enforceRateLimit } from '@/lib/security/rate-limit';
 import {
   buildOtpAuthUri,
   createMfaSessionToken,
@@ -214,6 +215,16 @@ export async function POST(req: NextRequest) {
     const decoded = await authenticateBearer(req);
     const uid = decoded.uid;
     const email = (decoded.email || '').toLowerCase();
+
+    // Rate limit: 10 MFA requests per minute per UID
+    const rl = await enforceRateLimit({ key: `mfa:${uid}`, limit: 10, windowSec: 60, bucket: 'mfa' });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { ok: false, error: 'Rate limited', retryAfterSec: rl.retryAfterSec },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSec) } }
+      );
+    }
+
     const userRef = adminDb.collection('users').doc(uid);
     const privRef = getPrivateMfaRef(uid);
     const body = await req.json().catch(() => ({}));

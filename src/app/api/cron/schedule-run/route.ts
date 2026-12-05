@@ -8,12 +8,8 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 function isAuthorizedCronRequest(request: NextRequest): boolean {
-  const allowedSecrets = [
-    (process.env.CRON_SECRET || '').trim(),
-    (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim(),
-    (process.env.MAIL_INTERNAL_API_SECRET || '').trim(),
-  ].filter(Boolean);
-  if (allowedSecrets.length === 0) return false;
+  const expected = (process.env.CRON_SECRET || '').trim();
+  if (!expected) return false;
 
   const authHeader = request.headers.get('authorization');
   const token = authHeader?.startsWith('Bearer ')
@@ -22,18 +18,10 @@ function isAuthorizedCronRequest(request: NextRequest): boolean {
 
   if (!token) return false;
 
+  const a = Buffer.from(expected, 'utf8');
   const b = Buffer.from(token, 'utf8');
-  for (const sec of allowedSecrets) {
-    try {
-      const a = Buffer.from(sec, 'utf8');
-      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
-        return true;
-      }
-    } catch {
-      // Continue checking next secret
-    }
-  }
-  return false;
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 /**
@@ -154,14 +142,14 @@ async function executeScheduledRun(request: NextRequest) {
   }
 
   const webmailUrl = (process.env.NEXT_PUBLIC_WEBMAIL_URL || 'https://mail.revlet.me').replace(/\/$/, '');
-  const cronSecret = (process.env.CRON_SECRET || process.env.MAIL_INTERNAL_API_SECRET || '').trim();
+  const cronSecret = (process.env.CRON_SECRET || '').trim();
 
   // 4. Dispatch due Scheduled Send messages via RevletMail (runs independently of any open browser)
   try {
     const schedRes = await fetch(`${webmailUrl}/api/cron/dispatch-scheduled`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${cronSecret || (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim()}`,
+        Authorization: `Bearer ${cronSecret}`,
       },
       signal: AbortSignal.timeout(15000),
     });

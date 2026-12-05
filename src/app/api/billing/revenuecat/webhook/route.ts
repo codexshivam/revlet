@@ -1,10 +1,12 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
+import { Timestamp } from 'firebase-admin/firestore';
 import {
   resolvePlanFromEntitlements,
   REVLET_MAIL_PLANS,
 } from '@/lib/revenuecat-plans';
+import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
 
 function verifyWebhookAuth(req: NextRequest): boolean {
   const expected = (process.env.REVENUECAT_WEBHOOK_AUTH_KEY || '').trim();
@@ -95,6 +97,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
+  // M4: require JSON content type
+  const contentType = req.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    return NextResponse.json({ ok: false, error: 'Unsupported media type' }, { status: 415 });
+  }
+
   try {
     const payload = await req.json();
     const event = payload?.event;
@@ -114,7 +122,7 @@ export async function POST(req: NextRequest) {
     const eventEnv = String(event.environment || 'PRODUCTION').toUpperCase();
     const isTestStoreConfigured = (process.env.NEXT_PUBLIC_REVENUECAT_API_KEY || '').trim().startsWith('test_');
     const isProductionRuntime =
-      process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
+      process.env.NODE_ENV === 'production';
     if (
       eventEnv === 'SANDBOX' &&
       isProductionRuntime &&
@@ -133,7 +141,13 @@ export async function POST(req: NextRequest) {
     const eventTimestampMs =
       typeof event.event_timestamp_ms === 'number' && Number.isFinite(event.event_timestamp_ms)
         ? event.event_timestamp_ms
-        : Date.now();
+        : 0;
+
+    // Reject absurd future timestamps (> now + 5 min) — RevenueCat retries for days,
+    // so no 5-minute lookback window on old events (they are handled by idempotency + stale check).
+    if (eventTimestampMs > Date.now() + 5 * 60 * 1000) {
+      return NextResponse.json({ ok: false, error: 'Event timestamp too far in future' }, { status: 400 });
+    }
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
     const orgSnap = await orgRef.get();
@@ -203,6 +217,11 @@ export async function POST(req: NextRequest) {
           eventType,
           eventTimestampMs,
           processedAt: new Date().toISOString(),
+          ...(isRetentionEnabled('billingProcessedEvents') && {
+            expireAt: Timestamp.fromMillis(
+              Date.now() + getRetentionDays('billingProcessedEvents') * 24 * 60 * 60 * 1000
+            ),
+          }),
         });
       }
 

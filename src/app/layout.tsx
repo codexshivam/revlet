@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import { headers } from 'next/headers';
 import { Inter, Space_Grotesk } from 'next/font/google';
 import './globals.css';
 import { FirebaseClientProvider } from '@/firebase/client-provider';
@@ -16,6 +17,7 @@ import {
   SITE_DESCRIPTION,
   PAGE_SEO,
 } from '@/lib/seo';
+import { TelemetryConsentInitializer } from '@/components/privacy/telemetry-consent-initializer';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -266,15 +268,18 @@ const siteSchema = {
   ],
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const headersList = await headers();
+  const cspNonce = headersList.get('x-csp-nonce') || undefined;
+
   return (
     <html lang="en" className={`${inter.variable} ${spaceGrotesk.variable}`}>
       <head>
-        <JsonLd data={siteSchema} />
+        <JsonLd data={siteSchema} nonce={cspNonce} />
       </head>
       <body className="font-body antialiased">
         <DevToolsGuard />
@@ -283,6 +288,7 @@ export default function RootLayout({
         <FirebaseClientProvider>
           <PersistentWorkspaceFrame>{children}</PersistentWorkspaceFrame>
           <Toaster />
+          <TelemetryConsentInitializer />
         </FirebaseClientProvider>
       </body>
     </html>

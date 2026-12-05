@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
     const publicKey = (process.env.NEXT_PUBLIC_REVENUECAT_API_KEY || '').trim();
     const isTestStore = publicKey.startsWith('test_');
     const isProductionRuntime =
-      process.env.NODE_ENV === 'production' || process.env.VERCEL_ENV === 'production';
+      process.env.NODE_ENV === 'production';
 
     let activeEntitlements: string[] = [];
     let productId: string | null = null;

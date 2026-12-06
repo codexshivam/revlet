@@ -1,5 +1,6 @@
+import { createSesSubmissionMarker, MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
 import sanitizeHtml from 'sanitize-html';
-import { createHash, createHmac } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { simpleParser, type ParsedMail, type AddressObject } from 'mailparser';
 import MailComposer from 'nodemailer/lib/mail-composer';
@@ -73,9 +74,9 @@ export async function POST(req: Request) {
         return reject(550, '5.7.1', 'Unauthorized sender');
     }
     const recipients = envelope.to.map((v: {address: string}) => v.address);
-    if (!recipients.length || recipients.length > 100) return reject(550, '5.5.3', 'Invalid recipient count');
+    if (!recipients.length || recipients.length > MAX_SES_RECIPIENTS) return reject(550, '5.5.3', 'Invalid recipient count');
     const headers: [string,string][] = message.headers;
-    if (headers.some(([name]) => name.toLowerCase() === 'x-revlet-submission'))
+    if (headers.some(([name]) => name.toLowerCase() === 'x-revlet-submission' || name.toLowerCase().startsWith('x-ses-')))
       return reject(550, '5.7.1', 'Reserved submission header');
     const raw = headers.map(([name,value]) => name + ':' + value.trimEnd()).join('\r\n') + '\r\n\r\n' + message.contents;
     if (Buffer.byteLength(raw) > smtpMessageLimit) return reject(552, '5.3.4', 'Message exceeds external submission size limit');
@@ -120,8 +121,7 @@ export async function POST(req: Request) {
       if (reservation.submissionRecord?.providerConfirmed) return Response.json({ action: 'discard' });
       return reject(451,'4.3.0','Previous submission awaits provider confirmation');
     }
-    const mac = createHmac('sha256', secret).update('ses:' + org.id + ':' + submissionId).digest('hex');
-    modifications.push({ type: 'addHeader', name: 'X-Revlet-Submission', value: submissionId + '.' + mac });
+    modifications.push({ type: 'addHeader', name: 'X-Revlet-Submission', value: createSesSubmissionMarker(org.id, submissionId, secret) });
     return Response.json({ action: 'accept', modifications });
   } catch { return unavailable(); }
 }

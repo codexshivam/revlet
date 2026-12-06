@@ -200,7 +200,7 @@ export async function POST(req: NextRequest) {
   const body = await req.json();
   if (typeof body.orgId !== 'string' || typeof body.email !== 'string' ||
       typeof body.writer !== 'string' || !/^[a-f0-9-]{36}$/.test(body.writer) ||
-      !['acquire', 'release'].includes(body.action)) return NextResponse.json({ ok: false }, { status: 400 });
+      !['acquire', 'release', 'resolve'].includes(body.action)) return NextResponse.json({ ok: false }, { status: 400 });
   if (body.action === 'acquire') {
     const input = body.input || {};
     const incomingRules = input.rules ?? input.sieveRules;
@@ -212,8 +212,16 @@ export async function POST(req: NextRequest) {
   const resolved = await resolveOrgAndVerifyUser(body.orgId, body.email);
   if ('error' in resolved) return NextResponse.json({ ok: false }, { status: resolved.status });
   const ref = resolved.orgDoc.ref.collection('mailSettingsWriters').doc(resolved.mailboxId);
-  const ok = await adminDb.runTransaction(async tx => {
+  const outcome = await adminDb.runTransaction(async tx => {
     const current = (await tx.get(ref)).data();
+    if (body.action === 'resolve') {
+      const receipt = await tx.get(resolved.orgDoc.ref.collection('mailSettingsCommits').doc(body.writer));
+      if (receipt.exists && receipt.get('mailboxId') === resolved.mailboxId) return 'committed';
+      if (!current || current.writer !== body.writer || current.expiresAt.toMillis() <= Date.now()) return 'unknown';
+      // Fence a still-running PUT before allowing its caller to restore the Sieve script.
+      tx.update(ref, { cancelled: true, expiresAt: new Date(Date.now() + 120_000) });
+      return 'cancelled';
+    }
     if (body.action === 'release') {
       if (current?.writer === body.writer) tx.delete(ref);
       return true;
@@ -222,7 +230,7 @@ export async function POST(req: NextRequest) {
     tx.set(ref, { writer: body.writer, expiresAt: new Date(Date.now() + 120_000) });
     return true;
   });
-  return NextResponse.json({ ok }, { status: ok ? 200 : 409 });
+  return NextResponse.json({ ok: Boolean(outcome), outcome }, { status: outcome ? 200 : 409 });
 }
 
 export async function PUT(req: NextRequest) {
@@ -371,14 +379,16 @@ export async function PUT(req: NextRequest) {
     const leaseRef = resolved.orgDoc.ref.collection('mailSettingsWriters').doc(resolved.mailboxId);
     const lease = await leaseRef.get();
     if (body.writer || (lease.exists && lease.get('expiresAt').toMillis() > Date.now())) {
-      if (!lease.exists || lease.get('writer') !== body.writer || lease.get('expiresAt').toMillis() <= Date.now())
+      if (!lease.exists || lease.get('writer') !== body.writer || lease.get('cancelled') ||
+          lease.get('expiresAt').toMillis() <= Date.now())
         return NextResponse.json({ ok: false, error: 'Settings are being updated.' }, { status: 409 });
       batch.delete(leaseRef, { lastUpdateTime: lease.updateTime! });
+      batch.create(resolved.orgDoc.ref.collection('mailSettingsCommits').doc(body.writer), {
+        mailboxId: resolved.mailboxId, expiresAt: new Date(Date.now() + 86_400_000),
+      });
     }
     await batch.commit();
-
-    const savedSnap = await docRef.get();
-    const saved = savedSnap.data() || {};
+    const saved = { ...existing, ...updatePayload };
 
     return NextResponse.json({
       ok: true,

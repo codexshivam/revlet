@@ -21,6 +21,10 @@ export function LegalLinks({ className = '' }: { className?: string }) {
         Terms of Service
       </a>
       <span aria-hidden className="text-slate-200">/</span>
+      <a href={`${POLICY_BASE}/refund/`} target="_blank" rel="noopener noreferrer" className={linkClass}>
+        Refund Policy
+      </a>
+      <span aria-hidden className="text-slate-200">/</span>
       <a href={`${POLICY_BASE}/cookies/`} target="_blank" rel="noopener noreferrer" className={linkClass}>
         Cookie Policy
       </a>

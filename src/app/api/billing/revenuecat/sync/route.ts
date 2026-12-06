@@ -63,6 +63,7 @@ export async function POST(req: NextRequest) {
             Accept: 'application/json',
           },
           cache: 'no-store',
+          signal: AbortSignal.timeout(8000),
         }
       );
 

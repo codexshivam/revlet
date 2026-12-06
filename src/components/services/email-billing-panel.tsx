@@ -141,29 +141,41 @@ export function EmailBillingPanel({
   const monthlyPct = Math.min(100, Math.round((monthlySent / Math.max(1, monthlyLimit)) * 100));
   const dailyPct = Math.min(100, Math.round((dailySent / Math.max(1, dailyLimit)) * 100));
 
-  const getPackageFor = (tier: 'pro' | 'max', billingInterval: RevletBillingInterval) => {
+  const isIndiaLocale = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+      const lang = (navigator.language || '').toLowerCase();
+      return tz === 'Asia/Kolkata' || tz === 'Asia/Calcutta' || lang.endsWith('-in');
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const getPackageFor = (tier: 'pro', billingInterval: RevletBillingInterval) => {
     const key =
-      tier === 'pro'
-        ? billingInterval === 'annual'
-          ? REVENUECAT_PACKAGES.pro_annual
-          : REVENUECAT_PACKAGES.pro_monthly
-        : billingInterval === 'annual'
-        ? REVENUECAT_PACKAGES.max_annual
-        : REVENUECAT_PACKAGES.max_monthly;
+      billingInterval === 'annual'
+        ? REVENUECAT_PACKAGES.pro_annual
+        : REVENUECAT_PACKAGES.pro_monthly;
     return snapshot?.packagesById?.[key] || null;
   };
 
-  const formatDisplayPrice = (tier: 'pro' | 'max') => {
+  const formatDisplayPrice = (tier: 'pro') => {
     const pkg = getPackageFor(tier, interval);
     const liveFormatted = pkg?.webBillingProduct?.currentPrice?.formattedPrice;
     if (liveFormatted) return liveFormatted;
     const spec = REVLET_MAIL_PLANS[tier];
+    if (isIndiaLocale) {
+      return interval === 'annual'
+        ? `₹${spec.annualPriceInr.toLocaleString('en-IN')}`
+        : `₹${spec.monthlyPriceInr.toLocaleString('en-IN')}`;
+    }
     return interval === 'annual'
-      ? `$${spec.annualPriceUsd.toFixed(2)}`
-      : `$${spec.monthlyPriceUsd.toFixed(2)}`;
+      ? `$${spec.annualPriceUsd}`
+      : `$${spec.monthlyPriceUsd}`;
   };
 
-  const handleUpgrade = async (tier: 'pro' | 'max') => {
+  const handleUpgrade = async (tier: 'pro') => {
     if (!canManage) {
       toast({
         title: 'Permission required',
@@ -297,7 +309,7 @@ export function EmailBillingPanel({
             <p className="text-[11px] text-zinc-600">
               {activePlan.overagePer1kUsd !== null
                 ? `Overages enabled at $${activePlan.overagePer1kUsd.toFixed(2)} per 1,000 extra emails.`
-                : 'Upgrade to Pro or Max to unlock 25k–100k monthly volume and $0.20/1k overages.'}
+                : 'Upgrade to Paid to unlock 25,000 monthly sends, $0.20/1k overages, unlimited aliases, and legal tools.'}
             </p>
           </div>
 
@@ -386,11 +398,10 @@ export function EmailBillingPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {(['free', 'pro', 'max'] as const).map((tierKey) => {
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {(['free', 'pro'] as const).map((tierKey) => {
             const plan = REVLET_MAIL_PLANS[tierKey];
             const isCurrent = effectiveTier === tierKey;
-            const isMax = tierKey === 'max';
             const isPaid = tierKey !== 'free';
             const isPurchasing = purchasingTier === tierKey;
 
@@ -399,7 +410,7 @@ export function EmailBillingPanel({
                 key={tierKey}
                 className={cn(
                   'flex flex-col rounded-xl border bg-white p-5 transition-shadow',
-                  isMax
+                  isPaid
                     ? 'border-zinc-950 shadow-sm ring-1 ring-zinc-950/10'
                     : 'border-slate-200/90'
                 )}
@@ -424,7 +435,7 @@ export function EmailBillingPanel({
                 <div className="mt-4 pb-4 border-b border-zinc-200">
                   <div className="flex items-baseline gap-1.5">
                     <span className="font-headline text-3xl font-bold tracking-tight text-zinc-950">
-                      {isPaid ? formatDisplayPrice(tierKey) : '$0.00'}
+                      {isPaid ? formatDisplayPrice(tierKey) : isIndiaLocale ? '₹0' : '$0'}
                     </span>
                     <span className="text-xs font-medium text-zinc-500">
                       {!isPaid ? '/ month' : interval === 'annual' ? '/ year' : '/ month'}
@@ -434,8 +445,12 @@ export function EmailBillingPanel({
                     {!isPaid
                       ? 'Free forever — no credit card required'
                       : interval === 'annual'
-                      ? `$${plan.annualMonthlyEquivalentUsd.toFixed(2)}/mo equivalent · 2 months free`
-                      : 'Billed monthly · cancel anytime'}
+                      ? isIndiaLocale
+                        ? '₹2,250/mo equivalent · 2 months free ($290 USD)'
+                        : `$${plan.annualMonthlyEquivalentUsd.toFixed(2)}/mo equivalent · 2 months free (₹27,000 INR)`
+                      : isIndiaLocale
+                      ? 'Billed monthly · $29 USD / month'
+                      : 'Billed monthly · ₹2,700 INR / month'}
                   </p>
                 </div>
 
@@ -469,12 +484,7 @@ export function EmailBillingPanel({
                       type="button"
                       disabled={isCurrent || Boolean(purchasingTier) || !canManage}
                       onClick={() => void handleUpgrade(tierKey)}
-                      className={cn(
-                        'w-full h-9 text-xs font-semibold',
-                        isMax
-                          ? 'bg-zinc-950 text-white hover:bg-zinc-800'
-                          : 'bg-zinc-900 text-white hover:bg-zinc-800'
-                      )}
+                      className="w-full h-9 text-xs font-semibold bg-zinc-950 text-white hover:bg-zinc-800"
                     >
                       {isPurchasing ? (
                         <>
@@ -483,8 +493,6 @@ export function EmailBillingPanel({
                         </>
                       ) : isCurrent ? (
                         'Current Plan'
-                      ) : effectiveTier === 'max' && tierKey === 'pro' ? (
-                        'Included in Max'
                       ) : (
                         `Upgrade to ${plan.name}`
                       )}
@@ -515,9 +523,8 @@ export function EmailBillingPanel({
             <thead>
               <tr className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                 <th className="px-5 py-2.5">Capability</th>
-                <th className="px-4 py-2.5">Free Forever</th>
-                <th className="px-4 py-2.5">Pro ($14.99/mo)</th>
-                <th className="px-4 py-2.5 text-zinc-950">Max ($34.99/mo)</th>
+                <th className="px-4 py-2.5">Free</th>
+                <th className="px-4 py-2.5 text-zinc-950">Paid ($29/mo · ₹2,700/mo)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200/80">
@@ -525,12 +532,34 @@ export function EmailBillingPanel({
                 <tr key={row.label} className="hover:bg-zinc-50/70">
                   <td className="px-5 py-2.5 font-semibold text-zinc-900">{row.label}</td>
                   <td className="px-4 py-2.5 text-zinc-600">{row.free}</td>
-                  <td className="px-4 py-2.5 font-medium text-zinc-800">{row.pro}</td>
-                  <td className="px-4 py-2.5 font-semibold text-zinc-950">{row.max}</td>
+                  <td className="px-4 py-2.5 font-semibold text-zinc-950">{row.paid}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/80 bg-zinc-50/70 px-5 py-3 text-[11px] text-zinc-500">
+          <span>
+            Paid subscriptions are processed securely by Paddle via RevenueCat. Cancel anytime.
+          </span>
+          <div className="flex items-center gap-3 font-medium">
+            <a
+              href="https://revlet.me/refund/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-zinc-700 underline underline-offset-2 hover:text-zinc-950"
+            >
+              Refund Policy
+            </a>
+            <a
+              href="https://revlet.me/terms/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-zinc-700 underline underline-offset-2 hover:text-zinc-950"
+            >
+              Terms of Service
+            </a>
+          </div>
         </div>
       </div>
     </div>

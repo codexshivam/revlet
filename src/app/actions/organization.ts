@@ -3,6 +3,7 @@
 import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { assertStepUpMfa, verifyUserOrgAccess } from './auth-helper';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { ORG_ADMIN_PERMISSION, escapeEmailFieldKey } from '@/lib/team-permissions';
 import { callStalwartJmap, dispatchStalwartApi } from '@/lib/mail-internal';
@@ -256,6 +257,7 @@ export async function updateOrganizationWorkspace(
       createdAt: new Date().toISOString(),
     });
     await batch.commit();
+    await invalidateOrgCache(orgId);
 
     return { success: true };
   } catch (error: any) {

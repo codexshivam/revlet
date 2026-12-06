@@ -19,6 +19,15 @@ export function hashKey(key: string): string {
   return crypto.createHash('sha256').update(key).digest('hex').slice(0, 32);
 }
 
+export async function invalidateOrgCache(orgId: string): Promise<void> {
+  if (!orgId || !process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) return;
+  try {
+    await cache.del(`org:doc:${orgId}`);
+  } catch {
+    // Non-fatal cache invalidation error
+  }
+}
+
 export async function getCached<T>(key: string, fetcher: () => Promise<T>, ttl: number): Promise<T> {
   if (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) {
     return fetcher();

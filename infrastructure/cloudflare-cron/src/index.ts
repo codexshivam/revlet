@@ -1,5 +1,3 @@
-import { handleMailTransfer } from './mail-transfer';
-
 export interface Env {
   CRON_SECRET: string;
   APP_URL: string;
@@ -9,8 +7,7 @@ export interface Env {
   STALWART_ADMIN_TOKEN?: string;
   BACKUP_BUCKET: R2Bucket;
   BACKUP_UPLOAD_SECRET?: string;
-  REVLET_MAIL_TRANSFER_SECRET?: string;
-  UPLOAD_TICKETS: R2Bucket;
+  BACKUP_RESTORE_SECRET?: string;
   INBOUND_PROBE_ACCOUNT_ID?: string;
   INBOUND_PROBE_SUBJECT?: string;
 }
@@ -159,6 +156,34 @@ async function isAuthorized(request: Request, env: Env): Promise<boolean> {
   return timingSafeSecretEqual(token, env.CRON_SECRET);
 }
 
+const backupName = /^stalwart-[a-zA-Z0-9._-]{8,150}\.tar\.gz\.enc$/;
+const checksumPattern = /^[0-9a-f]{64}$/;
+
+async function checkBackupHealth(bucket: R2Bucket) {
+  let cursor: string | undefined;
+  let latestUpload = 0;
+  do {
+    const page = await bucket.list({ prefix: 'stalwart/', cursor, limit: 1000 });
+    for (const item of page.objects) {
+      const uploadedAt = item.uploaded.getTime();
+      if (item.size === 0 || uploadedAt <= latestUpload || !backupName.test(item.key.slice('stalwart/'.length))) continue;
+      const archive = await bucket.head(item.key);
+      if (checksumPattern.test(archive?.customMetadata?.sha256 || '')) latestUpload = uploadedAt;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  const proof = await bucket.head('restore-verification/latest');
+  const original = proof?.customMetadata?.archive ? await bucket.head(proof.customMetadata.archive) : null;
+  const latestRestore = original && original.customMetadata?.sha256 === proof?.customMetadata?.sha256
+    ? proof?.uploaded.getTime() || 0 : 0;
+  return {
+    uploadFresh: latestUpload > Date.now() - 36 * 3_600_000,
+    restoreRecentlyVerified: latestRestore > Date.now() - 28 * 86_400_000,
+    latestUploadAt: latestUpload ? new Date(latestUpload).toISOString() : null,
+    latestRestoreAt: latestRestore ? new Date(latestRestore).toISOString() : null,
+  };
+}
+
 export default {
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
     const cron = event.cron;
@@ -203,7 +228,12 @@ export default {
         console.log(`[revlet-purge-expired] status=${res.status}`);
         if (!res.ok) throw new Error(`revlet-purge-expired failed with HTTP ${res.status}`);
       } else if (cron === '*/15 * * * *') {
-        const health = await checkStalwartHealthAndQueue(env);
+        const [health, backup] = await Promise.all([
+          checkStalwartHealthAndQueue(env), checkBackupHealth(env.BACKUP_BUCKET),
+        ]);
+        if (!backup.uploadFresh || !backup.restoreRecentlyVerified) {
+          console.error('[ALERT] Mail backup or restore verification overdue:', JSON.stringify(backup));
+        }
         console.log(`[stalwart-monitor] ok=${health.ok} queued=${health.queuedCount} stuck=${health.stuckCount}`);
         if (!health.ok) {
           console.error('[ALERT] Stalwart health/queue issue detected:', JSON.stringify({ checkedAt: health.checkedAt, healthzStatus: health.healthzStatus, queueVerified: health.queueVerified, inboundProbe: health.inboundProbe, queuedCount: health.queuedCount, stuckCount: health.stuckCount }));
@@ -226,7 +256,11 @@ export default {
 
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === '/mail-transfer') return handleMailTransfer(request, env);
+    if (url.pathname === '/mail-transfer') {
+      return Response.json({ ok: false, error: 'Download through RevletMail.' }, {
+        status: 410, headers: { 'Cache-Control': 'no-store' },
+      });
+    }
     const authHeader = {
       Authorization: `Bearer ${env.CRON_SECRET}`,
       'Content-Type': 'application/json',
@@ -248,9 +282,12 @@ export default {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      const report = await checkStalwartHealthAndQueue(env);
-      return new Response(JSON.stringify(report, null, 2), {
-        status: report.ok ? 200 : 503,
+      const [report, backup] = await Promise.all([
+        checkStalwartHealthAndQueue(env), checkBackupHealth(env.BACKUP_BUCKET),
+      ]);
+      const ok = report.ok && backup.uploadFresh && backup.restoreRecentlyVerified;
+      return new Response(JSON.stringify({ ...report, ok, backup }, null, 2), {
+        status: ok ? 200 : 503,
         headers: { 'Content-Type': 'application/json' },
       });
     }
@@ -263,9 +300,9 @@ export default {
       }
       const name = url.searchParams.get('name') || '';
       const sha256 = request.headers.get('x-revlet-sha256')?.toLowerCase() || '';
-      if (!/^stalwart-[a-zA-Z0-9._-]{8,150}\.tar\.gz\.enc$/.test(name) ||
-          !/^[0-9a-f]{64}$/.test(sha256) || !request.body) {
-        return Response.json({ ok: false, error: 'Provide a unique backup name, body, and SHA-256 checksum.' }, { status: 400 });
+      const contentLength = request.headers.get('content-length');
+      if (!backupName.test(name) || !checksumPattern.test(sha256) || !request.body || contentLength === '0') {
+        return Response.json({ ok: false, error: 'Provide a unique backup name, non-empty body, and SHA-256 checksum.' }, { status: 400 });
       }
       const key = `stalwart/${name}`;
       try {
@@ -278,10 +315,40 @@ export default {
         if (!stored) {
           return Response.json({ ok: false, error: 'A backup with that name already exists.' }, { status: 409 });
         }
+        if (stored.size === 0) {
+          await env.BACKUP_BUCKET.delete(key);
+          return Response.json({ ok: false, error: 'Empty backup archives are rejected.' }, { status: 400 });
+        }
         return Response.json({ ok: true, key, sizeBytes: stored.size, sha256 }, { status: 201 });
       } catch {
         return Response.json({ ok: false, error: 'Backup checksum or storage validation failed.' }, { status: 422 });
       }
+    }
+
+    // Called by an isolated restore runner after checking the restored data.
+    if (url.pathname === '/backup/verify-restore' && request.method === 'POST') {
+      const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
+      if (!env.BACKUP_RESTORE_SECRET || env.BACKUP_RESTORE_SECRET === env.BACKUP_UPLOAD_SECRET
+        || env.BACKUP_RESTORE_SECRET === env.CRON_SECRET
+        || !(await timingSafeSecretEqual(token, env.BACKUP_RESTORE_SECRET))) {
+        return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+      }
+      const result = await request.json<{ name?: string; sha256?: string; metadataRestored?: boolean; attachmentRead?: boolean }>()
+        .catch(() => null);
+      if (!result || typeof result.name !== 'string' || !backupName.test(result.name)
+        || typeof result.sha256 !== 'string' || !checksumPattern.test(result.sha256)
+        || result.metadataRestored !== true || result.attachmentRead !== true) {
+        return Response.json({ ok: false, error: 'A successful restore and the source checksum are required.' }, { status: 400 });
+      }
+      const archive = `stalwart/${result.name}`;
+      const stored = await env.BACKUP_BUCKET.head(archive);
+      if (!stored || stored.size === 0 || stored.customMetadata?.sha256 !== result.sha256) {
+        return Response.json({ ok: false, error: 'Backup archive or checksum could not be verified.' }, { status: 409 });
+      }
+      await env.BACKUP_BUCKET.put('restore-verification/latest', '', {
+        customMetadata: { archive, sha256: result.sha256 },
+      });
+      return Response.json({ ok: true });
     }
 
     // 3. List R2 Backups (authenticated)

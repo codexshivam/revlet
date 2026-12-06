@@ -92,6 +92,17 @@ export function setTelemetryConsent(enabled: boolean, policyVersion = COMPLIANCE
       // Non-fatal
     }
   }
+  if (performanceInstance) {
+    try {
+      performanceInstance.dataCollectionEnabled = enabled;
+    } catch {
+      // Non-fatal
+    }
+  }
+  if (enabled && (!analyticsInstance || !performanceInstance)) {
+    initPromise = null;
+    void initFirebaseTelemetry();
+  }
 }
 
 const COMPLIANCE_PRIVACY_VERSION = '2026-12-05';
@@ -146,7 +157,7 @@ function getOrInitCrashlytics(app?: FirebaseApp): Crashlytics | null {
   try {
     crashlyticsInstance = getCrashlytics(targetApp, {
       appVersion: process.env.NEXT_PUBLIC_APP_VERSION || '0.1.0',
-      captureUnhandledErrors: true,
+      captureUnhandledErrors: telemetryConsented,
       features: [breadcrumbs()],
       customAttributes: {
         app: 'app.revlet.me',

@@ -6,6 +6,7 @@ import dns from 'dns/promises';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { assertStepUpMfa, hasOrgPermission, verifyUserOrgAccess } from './auth-helper';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { listDNSRecords, createDNSRecord, deleteDNSRecord } from './dns-service';
 import { validateAndSanitizeInput, stripScripts } from '@/lib/security/sanitize';
 import { hashMailPasswordAsync } from '@/lib/security/mail-crypto';
@@ -928,6 +929,7 @@ export async function activateMailService(idToken: string, orgId: string) {
     });
     const deviceJob = enqueueDeviceSync(lifecycleBatch, orgId);
     await lifecycleBatch.commit();
+    await invalidateOrgCache(orgId);
     await processDeviceSync(deviceJob).catch(() => console.warn('Mailbox synchronization queued'));
 
     await logMailAuditEvent({
@@ -1014,6 +1016,7 @@ export async function deactivateMailService(idToken: string, orgId: string, step
     });
     const deviceJob = enqueueDeviceSync(lifecycleBatch, orgId);
     await lifecycleBatch.commit();
+    await invalidateOrgCache(orgId);
     await processDeviceSync(deviceJob).catch(() => console.warn('Mailbox synchronization queued'));
 
     await logMailAuditEvent({
@@ -1168,6 +1171,7 @@ export async function updateMailCatchAll(
           mailCatchAllSyncStatus: 'active', updatedAt: FieldValue.serverTimestamp(),
         });
       });
+      await invalidateOrgCache(orgId);
     } catch (error) {
       if ((await orgRef.get()).data()?.mailCatchAllRoutingAttempt === routingAttempt) {
         if (attemptedAddition && nextTargetData) await routeMailbox(nextTargetData, false).catch(() => null);
@@ -2045,6 +2049,13 @@ export async function deleteMailUserAccount(idToken: string, orgId: string, user
     const nowMs = Date.now();
     const deletedAt = new Date(nowMs).toISOString();
     const recoverableUntil = new Date(nowMs + FOURTEEN_DAYS_MS).toISOString();
+    if (userData.status === 'deleted') {
+      return { success: true, data: {
+        status: 'deleted' as const,
+        deletedAt: userData.deletedAt,
+        recoverableUntil: userData.recoverableUntil,
+      } };
+    }
 
     await syncStalwartUserPrincipal({
       primaryEmail: userData.primaryEmail,
@@ -2120,7 +2131,9 @@ export async function recoverMailUserAccount(idToken: string, orgId: string, use
     }
 
     const data = userDoc.data()!;
-    if (data.recoverableUntil && new Date(data.recoverableUntil).getTime() <= Date.now()) {
+    if (data.status !== 'deleted') return { success: false, error: 'Only deleted mailboxes can be recovered.' };
+    const expiresAt = Date.parse(data.recoverableUntil);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
       // Do not delete directly here; permanent deletion is handled by the retention
       // worker after verifying no active legal hold protects this mailbox.
       return {
@@ -2139,6 +2152,7 @@ export async function recoverMailUserAccount(idToken: string, orgId: string, use
       isCatchAllTarget: false,
       disabled: false,
       expectedPrincipalId: data.stalwartAccountId || null,
+      requireExisting: true,
     });
 
     const updatedAt = new Date().toISOString();

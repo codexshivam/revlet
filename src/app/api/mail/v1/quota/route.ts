@@ -194,6 +194,16 @@ export async function POST(req: NextRequest) {
         submissionRef ? tx.get(submissionRef) : Promise.resolve(null),
       ]);
       const d = freshOrgDoc.data() || {};
+      if (actorUid) {
+        const actor = await tx.get(orgRef.collection('mailUsers').doc(actorUid));
+        if (!actor.exists || actor.get('status') !== 'active'
+          || (ownerEmail && String(actor.get('primaryEmail') || '').trim().toLowerCase() !== ownerEmail)) {
+          return { allowed: false, smtpCode: 553, smtpMessage: 'Sender mailbox is inactive or unavailable.' };
+        }
+      }
+      if (d.mailServiceActive !== true || d.mailOutboundPaused || String(d.status).toLowerCase() === 'suspended') {
+        return { allowed: false, smtpCode: 451, smtpMessage: 'Organization outbound email is paused.' };
+      }
 
       // Idempotent reservation: return existing submission state so callers reconcile instead of re-sending
       if (existingSubmissionSnap?.get('refunded') === true && existingSubmissionSnap.get('smtpQueueId') === body.smtpQueueId) {
@@ -228,26 +238,6 @@ export async function POST(req: NextRequest) {
           monthlySent: d.mailMonthlySent ?? 0,
           dailyLimit: d.mailDailyLimit ?? 100,
           monthlyLimit: d.mailMonthlyLimit ?? 1000,
-        };
-      }
-
-      if (d.mailOutboundPaused) {
-        return {
-          allowed: false,
-          smtpCode: 451,
-          smtpMessage: '451 4.7.1 Outbound mail is paused. Review delivery and complaint rates in Revlet.',
-          dailySent: d.mailDailySent ?? 0,
-          monthlySent: d.mailMonthlySent ?? 0,
-        };
-      }
-
-      if (!d.mailServiceActive) {
-        return {
-          allowed: false,
-          smtpCode: 451,
-          smtpMessage: '451 4.7.1 Organization Email Service is paused.',
-          dailySent: d.mailDailySent ?? 0,
-          monthlySent: d.mailMonthlySent ?? 0,
         };
       }
 
@@ -480,6 +470,13 @@ export async function PATCH(req: NextRequest) {
           if (currentClaim) tx.update(docRef, { dispatchClaim: FieldValue.delete() });
         } else {
           if (cancellation.exists || currentClaim && currentClaim !== dispatchClaim) return false;
+          const actorUid = record.get('actorUid');
+          if (typeof actorUid !== 'string' || !safeIdRe.test(actorUid)) return false;
+          const orgRef = docRef.parent.parent!;
+          const [org, actor] = await tx.getAll(orgRef, orgRef.collection('mailUsers').doc(actorUid));
+          if (org.get('mailServiceActive') !== true || org.get('mailOutboundPaused')
+            || String(org.get('status')).toLowerCase() === 'suspended' || actor.get('status') !== 'active'
+            || String(actor.get('primaryEmail') || '').trim().toLowerCase() !== record.get('ownerEmail')) return false;
           if (!currentClaim) tx.update(docRef, { dispatchClaim });
         }
         return true;

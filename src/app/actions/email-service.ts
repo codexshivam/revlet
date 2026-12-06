@@ -805,6 +805,8 @@ export async function getMailServiceState(idToken: string, orgId: string) {
       success: true,
       data: {
         mailImapPopEnabled: orgData.mailImapPopEnabled !== false,
+        mailImapPopAllowUserOverride: orgData.mailImapPopAllowUserOverride !== false,
+        mailImapPopDefaults: orgData.mailImapPopDefaults || null,
         mailServiceActive: Boolean(orgData.mailServiceActive),
         dnsServiceActive,
         canManageMailService: hasOrgPermission(permissions, "Email: Admin"),
@@ -2712,16 +2714,53 @@ export async function bulkCreateMailUsers(
 
 // purgeExpiredMailData moved to @/lib/mail-internal
 
-export async function setMailImapPopPolicy(idToken: string, orgId: string, enabled: boolean, stepUpToken?: string) {
+export async function setMailImapPopPolicy(
+  idToken: string,
+  orgId: string,
+  enabled: boolean,
+  stepUpToken?: string,
+  options?: {
+    allowUserOverride?: boolean;
+    defaults?: {
+      popStatus?: 'disabled' | 'all' | 'from_now';
+      popDeleteBehavior?: 'keep' | 'mark_read' | 'archive' | 'delete';
+      imapEnabled?: boolean;
+      imapAutoExpunge?: boolean;
+      imapExpungeAction?: 'archive' | 'trash' | 'delete_forever';
+      imapFolderSizeLimit?: 'unlimited' | 1000 | 2000 | 5000 | 10000;
+    };
+  }
+) {
   try {
     const { uid, email } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     assertStepUpMfa(uid, stepUpToken);
     if (typeof enabled !== 'boolean') throw new Error('Invalid policy');
+    const updateData: {
+      mailImapPopEnabled: boolean;
+      mailImapPopAllowUserOverride?: boolean;
+      mailImapPopDefaults?: Record<string, unknown>;
+    } = { mailImapPopEnabled: enabled };
+    if (typeof options?.allowUserOverride === 'boolean') {
+      updateData.mailImapPopAllowUserOverride = options.allowUserOverride;
+    }
+    if (options?.defaults && typeof options.defaults === 'object') {
+      updateData.mailImapPopDefaults = options.defaults;
+    }
     const batch = adminDb.batch();
-    batch.update(adminDb.collection('organizations').doc(orgId), { mailImapPopEnabled: enabled });
+    batch.update(adminDb.collection('organizations').doc(orgId), updateData);
     const job = enqueueDeviceSync(batch, orgId);
     await batch.commit();
-    await logMailAuditEvent({ orgId, actorUid: uid, actorEmail: email, target: orgId, action: 'MAIL_EXTERNAL_CLIENT_POLICY', metadata: { enabled } });
+    await logMailAuditEvent({
+      orgId,
+      actorUid: uid,
+      actorEmail: email,
+      target: orgId,
+      action: 'MAIL_EXTERNAL_CLIENT_POLICY',
+      metadata: {
+        enabled,
+        ...(typeof options?.allowUserOverride === 'boolean' ? { allowUserOverride: options.allowUserOverride } : {}),
+      },
+    });
     const deviceSyncPending = !await processDeviceSync(job).catch(() => false);
     return { success: true, deviceSyncPending };
   } catch (error: any) { return { success: false, error: error?.message || 'Could not update external client policy.' }; }

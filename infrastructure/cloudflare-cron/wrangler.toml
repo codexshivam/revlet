@@ -17,10 +17,6 @@ crons = [
 binding = "BACKUP_BUCKET"
 bucket_name = "revlet-mail-backups"
 
-[[r2_buckets]]
-binding = "UPLOAD_TICKETS"
-bucket_name = "revlet-mail-upload-tickets"
-
 [vars]
 APP_URL = "https://app.revlet.me"
 WEBMAIL_URL = "https://mail.revlet.me"

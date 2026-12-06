@@ -258,8 +258,8 @@ export default function EmailServiceAdminPage() {
     document.title = "Email Service | Revlet Platform"
   }, [activeTab, isEffectiveServiceActive])
 
-  const [externalPolicy, setExternalPolicy] = useState<{ orgId: string; enabled: boolean } | null>(null)
-  const [externalChallenge, setExternalChallenge] = useState<{orgId:string; enabled:boolean} | null>(null)
+  const [externalPolicy, setExternalPolicy] = useState<{ orgId: string; enabled: boolean; allowUserOverride: boolean } | null>(null)
+  const [externalChallenge, setExternalChallenge] = useState<{ orgId: string; enabled: boolean; allowUserOverride?: boolean } | null>(null)
   const [savingExternal, setSavingExternal] = useState(false)
   const [securityPolicy, setSecurityPolicy] = useState<{ orgId: string; enforceMfa: boolean } | null>(null)
   const [isUpdatingEnforceMfa, setIsUpdatingEnforceMfa] = useState(false)
@@ -607,7 +607,11 @@ export default function EmailServiceAdminPage() {
               return
             }
             if (stateRes.success && stateRes.data) {
-              setExternalPolicy({ orgId: selectedOrgId, enabled: stateRes.data.mailImapPopEnabled })
+              setExternalPolicy({
+                orgId: selectedOrgId,
+                enabled: stateRes.data.mailImapPopEnabled,
+                allowUserOverride: stateRes.data.mailImapPopAllowUserOverride !== false,
+              })
               setLifecycleAccess({
                 orgId: selectedOrgId,
                 canManage: stateRes.data.canManageMailService,
@@ -1880,7 +1884,38 @@ export default function EmailServiceAdminPage() {
                           </DropdownMenuItem>
                         )
                       })}
-                      {canManageMailService && externalPolicy?.orgId === selectedOrgId && externalPolicy && <DropdownMenuItem disabled={savingExternal} onSelect={() => { if (selectedOrgId) setExternalChallenge({orgId:selectedOrgId, enabled:!externalPolicy.enabled}) }}>{externalPolicy.enabled ? "Disable" : "Enable"} external mail clients</DropdownMenuItem>}
+                      {canManageMailService && externalPolicy?.orgId === selectedOrgId && externalPolicy && (
+                        <>
+                          <DropdownMenuItem
+                            disabled={savingExternal}
+                            onSelect={() => {
+                              if (selectedOrgId) {
+                                setExternalChallenge({
+                                  orgId: selectedOrgId,
+                                  enabled: !externalPolicy.enabled,
+                                  allowUserOverride: externalPolicy.allowUserOverride,
+                                })
+                              }
+                            }}
+                          >
+                            {externalPolicy.enabled ? "Disable" : "Enable"} external mail clients
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={savingExternal}
+                            onSelect={() => {
+                              if (selectedOrgId) {
+                                setExternalChallenge({
+                                  orgId: selectedOrgId,
+                                  enabled: externalPolicy.enabled,
+                                  allowUserOverride: !externalPolicy.allowUserOverride,
+                                })
+                              }
+                            }}
+                          >
+                            {externalPolicy.allowUserOverride ? "Lock IMAP & POP to org defaults" : "Allow user IMAP & POP overrides"}
+                          </DropdownMenuItem>
+                        </>
+                      )}
                       {canManageMailService && <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
@@ -3037,10 +3072,20 @@ export default function EmailServiceAdminPage() {
             if (!target || !user || target.orgId !== selectedOrgId) return
             setSavingExternal(true)
             try {
-              const result = await setMailImapPopPolicy(await user.getIdToken(), target.orgId, target.enabled, token)
+              const result = await setMailImapPopPolicy(
+                await user.getIdToken(),
+                target.orgId,
+                target.enabled,
+                token,
+                typeof target.allowUserOverride === 'boolean' ? { allowUserOverride: target.allowUserOverride } : undefined
+              )
               if (!result.success) throw new Error()
               if (lifecycleOrgRef.current === target.orgId) {
-                setExternalPolicy(target)
+                setExternalPolicy({
+                  orgId: target.orgId,
+                  enabled: target.enabled,
+                  allowUserOverride: target.allowUserOverride ?? externalPolicy?.allowUserOverride ?? true,
+                })
                 if (result.deviceSyncPending) toast({ title: "Policy saved. Device access is synchronizing." })
               }
             } catch { toast({ variant: "destructive", title: "External client policy update failed" }) }

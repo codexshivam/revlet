@@ -22,6 +22,53 @@ const rules = z.array(z.union([ruleSchema, visualRule.transform(r => ({
 const labels = z.array(z.object({ id: z.string().max(256), name: z.string().max(256), color: z.string().max(64) })).max(500);
 const snoozes = z.record(z.string().min(1).max(512), z.string().max(128));
 
+const DEFAULT_IMAP_POP = {
+  popStatus: 'disabled' as 'disabled' | 'all' | 'from_now',
+  popDeleteBehavior: 'keep' as 'keep' | 'mark_read' | 'archive' | 'delete',
+  imapEnabled: true,
+  imapAutoExpunge: true,
+  imapExpungeAction: 'archive' as 'archive' | 'trash' | 'delete_forever',
+  imapFolderSizeLimit: 'unlimited' as 'unlimited' | 1000 | 2000 | 5000 | 10000,
+};
+
+function normalizeImapPop(raw: unknown, fallback = DEFAULT_IMAP_POP) {
+  const input = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const popStatus =
+    input.popStatus === 'all' || input.popStatus === 'from_now' || input.popStatus === 'disabled'
+      ? input.popStatus
+      : fallback.popStatus;
+  const popDeleteBehavior =
+    input.popDeleteBehavior === 'keep' ||
+    input.popDeleteBehavior === 'mark_read' ||
+    input.popDeleteBehavior === 'archive' ||
+    input.popDeleteBehavior === 'delete'
+      ? input.popDeleteBehavior
+      : fallback.popDeleteBehavior;
+  const imapEnabled = typeof input.imapEnabled === 'boolean' ? input.imapEnabled : fallback.imapEnabled;
+  const imapAutoExpunge =
+    typeof input.imapAutoExpunge === 'boolean' ? input.imapAutoExpunge : fallback.imapAutoExpunge;
+  const imapExpungeAction =
+    input.imapExpungeAction === 'archive' ||
+    input.imapExpungeAction === 'trash' ||
+    input.imapExpungeAction === 'delete_forever'
+      ? input.imapExpungeAction
+      : fallback.imapExpungeAction;
+  const rawLimit = input.imapFolderSizeLimit;
+  const imapFolderSizeLimit =
+    rawLimit === 'unlimited' || rawLimit === 1000 || rawLimit === 2000 || rawLimit === 5000 || rawLimit === 10000
+      ? rawLimit
+      : fallback.imapFolderSizeLimit;
+
+  return {
+    popStatus,
+    popDeleteBehavior,
+    imapEnabled,
+    imapAutoExpunge,
+    imapExpungeAction,
+    imapFolderSizeLimit,
+  };
+}
+
 function sanitizeSnippets(snippets: unknown[]) {
   return snippets.slice(0, 100).flatMap(value => {
     const snippet = z.object({ id: z.string(), title: z.string(), body: z.string(), shortcut: z.string().optional() }).safeParse(value);
@@ -172,6 +219,11 @@ export async function GET(req: NextRequest) {
         })
       : [];
 
+    const orgExternalClientsEnabled = resolved.orgDoc.get('mailImapPopEnabled') !== false;
+    const orgAllowUserOverride = resolved.orgDoc.get('mailImapPopAllowUserOverride') !== false;
+    const orgEnforcedRaw = resolved.orgDoc.get('mailImapPopDefaults');
+    const orgEnforcedImapPop = orgEnforcedRaw ? normalizeImapPop(orgEnforcedRaw) : null;
+
     return NextResponse.json({
       ok: true,
       version: data.version ?? 0,
@@ -180,6 +232,11 @@ export async function GET(req: NextRequest) {
       customLabels: data.customLabels ?? [],
       snoozedUntilMap: data.snoozedUntilMap ?? {},
       settings: data.settings || null,
+      orgImapPopPolicy: {
+        externalClientsEnabled: orgExternalClientsEnabled,
+        allowUserOverride: orgAllowUserOverride,
+        enforcedSettings: orgEnforcedImapPop,
+      },
       sieveRules: Array.isArray(data.sieveRules) ? data.sieveRules : null,
       snippets: Array.isArray(data.snippets) ? sanitizeSnippets(data.snippets) : null,
       identityOverrides:
@@ -293,6 +350,12 @@ export async function PUT(req: NextRequest) {
           ? prevSettings.blockedSenders
           : [];
 
+      const allowUserImapPopOverride = resolved.orgDoc.get('mailImapPopAllowUserOverride') !== false;
+      const prevImapPop = normalizeImapPop(prevSettings.imapPop ?? resolved.orgDoc.get('mailImapPopDefaults'));
+      const imapPop = allowUserImapPopOverride && incoming.imapPop !== undefined
+        ? normalizeImapPop(incoming.imapPop, prevImapPop)
+        : prevImapPop;
+
       updatePayload.settings = {
         pageSize:
           typeof incoming.pageSize === 'number' && incoming.pageSize >= 10 && incoming.pageSize <= 200
@@ -340,6 +403,7 @@ export async function PUT(req: NextRequest) {
             : Boolean(prevSettings.desktopNotifications),
         trustedSenders,
         blockedSenders,
+        imapPop,
       };
     }
 

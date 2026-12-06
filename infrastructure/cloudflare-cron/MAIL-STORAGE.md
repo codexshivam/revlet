@@ -20,16 +20,33 @@ store after it, and keep Stalwart blob cleanup out of that interval. Record both
 snapshots and the mail server configuration in the backup manifest. Test a
 restore in isolation by opening a message and downloading its attachment.
 
-## Deploy the transfer gateway
+## Verify recovery and protect live storage
 
-Create a private R2 bucket called `revlet-mail-upload-tickets` and expire objects
-under `used/` after one day. This bucket stores short-lived replay markers.
-File content passes through the Worker into Stalwart, which writes it to the
-existing private R2 blob bucket. The shared upload key is
-`REVLET_MAIL_TRANSFER_SECRET` on the Worker and RevletMail. Set
-`REVLET_MAIL_TRANSFER_URL` on RevletMail to the HTTPS origin of the Worker.
-The Worker also requires the configured Stalwart transfer credentials and the
-canonical `WEBMAIL_URL` for browser CORS.
+- Check that the live and backup buckets have public development URLs and public
+  custom domains disabled. Scope the Stalwart credential to the live bucket and
+  keep backup write and restore credentials separate.
+- Leave age-based expiration off for live blobs. Stalwart tracks references and
+  reclaims a shared blob after the last mailbox reference is removed.
+- Keep a Stalwart-side blob encryption key outside R2, with a separately
+  recoverable offline copy. Before recoding existing blobs, verify that an
+  isolated restore can read both the metadata and the attachment data, and that
+  the new key can be restored independently. Keep keys for any retained backups
+  that still depend on them.
+- Each restore drill should verify the archive checksum, decrypt the archive
+  using the recovery key, restore RocksDB and its matching blob snapshot into an
+  isolated Stalwart instance, open a mailbox, and read a representative
+  attachment. Measure the time to recover and the age of the newest restored
+  message. Repeat within 28 days so the tested archive remains available under
+  the documented 30-day policy.
+- After those checks pass, submit the archive name and SHA-256 to
+  `POST /backup/verify-restore` as `name` and `sha256`, with
+  `metadataRestored: true` and `attachmentRead: true`. Authenticate with
+  `BACKUP_RESTORE_SECRET`, kept separately from the upload and cron secrets.
+  The authenticated Worker health response tracks backup upload freshness and
+  a matching restore receipt separately. The receipt reports an external test.
+- Deploy the RevletMail download update before the Worker update. RevletMail
+  serves downloads after checking the live mailbox and message reference.
+  The Worker returns 410 for the former download ticket endpoint.
 
 ## Verify mail service after deployment
 

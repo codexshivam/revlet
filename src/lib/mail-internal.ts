@@ -847,123 +847,131 @@ export async function purgeExpiredMailData(): Promise<{
           .get();
 
         if (deletedSnap.empty) return;
+        const releaseRouting = await reserveMailRoutingChange(orgId).catch(() => null);
+        if (!releaseRouting) return;
+        try {
 
-        // Check active legal holds before purging soft-deleted custodians
-        const activeHoldsSnap = await orgDoc.ref
-          .collection('mailLegalHolds')
-          .where('status', '==', 'active')
-          .get();
-        let orgWideHold = false;
-        const heldEmails = new Set<string>();
-        for (const hDoc of activeHoldsSnap.docs) {
-          const custodians: string[] = (hDoc.get('custodianEmails') ?? hDoc.get('custodians') ?? []).map((c: string) => String(c).toLowerCase().trim());
-          if (hDoc.get('holdAllMailboxes') === true || custodians.length === 0 || custodians.includes('*')) {
-            orgWideHold = true;
-          } else {
-            custodians.forEach((c) => heldEmails.add(c));
-          }
-        }
-
-        let ownerEmail: string | null | undefined = undefined;
-        for (const uDoc of deletedSnap.docs) {
-          const uData = uDoc.data();
-          if (!uData.recoverableUntil) continue;
-          const expiryMs = new Date(uData.recoverableUntil).getTime();
-          if (Number.isNaN(expiryMs) || expiryMs > nowMs) continue;
-
-          const userEmail = (uData.primaryEmail || '').toLowerCase().trim();
-          // Re-check active legal holds immediately before deleting each custodian
-          // so a hold placed while a purge batch is running still blocks deletion.
-          const latestHoldsSnap = await orgDoc.ref
+          // Check active legal holds before purging soft-deleted custodians
+          const activeHoldsSnap = await orgDoc.ref
             .collection('mailLegalHolds')
             .where('status', '==', 'active')
             .get();
-          let blockedByHold = orgWideHold || (Boolean(userEmail) && heldEmails.has(userEmail));
-          if (!blockedByHold) {
-            for (const hDoc of latestHoldsSnap.docs) {
-              const hData = hDoc.data() || {};
-              const custodians: string[] = Array.isArray(hData.custodianEmails)
-                ? hData.custodianEmails.map((c: string) => String(c).toLowerCase().trim())
-                : Array.isArray(hData.custodians)
-                ? hData.custodians.map((c: string) => String(c).toLowerCase().trim())
-                : [];
-              if (
-                hData.holdAllMailboxes === true ||
-                custodians.length === 0 ||
-                custodians.includes('*') ||
-                (userEmail && custodians.includes(userEmail))
-              ) {
-                blockedByHold = true;
-                break;
+          let orgWideHold = false;
+          const heldEmails = new Set<string>();
+          for (const hDoc of activeHoldsSnap.docs) {
+            const custodians: string[] = (hDoc.get('custodianEmails') ?? hDoc.get('custodians') ?? []).map((c: string) => String(c).toLowerCase().trim());
+            if (hDoc.get('holdAllMailboxes') === true || custodians.length === 0 || custodians.includes('*')) {
+              orgWideHold = true;
+            } else {
+              custodians.forEach((c) => heldEmails.add(c));
+            }
+          }
+
+          let ownerEmail: string | null | undefined = undefined;
+          for (const uDoc of deletedSnap.docs) {
+            const uData = (await uDoc.ref.get()).data();
+            if (uData?.status !== 'deleted' || !uData.recoverableUntil) continue;
+            const expiryMs = new Date(uData.recoverableUntil).getTime();
+            if (Number.isNaN(expiryMs) || expiryMs > nowMs) continue;
+
+            const userEmail = (uData.primaryEmail || '').toLowerCase().trim();
+            const custodianAddresses = [userEmail, ...(Array.isArray(uData.aliases) ? uData.aliases : [])]
+              .map(address => String(address).trim().toLowerCase()).filter(Boolean);
+            // Re-check active legal holds immediately before deleting each custodian
+            // so a hold placed while a purge batch is running still blocks deletion.
+            const latestHoldsSnap = await orgDoc.ref
+              .collection('mailLegalHolds')
+              .where('status', '==', 'active')
+              .get();
+            let blockedByHold = orgWideHold || custodianAddresses.some(address => heldEmails.has(address));
+            if (!blockedByHold) {
+              for (const hDoc of latestHoldsSnap.docs) {
+                const hData = hDoc.data() || {};
+                const custodians: string[] = Array.isArray(hData.custodianEmails)
+                  ? hData.custodianEmails.map((c: string) => String(c).toLowerCase().trim())
+                  : Array.isArray(hData.custodians)
+                  ? hData.custodians.map((c: string) => String(c).toLowerCase().trim())
+                  : [];
+                if (
+                  hData.holdAllMailboxes === true ||
+                  custodians.length === 0 ||
+                  custodians.includes('*') ||
+                  custodianAddresses.some(address => custodians.includes(address))
+                ) {
+                  blockedByHold = true;
+                  break;
+                }
               }
             }
-          }
-          if (blockedByHold) {
-            await logMailAuditEvent({
-              orgId,
-              actorUid: 'system-cron',
-              action: 'LEGAL_HOLD_PURGE_BLOCKED',
-              target: userEmail || uDoc.id,
-              metadata: { reason: 'Active Legal Hold prevented deleted mailbox purge' },
-            });
-            continue;
-          }
-
-          if (ownerEmail === undefined) {
-            ownerEmail = await resolveOrganizationOwnerEmail(orgData);
-          }
-
-          // Remove Stalwart principal before deleting Firestore record so failed cleanups retry next run
-          if (userEmail) {
-            const delRes = await dispatchStalwartApi('DELETE', `/api/principal/${encodeURIComponent(userEmail)}`);
-            if (!delRes.ok) {
+            if (blockedByHold) {
+              await logMailAuditEvent({
+                orgId,
+                actorUid: 'system-cron',
+                action: 'LEGAL_HOLD_PURGE_BLOCKED',
+                target: userEmail || uDoc.id,
+                metadata: { reason: 'Active Legal Hold prevented deleted mailbox purge' },
+              });
               continue;
             }
-          }
 
-          // Purge mailbox-scoped settings and MFA state so reused addresses never inherit prior data
-          const batch = adminDb.batch();
-          const recordIds = new Set([uDoc.id, ...(userEmail ? [encodeURIComponent(userEmail)] : [])]);
-          for (const name of ['mailUserMfa', 'mailUserSettings']) {
-            for (const id of recordIds) batch.delete(orgDoc.ref.collection(name).doc(id));
-          }
-          for (const device of await uDoc.ref.collection('appPasswords').listDocuments()) batch.delete(device);
-          batch.delete(uDoc.ref);
-          try {
-            await batch.commit();
-          } catch (error) {
-            console.warn('[Mail retention] Mailbox records could not be purged:', error);
-            continue;
-          }
+            if (ownerEmail === undefined) {
+              ownerEmail = await resolveOrganizationOwnerEmail(orgData);
+            }
 
-          await logMailAuditEvent({
-            orgId,
-            actorUid: 'system-retention-purge',
-            actorEmail: 'alerts@revlet.me',
-            action: 'MAIL_USER_PURGED_14D',
-            target: userEmail || uDoc.id,
-          });
+            // Remove Stalwart principal before deleting Firestore record so failed cleanups retry next run
+            if (userEmail) {
+              const delRes = await dispatchStalwartApi('DELETE', `/api/principal/${encodeURIComponent(userEmail)}`);
+              if (!delRes.ok && delRes.status !== 404) {
+                continue;
+              }
+            }
 
-          if (ownerEmail && userEmail) {
-            const sent = await sendRevletAlertEmail({
-              to: ownerEmail,
-              subject: `Email account permanently deleted: ${userEmail}`,
-              title: 'Email Account Permanently Deleted',
-              subtitle: '14-Day Recovery Window Expired',
-              summaryLines: [
-                `The deleted email account ${userEmail} in ${orgName} has passed its 14-day recovery window and has been permanently removed from Revlet mail servers.`,
-                'All mailbox credentials and associated messages have been erased and cannot be recovered.',
-              ],
-              details: [
-                { label: 'Organization', value: orgName },
-                { label: 'Deleted Account', value: userEmail },
-                { label: 'Completed At', value: nowIso },
-              ],
-            }).catch(() => false);
-            if (sent) notificationsSent++;
+            // Purge mailbox-scoped settings and MFA state so reused addresses never inherit prior data
+            const batch = adminDb.batch();
+            const recordIds = new Set([uDoc.id, ...(userEmail ? [encodeURIComponent(userEmail)] : [])]);
+            for (const name of ['mailUserMfa', 'mailUserSettings']) {
+              for (const id of recordIds) batch.delete(orgDoc.ref.collection(name).doc(id));
+            }
+            for (const device of await uDoc.ref.collection('appPasswords').listDocuments()) batch.delete(device);
+            batch.delete(uDoc.ref);
+            try {
+              await batch.commit();
+            } catch (error) {
+              console.warn('[Mail retention] Mailbox records could not be purged:', error);
+              continue;
+            }
+
+            await logMailAuditEvent({
+              orgId,
+              actorUid: 'system-retention-purge',
+              actorEmail: 'alerts@revlet.me',
+              action: 'MAIL_USER_PURGED_14D',
+              target: userEmail || uDoc.id,
+            });
+
+            if (ownerEmail && userEmail) {
+              const sent = await sendRevletAlertEmail({
+                to: ownerEmail,
+                subject: `Email account permanently deleted: ${userEmail}`,
+                title: 'Email Account Permanently Deleted',
+                subtitle: '14-Day Recovery Window Expired',
+                summaryLines: [
+                  `The deleted email account ${userEmail} in ${orgName} has passed its 14-day recovery window and has been permanently removed from Revlet mail servers.`,
+                  'The live mailbox is no longer available for recovery. Backup retention is governed separately.',
+                ],
+                details: [
+                  { label: 'Organization', value: orgName },
+                  { label: 'Deleted Account', value: userEmail },
+                  { label: 'Completed At', value: nowIso },
+                ],
+              }).catch(() => false);
+              if (sent) notificationsSent++;
+            }
+
+            purgedUsersCount++;
           }
-
-          purgedUsersCount++;
+        } finally {
+          await releaseRouting();
         }
       })
     );

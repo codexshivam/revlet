@@ -3,9 +3,38 @@ import { test } from 'node:test';
 import { argon2Verify } from 'hash-wasm';
 import { adminDb } from '../src/firebase/admin';
 import { matchesBearer, newDeviceSecret, updateDevices } from '../src/lib/mail-app-passwords';
-import { PATCH as reportQuota } from '../src/app/api/mail/v1/quota/route';
+import { PATCH as reportQuota, POST as reserveQuota } from '../src/app/api/mail/v1/quota/route';
 import { NextRequest } from 'next/server';
 import { POST as hook } from '../src/app/api/mail/v1/mta-hook/route';
+import { POST as inboundHook } from '../src/app/api/mail/v1/rspamd-webhook/route';
+
+test('the inbound DATA hook accepts authenticated Stalwart requests without calling Redis or a scanner', async t => {
+  const originalSecret = process.env.STALWART_MTA_HOOK_SECRET;
+  process.env.STALWART_MTA_HOOK_SECRET = 'inbound-fixture';
+  t.after(() => {
+    if (originalSecret === undefined) delete process.env.STALWART_MTA_HOOK_SECRET;
+    else process.env.STALWART_MTA_HOOK_SECRET = originalSecret;
+  });
+  const outgoing = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Native hook unexpectedly made a network request');
+  });
+  const payload = {
+    context: { stage: 'data' },
+    envelope: { from: { address: '' }, to: [{ address: 'recipient@example.test' }] },
+    message: { headers: [['Subject', 'SMTP fixture']], contents: 'Test body.' },
+  };
+  const request = (secret: string, body: unknown = payload) => new NextRequest('https://app.example.test', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-stalwart-mta-hook-secret': secret },
+    body: JSON.stringify(body),
+  });
+  assert.equal((await inboundHook(request('invalid'))).status, 401);
+  assert.equal((await inboundHook(request('inbound-fixture', { ...payload, message: {} }))).status, 400);
+  const accepted = await inboundHook(request('inbound-fixture'));
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(await accepted.json(), { action: 'accept' });
+  assert.equal(outgoing.mock.callCount(), 0);
+});
 
 test('device secrets are independent and only PHC verifier material needs storage', async () => {
   const a = await newDeviceSecret(), b = await newDeviceSecret();
@@ -84,6 +113,7 @@ test('submission policy binds the authenticated sender, evaluates decoded MIME a
   process.env.REVLET_MAIL_INTERNAL_SECRET = 'quota-test';
   process.env.MAIL_EXTERNAL_CLIENTS_READY = 'true';
   const owner = 'sender@example.test';
+  let actorStatus = 'active';
   const org: Record<string, unknown> = { mailServiceActive: true, mailOutboundPaused: false };
   const submissions = new Map<string, Record<string, unknown>>();
   let quarantine = 0;
@@ -109,7 +139,7 @@ test('submission policy binds the authenticated sender, evaluates decoded MIME a
   t.mock.method(adminDb,'collection',collection);
   t.mock.method(adminDb,'runTransaction',async (run: Function) => run({
     get: async (ref: {path:string}) => {
-      if (ref.path.endsWith('/user')) return doc(ref.path,{ status:'active', primaryEmail: owner });
+      if (ref.path.endsWith('/user')) return doc(ref.path,{ status:actorStatus, primaryEmail: owner });
       if (ref.path.endsWith('/mailLegalHolds')) return { docs: [] };
       if (ref.path.endsWith('/mailGroups')) return {
         docs: [doc(ref.path + '/group', {
@@ -159,6 +189,20 @@ test('submission policy binds the authenticated sender, evaluates decoded MIME a
   assert.ok(clean.modifications.some((m: {type:string}) => m.type === 'replaceContents'));
   assert.equal((await send()).action,'accept');
   assert.equal(org.mailDailySent,1);
+  const replay = () => reserveQuota(new NextRequest('https://app.example.test', { method: 'POST',
+    headers: { Authorization: 'Bearer quota-test' }, body: JSON.stringify({
+      orgId: 'org', actorUid: 'user', ownerEmail: owner, fromEmail: owner, submissionId: marker.value.split('.')[2],
+      smtpQueueId: 'server-queue', recipients: ['recipient@example.test'],
+    }) }));
+  for (const status of ['suspended', 'deleted']) {
+    actorStatus = status;
+    assert.equal((await (await replay()).json()).smtpCode, 553);
+    assert.equal(org.mailDailySent, 1);
+  }
+  actorStatus = 'active';
+  org.mailServiceActive = false;
+  assert.equal((await (await replay()).json()).smtpCode, 451);
+  org.mailServiceActive = true;
   assert.equal((await send(owner,'other',[['X-Revlet-Submission',marker.value]])).response.status,550);
   assert.equal((await send(owner,'other',[['X-SES-CONFIGURATION-SET','other-set']])).response.status,550);
   queueId = 'retry-queue';

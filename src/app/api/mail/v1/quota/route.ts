@@ -1,3 +1,4 @@
+import { MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
@@ -67,12 +68,16 @@ export async function POST(req: NextRequest) {
     const recipients = Array.isArray(body.recipients)
       ? Array.from(new Set<string>(body.recipients
           .filter((value: unknown) => typeof value === 'string' && value.length <= 320)
-          .map((value: string) => value.toLowerCase().trim()))).slice(0, 100)
+          .map((value: string) => value.toLowerCase().trim())))
       : [];
     if (submissionId && !/^[a-zA-Z0-9_-]{1,128}$/.test(submissionId)) {
       return NextResponse.json({ ok: false, error: 'Invalid submission ID.' }, { status: 400 });
     }
-    const recipientCount = Math.max(1, Math.min(100, Number(body.recipientCount) || 1));
+    const recipientCount = Number(body.recipientCount ?? (recipients.length || 1));
+    if (!Number.isSafeInteger(recipientCount) || recipientCount < 1 || recipientCount > MAX_SES_RECIPIENTS ||
+        recipients.length > MAX_SES_RECIPIENTS || recipients.length > recipientCount) {
+      return NextResponse.json({ ok: false, error: `Use no more than ${MAX_SES_RECIPIENTS} recipients per message.` }, { status: 400 });
+    }
 
     if (!fromEmail || !fromEmail.includes('@')) {
       return NextResponse.json(
@@ -208,6 +213,8 @@ export async function POST(req: NextRequest) {
           submissionRecord: {
             smtpQueueId: prev.smtpQueueId || null, providerConfirmed: !!prev.providerDeliveryUpdatedAt || prev.submissionStatus === 'submitted',
             submissionStatus: prev.submissionStatus || 'pending',
+            canStartDispatch: prev.webmailReservation === true && !prev.dispatchClaim &&
+              !prev.providerDeliveryUpdatedAt && prev.submissionStatus === 'pending',
             emailId: prev.emailId || null,
             threadId: prev.threadId || null,
             jmapSubmissionId: prev.jmapSubmissionId || null,
@@ -322,6 +329,7 @@ export async function POST(req: NextRequest) {
           recipientCount,
           ...(typeof body.smtpQueueId === 'string' ? { smtpQueueId: body.smtpQueueId } : {}),
           submissionStatus: 'pending',
+          ...(body.webmailReservation === true && !body.smtpQueueId ? { webmailReservation: true } : {}),
           createdAt: now.toISOString(),
           updatedAt: now.toISOString(),
           expireAt: Timestamp.fromMillis(nowMs + 7 * 24 * 60 * 60 * 1000),
@@ -419,7 +427,11 @@ export async function PATCH(req: NextRequest) {
       ? body.submissionStatus
       : null;
     const safeIdRe = /^[a-zA-Z0-9_-]{1,128}$/;
-    if (!orgId || !safeIdRe.test(orgId) || !submissionId || !safeIdRe.test(submissionId) || !submissionStatus) {
+    const action = body.action === 'beginDispatch' || body.action === 'releaseDispatch' ? body.action : null;
+    const dispatchClaim = typeof body.dispatchClaim === 'string' && /^[a-f0-9-]{36}$/i.test(body.dispatchClaim)
+      ? body.dispatchClaim : null;
+    if (!orgId || !safeIdRe.test(orgId) || !submissionId || !safeIdRe.test(submissionId) ||
+        !(submissionStatus || action && dispatchClaim)) {
       return NextResponse.json(
         { ok: false, error: 'Valid orgId, submissionId, and submissionStatus are required.' },
         { status: 400 }
@@ -433,10 +445,30 @@ export async function PATCH(req: NextRequest) {
       .doc(submissionId);
 
     const nowMs = Date.now();
+    if (action) {
+      const cancelledAttempt = docRef.collection('mailDispatchCancels').doc(dispatchClaim!);
+      const allowed = await adminDb.runTransaction(async tx => {
+        const [record, cancellation] = await tx.getAll(docRef, cancelledAttempt);
+        if (!record.exists || record.get('webmailReservation') !== true ||
+            record.get('submissionStatus') !== 'pending' || record.get('providerDeliveryUpdatedAt')) return false;
+        const currentClaim = record.get('dispatchClaim');
+        if (action === 'releaseDispatch') {
+          if (currentClaim && currentClaim !== dispatchClaim) return false;
+          if (!cancellation.exists) tx.create(cancelledAttempt, { expiresAt: Timestamp.fromMillis(nowMs + 7 * 86_400_000) });
+          if (currentClaim) tx.update(docRef, { dispatchClaim: FieldValue.delete() });
+        } else {
+          if (cancellation.exists || currentClaim && currentClaim !== dispatchClaim) return false;
+          if (!currentClaim) tx.update(docRef, { dispatchClaim });
+        }
+        return true;
+      });
+      return NextResponse.json({ ok: allowed }, { status: allowed ? 200 : 409 });
+    }
     await adminDb.runTransaction(async (tx) => {
       const record = await tx.get(docRef);
       if (!record.exists) throw new Error('Submission reservation is missing.');
       const hasProviderEvents = Boolean(record.data()?.providerDeliveryUpdatedAt);
+      if (dispatchClaim && record.get('dispatchClaim') !== dispatchClaim) throw new Error('Dispatch claim is no longer active.');
       if (body.refundUnaccepted === true) {
         if (record.get('refunded') === true && body.smtpQueueId && record.get('smtpQueueId') === body.smtpQueueId) return;
         if (submissionStatus !== 'failed' || !submissionId.startsWith('smtp_') || !body.smtpQueueId ||

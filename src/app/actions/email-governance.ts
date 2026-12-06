@@ -1496,15 +1496,22 @@ export async function purgeMemberMailbox(
       .get();
     for (const h of holdsSnap.docs) {
       const hd = h.data();
-      if (hd.holdAllMailboxes) {
+      const custodians = hd.custodianEmails || hd.custodians;
+      if (
+        hd.holdAllMailboxes ||
+        !Array.isArray(custodians) ||
+        custodians.length === 0 ||
+        custodians.some((c: unknown) => String(c).trim() === '*')
+      ) {
         return { success: false, error: 'Purge blocked: organization-wide Legal Hold is active.' };
       }
-      const custodians = hd.custodianEmails || hd.custodians || [];
       const targetEmails = [
         targetUser.primaryEmail,
         ...(Array.isArray(targetUser.aliases) ? targetUser.aliases : []),
-      ].filter(Boolean);
-      if (Array.isArray(custodians) && custodians.some((c: string) => targetEmails.includes(String(c).toLowerCase().trim()))) {
+      ]
+        .filter(Boolean)
+        .map((e: unknown) => String(e).toLowerCase().trim());
+      if (custodians.some((c: unknown) => targetEmails.includes(String(c).toLowerCase().trim()))) {
         return { success: false, error: 'Purge blocked: target user is under Legal Hold.' };
       }
     }

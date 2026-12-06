@@ -106,30 +106,12 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Support Stalwart native MTA Hook format ({ context, envelope, message })
+    // Support Stalwart native MTA Hook format ({ context, envelope, message }).
+    // Stalwart sends original message headers before its own spam verdict, so never
+    // trust sender-supplied X-Spam-Flag / X-Virus-* headers from this payload.
     const isStalwartHook = Boolean(payload?.context && payload?.envelope);
     if (isStalwartHook && !payload.action) {
-      const hdrs: Record<string, string> = {};
-      if (Array.isArray(payload.message?.headers)) {
-        for (const h of payload.message.headers) {
-          if (Array.isArray(h) && typeof h[0] === 'string' && typeof h[1] === 'string') {
-            hdrs[h[0].toLowerCase()] = h[1];
-          }
-        }
-      }
-      const isSpam = (hdrs['x-spam-flag'] || '').toLowerCase() === 'yes' || (hdrs['x-spam-status'] || '').toLowerCase().startsWith('yes');
-      const isVirus = Boolean(hdrs['x-virus-infected'] || (hdrs['x-virus-status'] || '').toLowerCase().includes('infected'));
-      if (!isSpam && !isVirus) {
-        return NextResponse.json({ action: 'accept' });
-      }
-      payload.action = isVirus ? 'reject' : 'quarantine';
-      payload.from = payload.envelope?.from?.address || '';
-      payload.to = Array.isArray(payload.envelope?.to)
-        ? payload.envelope.to.map((r: any) => r?.address).filter(Boolean)
-        : [];
-      payload.message_id = hdrs['message-id'] || payload.context?.messageId || `stalwart-${Date.now()}`;
-      payload.subject = hdrs['subject'] || '(No Subject)';
-      payload.headers = hdrs;
+      return NextResponse.json({ action: 'accept' });
     }
 
     const { action, score, message_id, message_digest } = payload;

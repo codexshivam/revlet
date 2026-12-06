@@ -367,12 +367,16 @@ async function resolvePublicDnsRecords(
       ? `${normalizedDomain}:byodkim:${dkimConfig.selector}:${dkimConfig.publicKey}`
       : `${normalizedDomain}:${dkimConfig.tokens.slice(0, 3).join(',')}`;
   if (!bypassCache) {
-    const cached = await cache.get(`dns:records:${cacheKey}`);
-    if (cached) {
-      const parsed = JSON.parse(cached as string);
-      if (parsed.expiresAt > Date.now()) {
-        return parsed.records;
+    try {
+      const cached = await cache.get(`dns:records:${cacheKey}`);
+      if (cached) {
+        const parsed = typeof cached === 'string' ? JSON.parse(cached) : (cached as { expiresAt?: number; records?: Array<{ type: string; name: string; content: string; priority?: number }> });
+        if (parsed && typeof parsed === 'object' && typeof parsed.expiresAt === 'number' && parsed.expiresAt > Date.now() && Array.isArray(parsed.records)) {
+          return parsed.records;
+        }
       }
+    } catch {
+      // Fall through to live DNS lookup if cached entry is malformed
     }
   }
 

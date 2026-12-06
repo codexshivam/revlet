@@ -4,7 +4,6 @@ interface TransferEnv {
   STALWART_ADMIN_USER?: string;
   STALWART_ADMIN_TOKEN?: string;
   REVLET_MAIL_TRANSFER_SECRET?: string;
-  UPLOAD_TICKETS: R2Bucket;
 }
 
 function decode(value: string) {
@@ -33,7 +32,7 @@ export async function handleMailTransfer(request: Request, env: TransferEnv) {
   const senderOrigin = request.headers.get('Origin');
   const cors = senderOrigin === origin ? {
     'Access-Control-Allow-Origin': origin,
-    'Access-Control-Allow-Methods': 'PUT, GET, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
     'Access-Control-Allow-Headers': 'authorization, content-type',
     Vary: 'Origin',
   } : {};
@@ -48,50 +47,16 @@ export async function handleMailTransfer(request: Request, env: TransferEnv) {
     return json({ ok: false, error: 'Mail transfer is unavailable.' }, 503);
   }
 
-  const upload = request.method === 'PUT';
-  if ((upload && senderOrigin !== origin) || (!upload && request.method !== 'GET')) {
-    return json({ ok: false, error: 'Invalid mail transfer request.' }, 403);
-  }
-  const url = new URL(request.url);
-  const token = upload
-    ? request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') || ''
-    : url.searchParams.get('ticket') || '';
+  if (request.method !== 'GET') return json({ ok: false, error: 'Use the validated attachment upload endpoint.' }, 405);
+  const token = new URL(request.url).searchParams.get('ticket') || '';
   const ticket = await verifyTicket(token, secret);
-  if (!ticket || ticket.operation !== (upload ? 'upload' : 'download')) {
+  if (!ticket || ticket.operation !== 'download') {
     return json({ ok: false, error: 'Mail transfer authorization expired or invalid.' }, 403);
   }
   const provider = new URL(env.STALWART_URL);
   if (provider.protocol !== 'https:') return json({ ok: false }, 503);
   const auth = `Basic ${btoa(`${env.STALWART_ADMIN_USER}:${env.STALWART_ADMIN_TOKEN}`)}`;
   const segment = (value: string) => encodeURIComponent(value);
-  if (upload) {
-    if (!request.body || !Number.isSafeInteger(ticket.size) || ticket.size < 0 || ticket.size > 15 * 1024 * 1024 ||
-        !/^[a-z0-9][a-z0-9.+_-]*\/[a-z0-9][a-z0-9.+_-]*$/i.test(ticket.type)) {
-      return json({ ok: false, error: 'Invalid attachment length or format.' }, 400);
-    }
-    try {
-      const used = await env.UPLOAD_TICKETS.put(`used/${ticket.nonce}`, '', { onlyIf: { etagDoesNotMatch: '*' } });
-      if (!used) return json({ ok: false, error: 'This upload authorization has already been used.' }, 409);
-      const body = new FixedLengthStream(ticket.size);
-      const written = request.body.pipeTo(body.writable);
-      provider.pathname = `/jmap/upload/${segment(ticket.accountId)}/`;
-      const [response] = await Promise.all([
-        fetch(provider, {
-          method: 'POST', body: body.readable, redirect: 'error',
-          signal: AbortSignal.timeout(90000), headers: { Authorization: auth, 'Content-Type': ticket.type },
-        }), written,
-      ]);
-      if (!response.ok) return json({ ok: false, error: 'The mail server rejected the attachment.' }, 502);
-      const result = await response.json() as { blobId?: string; size?: number };
-      if (typeof result.blobId !== 'string' || result.size !== ticket.size) {
-        return json({ ok: false, error: 'The mail server did not confirm the attachment.' }, 502);
-      }
-      return json({ ok: true, attachment: { blobId: result.blobId, size: result.size, name: ticket.name, type: ticket.type } }, 200);
-    } catch {
-      return json({ ok: false, error: 'Upload interrupted. Please retry.' }, 502);
-    }
-  }
-
   if (!/^[a-zA-Z0-9._:-]{1,256}$/.test(ticket.blobId)) return json({ ok: false }, 400);
   provider.pathname = `/jmap/download/${segment(ticket.accountId)}/${segment(ticket.blobId)}/${segment(ticket.name)}`;
   const type = ticket.type === 'message/rfc822' ? ticket.type : 'application/octet-stream';

@@ -3,7 +3,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 
 const collection = () => adminDb.collection('mailSnoozes');
-const MAX_SNOOZE_ATTEMPTS = 10;
 
 function authorized(req: NextRequest) {
   const secret = process.env.REVLET_MAIL_INTERNAL_SECRET?.trim();
@@ -50,10 +49,6 @@ export async function GET(req: NextRequest) {
           const d = fresh.data() || {};
           if (typeof d.checkAt === 'number' && d.checkAt > now) return null;
           const prevAttempts = Number(d.attempts || 0);
-          if (prevAttempts >= MAX_SNOOZE_ATTEMPTS) {
-            tx.delete(ref);
-            return null;
-          }
           const claimId = randomUUID();
           const attempts = prevAttempts + 1;
           tx.update(ref, {
@@ -89,10 +84,6 @@ export async function PATCH(req: NextRequest) {
       return 'ok' as const;
     }
     const attempts = Number(d.attempts || 1);
-    if (attempts >= MAX_SNOOZE_ATTEMPTS) {
-      tx.delete(ref);
-      return 'ok' as const;
-    }
     const backoffMinutes = Math.min(30, 2 ** Math.min(attempts, 5));
     tx.update(ref, {
       status: 'pending',

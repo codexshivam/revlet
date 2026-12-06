@@ -1,4 +1,5 @@
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { randomUUID } from 'node:crypto';
 import { adminDb } from '@/firebase/admin';
 import {
   resolveOrganizationOwnerEmail,
@@ -1004,6 +1005,32 @@ export async function assertActiveMailDomainBinding(
   }
 
   return domain;
+}
+
+export async function reserveMailRoutingChange(orgId: string, addresses: string[] = []) {
+  const ref = adminDb.collection('organizations').doc(orgId)
+    .collection('mailRoutingReservations').doc('active');
+  const token = randomUUID();
+  await adminDb.runTransaction(async tx => {
+    const existing = await tx.get(ref);
+    if (existing.exists && Number(existing.get('expiresAt')) > Date.now()) {
+      throw new Error('Another email routing change is in progress. Try again shortly.');
+    }
+    tx.set(ref, {
+      token,
+      addresses: [...new Set(addresses.map(address => address.trim().toLowerCase()).filter(Boolean))],
+      expiresAt: Date.now() + 10 * 60_000,
+    });
+  });
+  return async () => {
+    try {
+      await adminDb.runTransaction(async tx => {
+        if ((await tx.get(ref)).get('token') === token) tx.delete(ref);
+      });
+    } catch {
+      console.warn('[Mail routing] Reservation release failed. The lease will expire.');
+    }
+  };
 }
 
 export async function isEmailAddressTakenInOrg(

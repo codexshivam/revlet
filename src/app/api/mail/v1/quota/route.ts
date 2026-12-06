@@ -321,11 +321,33 @@ export async function POST(req: NextRequest) {
         : 0;
 
       if (submissionRef) {
+        const groupRecipients: Record<string, string[]> = {};
+        for (let offset = 0; offset < recipients.length; offset += 30) {
+          const groups = await tx.get(orgRef.collection('mailGroups')
+            .where('groupEmail', 'in', recipients.slice(offset, offset + 30)));
+          for (const group of groups.docs) {
+            const config = group.data();
+            if (config.routingStatus && config.routingStatus !== 'active') continue;
+            const groupEmail = String(config.groupEmail);
+            const domain = groupEmail.split('@')[1];
+            const members: unknown[] = Array.isArray(config.memberEmails) ? config.memberEmails : [];
+            const external = [...new Set(members.flatMap(member => {
+              if (typeof member !== 'string') return [];
+              const email = member.trim().toLowerCase();
+              return email.length <= 320 && /^[^\s@]+@[^\s@]+$/.test(email) && email.split('@')[1] !== domain ? [email] : [];
+            }))];
+            if (external.length) groupRecipients[groupEmail] = external;
+          }
+        }
+        if (Buffer.byteLength(JSON.stringify(groupRecipients)) > 240_000) {
+          return { allowed: false, smtpCode: 553, smtpMessage: 'Too many expanded group recipients for one submission.' };
+        }
         tx.set(submissionRef, {
           fromEmail,
           actorUid,
           ownerEmail,
           recipients,
+          groupRecipients,
           recipientCount,
           ...(typeof body.smtpQueueId === 'string' ? { smtpQueueId: body.smtpQueueId } : {}),
           submissionStatus: 'pending',

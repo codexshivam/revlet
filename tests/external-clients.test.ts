@@ -111,6 +111,13 @@ test('submission policy binds the authenticated sender, evaluates decoded MIME a
     get: async (ref: {path:string}) => {
       if (ref.path.endsWith('/user')) return doc(ref.path,{ status:'active', primaryEmail: owner });
       if (ref.path.endsWith('/mailLegalHolds')) return { docs: [] };
+      if (ref.path.endsWith('/mailGroups')) return {
+        docs: [doc(ref.path + '/group', {
+          groupEmail: 'recipient@example.test',
+          routingStatus: 'active',
+          memberEmails: ['internal@example.test', 'external@other.test'],
+        })],
+      };
       if (ref.path.endsWith('/appPasswords')) return { docs: [doc('device',{label:'device'})] };
       if (ref.path.includes('/mailQuotaSubmissions/')) return { ...doc(ref.path,submissions.get(ref.path)), exists: submissions.has(ref.path) };
       return doc(ref.path,org);
@@ -144,6 +151,9 @@ test('submission policy binds the authenticated sender, evaluates decoded MIME a
   assert.equal(submissions.size,0);
   const clean = await send();
   assert.equal(clean.action,'accept');
+  assert.deepEqual([...submissions.values()][0]?.groupRecipients, {
+    'recipient@example.test': ['external@other.test'],
+  });
   const marker = clean.modifications.find((m: {name?:string}) => m.name === 'X-Revlet-Submission');
   assert.match(marker.value,/^v2\.org\.smtp_[a-f0-9]{64}\.[a-f0-9]{64}$/);
   assert.ok(clean.modifications.some((m: {type:string}) => m.type === 'replaceContents'));

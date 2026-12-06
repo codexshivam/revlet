@@ -279,6 +279,7 @@ export async function POST(req: NextRequest) {
       notificationType === 'DeliveryDelay' ? sesEvent.deliveryDelay?.delayedRecipients :
       sesEvent.mail?.destination
     );
+    const providerDestinations = new Set(addresses(sesEvent.mail?.destination));
     const statsBounce = isPermanentBounce && !['Suppressed', 'OnAccountSuppressionList', 'OnTenantSuppressionList', 'UnsubscribedRecipient', 'EmailValidationSuppressed'].includes(sesEvent.bounce?.bounceSubType);
     const statsComplaint = isComplaint && sesEvent.complaint?.complaintFeedbackType !== 'not-spam' &&
       !['OnAccountSuppressionList', 'OnTenantSuppressionList'].includes(sesEvent.complaint?.complaintSubType);
@@ -305,7 +306,16 @@ export async function POST(req: NextRequest) {
       if (!d || marker && !submission) return { skipped: true as const };
       const domain = String(d.mailDomain || d.domain || sourceDomain);
       const recordedRecipients = Array.isArray(submission?.recipients) ? new Set(submission.recipients) : null;
-      const relevantRecipients = recordedRecipients ? affected.filter(email => recordedRecipients.has(email)) : affected;
+      const expansion: Record<string, string[]> = submission?.groupRecipients || {};
+      const expandedMembers = new Set(Object.values(expansion).flat());
+      const relevantRecipients = recordedRecipients ? affected.filter(email => recordedRecipients.has(email) ||
+        (expandedMembers.has(email) && providerDestinations.has(email))) : affected;
+      const groupNotices = Object.entries(expansion).flatMap(([group, members]) =>
+        members.some(member => !recordedRecipients?.has(member) && relevantRecipients.includes(member)) ? [group] : []);
+      const noticeRecipients = [...new Set([
+        ...relevantRecipients.filter(email => !recordedRecipients || recordedRecipients.has(email)),
+        ...groupNotices,
+      ])];
       const currentMonthKey = new Date().toISOString().slice(0, 7);
       const sameMonth = d.mailBounceBucket === currentMonthKey;
       const inCurrentCohort = Number.isFinite(eventTimestamp) &&
@@ -334,18 +344,36 @@ export async function POST(req: NextRequest) {
         );
         const state = notificationType === 'Delivery' ? 'delivered'
           : isBounce || notificationType === 'Reject' ? 'failed' : 'queued';
+        const previousMembers = new Map<string, string>(Object.entries(submission.expandedRecipientStatus || {}));
+        for (const email of eventRecipients) {
+          if (!expandedMembers.has(email) || !providerDestinations.has(email)) continue;
+          const previous = previousMembers.get(email);
+          if (state === 'failed' || !previous || (state === 'delivered' && previous === 'queued')) {
+            previousMembers.set(email, state);
+          }
+        }
         const update = submission.recipients.map((email: string) => {
           const current = old.get(email) || { email, state: 'queued' };
+          const members = expansion[email];
+          if (members?.some(member => previousMembers.has(member))) {
+            if (!members.some(member => eventRecipients.has(member) && providerDestinations.has(member))) return current;
+            const states = members.map(member => previousMembers.get(member) || 'queued');
+            const groupState = states.every(member => member === 'failed') ? 'failed'
+              : states.some(member => member === 'failed') ? 'partial'
+              : states.every(member => member === 'delivered') ? 'delivered' : 'queued';
+            return { email, state: groupState, providerEvent: notificationType };
+          }
           if (!eventRecipients.has(email) || (state === 'queued' && current.state !== 'queued') ||
               (state === 'delivered' && current.state === 'failed' && current.providerEvent)) return current;
           return { email, state, providerEvent: notificationType };
         });
         const failedRecipients = update.filter((entry: any) => entry.state === 'failed');
         const deliveryState = failedRecipients.length === update.length ? 'failed'
-          : failedRecipients.length ? 'partial'
+          : failedRecipients.length || update.some((entry: any) => entry.state === 'partial') ? 'partial'
           : update.every((entry: any) => entry.state === 'delivered') ? 'delivered' : 'queued';
         tx.update(submissionRef, {
           recipientStatus: update, failedRecipients, deliveryState,
+          expandedRecipientStatus: Object.fromEntries(previousMembers),
           providerDeliveryUpdatedAt: new Date().toISOString(),
         });
       }
@@ -367,6 +395,8 @@ export async function POST(req: NextRequest) {
         autoPaused: shouldAutoPause,
         wasAlreadyPaused,
         orgData: d,
+        noticeRecipients,
+        hasExpandedNotice: groupNotices.length > 0,
       };
     });
 
@@ -377,19 +407,13 @@ export async function POST(req: NextRequest) {
 
     if (
       isPermanentBounce &&
+      result.noticeRecipients.length > 0 &&
       sourceEmail &&
       sourceEmail !== 'mailer-daemon@revlet.me' &&
       !sourceEmail.startsWith('mailer-daemon@')
     ) {
       try {
-        const bouncedRecipients: string[] = Array.isArray(
-          sesEvent.bounce?.bouncedRecipients
-        )
-          ? sesEvent.bounce.bouncedRecipients
-              .map((r: any) => String(r?.emailAddress || '').trim())
-              .filter(Boolean)
-          : [];
-        const diagnosticCode =
+        const diagnosticCode = result.hasExpandedNotice ? 'One or more group deliveries failed' :
           sesEvent.bounce?.bouncedRecipients?.[0]?.diagnosticCode ||
           sesEvent.bounce?.bounceSubType ||
           'Permanent delivery failure';
@@ -401,9 +425,7 @@ export async function POST(req: NextRequest) {
           subtitle: 'Mail Delivery Subsystem · mailer-daemon@revlet.me',
           summaryLines: [
             'An error occurred while trying to deliver your message to the following recipient(s):',
-            ...(bouncedRecipients.length > 0
-              ? bouncedRecipients
-              : ['Unknown recipient']),
+            ...result.noticeRecipients,
           ],
           details: [
             { label: 'Reporting MTA', value: 'mx.revlet.me (mailer-daemon@revlet.me)' },

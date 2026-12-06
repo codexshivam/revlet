@@ -8,6 +8,7 @@ import { enforceRateLimit } from '@/lib/security/rate-limit';
 import {
   assertActiveMailDomainBinding,
   isEmailAddressTakenInOrg,
+  reserveMailRoutingChange,
   logMailAuditEvent,
   syncStalwartSharedMailboxPrincipal,
   deleteStalwartSharedMailboxPrincipal,
@@ -1085,6 +1086,7 @@ export async function createSharedMailbox(
   },
   stepUpToken?: string
 ) {
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const auth = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     assertStepUpMfa(auth.uid, stepUpToken);
@@ -1099,6 +1101,7 @@ export async function createSharedMailbox(
     const localPart = validateSharedMailboxLocalPart(input.localPart);
 
     const email = `${localPart}@${domain}`;
+    releaseRouting = await reserveMailRoutingChange(orgId, [email]);
     const conflict = await isEmailAddressTakenInOrg(orgId, email);
     if (conflict) {
       throw new Error(conflict);
@@ -1172,6 +1175,8 @@ export async function createSharedMailbox(
     return { success: true, data: { id: ref.id, ...record } };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed to create shared mailbox.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
@@ -1182,11 +1187,13 @@ export async function updateSharedMailboxDelegates(
   delegatesInput: SharedMailboxDelegate[],
   stepUpToken?: string
 ) {
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const auth = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     assertStepUpMfa(auth.uid, stepUpToken);
     const orgDomain = await assertActiveMailDomainBinding(orgId, auth.orgData);
 
+    releaseRouting = await reserveMailRoutingChange(orgId);
     const safeMailboxId = assertSafeDocId(mailboxId, 'shared mailbox');
     const docRef = adminDb
       .collection('organizations')
@@ -1264,6 +1271,8 @@ export async function updateSharedMailboxDelegates(
     };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed to update shared mailbox delegates.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
@@ -1273,11 +1282,13 @@ export async function deleteSharedMailbox(
   mailboxId: string,
   stepUpToken?: string
 ) {
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const auth = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     assertStepUpMfa(auth.uid, stepUpToken);
     await assertActiveMailDomainBinding(orgId, auth.orgData);
 
+    releaseRouting = await reserveMailRoutingChange(orgId);
     const safeMailboxId = assertSafeDocId(mailboxId, 'shared mailbox');
     const docRef = adminDb
       .collection('organizations')
@@ -1303,6 +1314,8 @@ export async function deleteSharedMailbox(
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed to delete shared mailbox.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 

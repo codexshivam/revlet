@@ -69,6 +69,10 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
+      match /mailRoutingReservations/{reservationId} {
+        allow read, write: if false;
+      }
+
       match /mailOrgUnits/{mailOuId} {
         allow read, write: if false;
       }

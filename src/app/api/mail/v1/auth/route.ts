@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { calculateRollingQuota } from '@/lib/mail-internal';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
+import { enforceRateLimit } from '@/lib/security/rate-limit-upstash';
 import {
   verifyMailPasswordHash,
   buildCanonicalStalwartEmails,
@@ -49,6 +50,7 @@ export async function POST(req: NextRequest) {
       .object({
         email: z.string().trim().email().transform((v) => v.toLowerCase()),
         password: z.string().min(1).max(1024),
+        webmail: z.boolean().optional(),
       })
       .safeParse(rawBody);
 
@@ -122,6 +124,20 @@ export async function POST(req: NextRequest) {
     }
 
     const userData = matchedDoc.data();
+    if (parsed.data.webmail) {
+      const limit = await enforceRateLimit({
+        key: JSON.stringify([orgDoc.id, matchedDoc.id]),
+        bucket: 'webmail-mailbox-login',
+        limit: 8,
+        windowSec: 900,
+      });
+      if (!limit.allowed) {
+        return NextResponse.json({ ok: false, error: 'Too many sign-in attempts. Please wait and try again.' }, {
+          status: 429,
+          headers: { 'Retry-After': String(Math.max(1, limit.retryAfterSec)) },
+        });
+      }
+    }
     const isPasswordValid = await verifyMailPasswordHash(passwordInput, userData.passwordHash);
     if (!isPasswordValid || userData.status !== 'active') {
       return NextResponse.json({ ok: false, error: 'Invalid email or password.' }, { status: 401 });

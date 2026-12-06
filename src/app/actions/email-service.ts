@@ -13,6 +13,7 @@ import { encryptToken, decryptToken } from '@/lib/security/encryption';
 import {
   assertActiveMailDomainBinding,
   isEmailAddressTakenInOrg,
+  reserveMailRoutingChange,
   logMailAuditEvent,
   callStalwartJmap,
   dispatchStalwartApi,
@@ -188,6 +189,7 @@ async function syncStalwartGroupPrincipal(params: {
   const existingMl = mlList.find(
     (m) => (m.emailAddress || '').toLowerCase() === cleanEmail
   );
+  if (existingMl && params.isCreate) throw new Error('A provider route already exists for this group address.');
 
   const recipientsEntries = new Map<string, boolean>();
   for (const member of params.memberEmails || []) {
@@ -240,7 +242,7 @@ async function syncStalwartGroupPrincipal(params: {
 }
 
 // ============================================================================
-function validateGroupDestinations(groupEmail: string, members: string[], allowed: unknown) {
+async function validateGroupDestinations(orgId: string, groupEmail: string, members: string[], allowed: unknown) {
   const domain = groupEmail.split('@')[1];
   const approved = new Set(Array.isArray(allowed)
     ? allowed.filter((address): address is string => typeof address === 'string').map((address) => address.toLowerCase().trim())
@@ -249,6 +251,19 @@ function validateGroupDestinations(groupEmail: string, members: string[], allowe
     if (member === groupEmail || (member.split('@')[1] !== domain && !approved.has(member))) {
       throw new Error('Group recipients must be on this domain or explicitly approved for external forwarding.');
     }
+  }
+  const localMembers = members.filter(member => member.split('@')[1] === domain);
+  if (!localMembers.length) return;
+  const users = await adminDb.collection('organizations').doc(orgId).collection('mailUsers').get();
+  const activeAddresses = new Set(users.docs.flatMap((doc) => {
+    const user = doc.data();
+    if ((user.status || 'active') !== 'active') return [];
+    return [user.primaryEmail, ...(Array.isArray(user.aliases) ? user.aliases : [])]
+      .filter((address): address is string => typeof address === 'string')
+      .map(address => address.trim().toLowerCase());
+  }));
+  if (localMembers.some(member => !activeAddresses.has(member))) {
+    throw new Error('Local group recipients must be active mailboxes or their aliases.');
   }
 }
 
@@ -1071,9 +1086,11 @@ export async function updateMailCatchAll(
   catchAllUserId: string | null
 ) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
+    releaseRouting = await reserveMailRoutingChange(orgId);
     const previousCatchAllUserId: string | null = orgData.mailCatchAllUserId || null;
 
     let catchAllEmail: string | null = null;
@@ -1183,6 +1200,8 @@ export async function updateMailCatchAll(
     };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to update Catch-All routing.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
@@ -1422,6 +1441,7 @@ export async function createMailUser(
   }
 ) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Add', 'Email: Admin']);
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
@@ -1462,6 +1482,7 @@ export async function createMailUser(
     }
 
     const primaryEmail = `${prefixCheck.prefix}@${domain}`;
+    releaseRouting = await reserveMailRoutingChange(orgId, [primaryEmail]);
     const conflictError = await isEmailAddressTakenInOrg(orgId, primaryEmail);
     if (conflictError) {
       return { success: false, error: conflictError };
@@ -1528,6 +1549,8 @@ export async function createMailUser(
     };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to create email account.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
@@ -1538,9 +1561,11 @@ export async function updateMailUserAccount(
   payload: { firstName: string; lastName: string; orgUnitPath?: string }
 ) {
   if (!orgId || !userId) return { success: false, error: 'Missing parameters.' };
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
+    releaseRouting = await reserveMailRoutingChange(orgId);
 
     const firstCheck = validateAndSanitizeInput(payload.firstName || '', 'First name', {
       required: true,
@@ -1616,6 +1641,8 @@ export async function updateMailUserAccount(
     };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to update account details.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
@@ -1758,10 +1785,15 @@ export async function manageMailUserAlias(
   payload: { aliasPrefix?: string; targetAlias?: string; updatedAliasPrefix?: string }
 ) {
   if (!orgId || !userId) return { success: false, error: 'Missing parameters.' };
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
 
+    const requestedAliases = [payload.aliasPrefix, payload.updatedAliasPrefix]
+      .filter((prefix): prefix is string => Boolean(prefix))
+      .map(prefix => `${prefix}@${domain}`);
+    releaseRouting = await reserveMailRoutingChange(orgId, [...requestedAliases, payload.targetAlias || '']);
     const userRef = adminDb
       .collection('organizations')
       .doc(orgId)
@@ -1779,6 +1811,9 @@ export async function manageMailUserAlias(
     }
     const isDisabled = userData.status !== 'active';
     const currentAliases: string[] = Array.isArray(userData.aliases) ? [...userData.aliases] : [];
+    const originalAliases = [...currentAliases];
+    let oldAddress: string | undefined;
+    let replacementAddress: string | undefined;
 
     if (action === 'add') {
       if (currentAliases.length >= MAX_ALIASES_PER_USER) {
@@ -1816,10 +1851,13 @@ export async function manageMailUserAlias(
         if (conflict) {
           return { success: false, error: conflict };
         }
+        oldAddress = oldAlias;
+        replacementAddress = updatedAlias;
         currentAliases[idx] = updatedAlias;
       }
     } else if (action === 'remove') {
       const target = (payload.targetAlias || '').toLowerCase().trim();
+      if (currentAliases.some(alias => alias.toLowerCase() === target)) oldAddress = target;
       const filtered = currentAliases.filter((a) => a.toLowerCase() !== target);
       currentAliases.length = 0;
       currentAliases.push(...filtered);
@@ -1829,22 +1867,57 @@ export async function manageMailUserAlias(
 
     const updatedAt = new Date().toISOString();
 
-    // Synchronize canonical emails array (primaryEmail at index 0 + aliases + catch-all) to Stalwart first
-    await syncStalwartUserPrincipal({
+    const groupCollection = adminDb.collection('organizations').doc(orgId).collection('mailGroups');
+    const groupChanges = oldAddress ? (await groupCollection.get()).docs.flatMap(doc => {
+      const group = doc.data() as MailGroupRecord;
+      const previous = Array.isArray(group.memberEmails) ? group.memberEmails : [];
+      if (!previous.some(address => address.trim().toLowerCase() === oldAddress)) return [];
+      const members = previous.flatMap(address => address.trim().toLowerCase() === oldAddress
+        ? (replacementAddress ? [replacementAddress] : [])
+        : [address]);
+      return [{ ref: doc.ref, group, previous, members: [...new Set(members)] }];
+    }) : [];
+    if (groupChanges.length >= 500) throw new Error('Too many affected mail groups for one alias change.');
+
+    const syncAliases = (aliases: string[]) => syncStalwartUserPrincipal({
       primaryEmail: userData.primaryEmail,
       displayName: userData.displayName || userData.firstName,
       orgUnitPath: userData.orgUnitPath || '/',
-      aliases: currentAliases,
+      aliases,
       domain,
       isCatchAllTarget: !isDisabled && orgData.mailCatchAllUserId === userId,
       disabled: isDisabled,
       expectedPrincipalId: userData.stalwartAccountId || null,
     });
 
-    await userRef.update({
-      aliases: currentAliases,
-      updatedAt,
-    });
+    const attemptedGroups: typeof groupChanges = [];
+    try {
+      await syncAliases(currentAliases);
+      const batch = adminDb.batch();
+      batch.update(userRef, { aliases: currentAliases, updatedAt });
+      for (const change of groupChanges) {
+        attemptedGroups.push(change);
+        await syncStalwartGroupPrincipal({
+          groupEmail: change.group.groupEmail, name: change.group.name, memberEmails: change.members,
+        });
+        batch.update(change.ref, { memberEmails: change.members, routingStatus: 'active', updatedAt });
+      }
+      await batch.commit();
+    } catch (error) {
+      const rollback = await Promise.allSettled([
+        syncAliases(originalAliases),
+        ...attemptedGroups.map(change => syncStalwartGroupPrincipal({
+          groupEmail: change.group.groupEmail, name: change.group.name, memberEmails: change.previous,
+        }).catch(async failure => {
+          await change.ref.update({ routingStatus: 'failed' });
+          throw failure;
+        })),
+      ]);
+      if (rollback.some(result => result.status === 'rejected')) {
+        throw new Error('Alias change failed and Stalwart rollback could not be confirmed.');
+      }
+      throw error;
+    }
 
     await logMailAuditEvent({
       orgId,
@@ -1861,6 +1934,8 @@ export async function manageMailUserAlias(
     };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to update email aliases.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
@@ -1871,9 +1946,11 @@ export async function toggleMailUserSuspend(
   suspend: boolean
 ) {
   if (!orgId || !userId) return { success: false, error: 'Missing parameters.' };
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
+    releaseRouting = await reserveMailRoutingChange(orgId);
     const userRef = adminDb
       .collection('organizations')
       .doc(orgId)
@@ -1941,14 +2018,18 @@ export async function toggleMailUserSuspend(
       success: false,
       error: error.message || 'Failed to update account suspension status.',
     };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
 export async function deleteMailUserAccount(idToken: string, orgId: string, userId: string) {
   if (!orgId || !userId) return { success: false, error: 'Missing parameters.' };
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
+    releaseRouting = await reserveMailRoutingChange(orgId);
     const userRef = adminDb
       .collection('organizations')
       .doc(orgId)
@@ -2015,14 +2096,18 @@ export async function deleteMailUserAccount(idToken: string, orgId: string, user
     };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to delete email account.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
 export async function recoverMailUserAccount(idToken: string, orgId: string, userId: string) {
   if (!orgId || !userId) return { success: false, error: 'Missing parameters.' };
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
+    releaseRouting = await reserveMailRoutingChange(orgId);
     const userRef = adminDb
       .collection('organizations')
       .doc(orgId)
@@ -2089,6 +2174,8 @@ export async function recoverMailUserAccount(idToken: string, orgId: string, use
     };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to recover email account.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
@@ -2139,6 +2226,7 @@ export async function createMailGroup(
   }
 ) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
@@ -2157,6 +2245,7 @@ export async function createMailGroup(
     }
 
     const groupEmail = `${prefixCheck.prefix}@${domain}`;
+    releaseRouting = await reserveMailRoutingChange(orgId, [groupEmail]);
     const conflict = await isEmailAddressTakenInOrg(orgId, groupEmail);
     if (conflict) {
       return { success: false, error: conflict };
@@ -2182,7 +2271,7 @@ export async function createMailGroup(
     }
     const memberEmails = Array.from(new Set(rawMembers));
 
-    validateGroupDestinations(groupEmail, memberEmails, orgData.mailApprovedForwardingAddresses);
+    await validateGroupDestinations(orgId, groupEmail, memberEmails, orgData.mailApprovedForwardingAddresses);
     const now = new Date().toISOString();
 
     const docRef = await adminDb
@@ -2231,6 +2320,8 @@ export async function createMailGroup(
     };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to create group.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
@@ -2245,9 +2336,11 @@ export async function updateMailGroup(
   }
 ) {
   if (!orgId || !groupId) return { success: false, error: 'Missing parameters.' };
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     await assertActiveMailDomainBinding(orgId, orgData);
+    releaseRouting = await reserveMailRoutingChange(orgId);
     const groupRef = adminDb
       .collection('organizations')
       .doc(orgId)
@@ -2296,7 +2389,7 @@ export async function updateMailGroup(
       memberEmails = Array.isArray(current.memberEmails) ? current.memberEmails : [];
     }
 
-    validateGroupDestinations(current.groupEmail, memberEmails, orgData.mailApprovedForwardingAddresses);
+    await validateGroupDestinations(orgId, current.groupEmail, memberEmails, orgData.mailApprovedForwardingAddresses);
     const updatedAt = new Date().toISOString();
     await groupRef.update({
       name,
@@ -2337,14 +2430,18 @@ export async function updateMailGroup(
     };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to update group.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
 export async function deleteMailGroup(idToken: string, orgId: string, groupId: string) {
   if (!orgId || !groupId) return { success: false, error: 'Missing parameters.' };
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     await assertActiveMailDomainBinding(orgId, orgData);
+    releaseRouting = await reserveMailRoutingChange(orgId);
     const groupRef = adminDb
       .collection('organizations')
       .doc(orgId)
@@ -2399,6 +2496,8 @@ export async function deleteMailGroup(idToken: string, orgId: string, groupId: s
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to delete group.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 
@@ -2423,10 +2522,12 @@ export async function bulkCreateMailUsers(
     return { success: false, error: 'Bulk import is limited to 200 accounts per batch.' };
   }
 
+  let releaseRouting: (() => Promise<void>) | undefined;
   try {
     const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Add', 'Email: Admin']);
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
 
+    releaseRouting = await reserveMailRoutingChange(orgId, rows.map(row => row.emailPrefix + '@' + domain));
     const orgRef = adminDb.collection('organizations').doc(orgId);
     const colRef = orgRef.collection('mailUsers');
     const [existingUsersSnap, existingGroupsSnap, existingSharedSnap] = await Promise.all([
@@ -2590,6 +2691,8 @@ export async function bulkCreateMailUsers(
     };
   } catch (error: any) {
     return { success: false, error: error.message || 'Failed to import email accounts.' };
+  } finally {
+    await releaseRouting?.();
   }
 }
 

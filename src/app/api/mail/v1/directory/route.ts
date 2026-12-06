@@ -147,15 +147,28 @@ export async function GET(req: NextRequest) {
       })
       .filter((u) => u.status === 'active');
 
-    const groups = groupsSnap.docs.map((doc) => {
+    const viewerId = req.nextUrl.searchParams.get('viewerId');
+    const viewer = viewerId ? mailboxes.find(mailbox => mailbox.id === viewerId) : undefined;
+    if (viewerId && !viewer) {
+      return NextResponse.json({ ok: false, error: 'Organization directory unavailable.' }, { status: 403 });
+    }
+    const viewerAddresses = new Set(viewer
+      ? [viewer.primaryEmail, ...viewer.aliases].map(address => String(address).trim().toLowerCase()).filter(Boolean)
+      : []);
+    const groups = groupsSnap.docs.flatMap((doc) => {
       const d = doc.data();
-      return {
+      if (d.routingStatus === 'failed' || d.routingStatus === 'pending') return [];
+      const members = new Set((Array.isArray(d.memberEmails) ? d.memberEmails : [])
+        .filter((address: unknown): address is string => typeof address === 'string')
+        .map((address: string) => address.trim().toLowerCase()).filter(Boolean));
+      return [{
         id: doc.id,
         name: d.name || '',
         groupEmail: d.groupEmail || '',
         orgUnitPath: d.orgUnitPath || '/',
-        memberEmails: Array.isArray(d.memberEmails) ? d.memberEmails : [],
-      };
+        memberCount: members.size,
+        isMember: [...viewerAddresses].some(address => members.has(address)),
+      }];
     });
 
     const orgUnits = ousSnap.docs.map((doc) => {

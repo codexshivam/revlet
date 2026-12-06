@@ -1,3 +1,4 @@
+import { MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -129,6 +130,11 @@ export async function POST(req: NextRequest) {
     const sendAt = new Date(typeof body.sendAt === 'string' ? body.sendAt : '');
     if (!Number.isFinite(sendAt.getTime()) || sendAt.getTime() <= Date.now()) {
       return NextResponse.json({ ok: false, error: 'Choose a time in the future.' }, { status: 400 });
+    }
+    const recipients = new Set([body.to, body.cc, body.bcc].flatMap(list => Array.isArray(list) ? list : [])
+      .filter((email): email is string => typeof email === 'string').map(email => email.trim().toLowerCase()).filter(Boolean));
+    if (!recipients.size || recipients.size > MAX_SES_RECIPIENTS) {
+      return NextResponse.json({ ok: false, error: `Use between 1 and ${MAX_SES_RECIPIENTS} recipients per message.` }, { status: 400 });
     }
     const record = {
       id,

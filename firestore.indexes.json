@@ -52,6 +52,9 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "mailDispatchCancels", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "mailSettingsCommits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
+    { "collectionGroup": "rspamdDedup", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "mailSettingsWriters", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "mailRateLimits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "revokedMailSessions", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },

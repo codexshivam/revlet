@@ -162,14 +162,43 @@ export async function POST(req: NextRequest) {
       timestamp: FieldValue.serverTimestamp(),
     };
 
+    const payloadHash = crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          sendAt,
+          subject: record.subject,
+          to: record.to,
+          cc: record.cc,
+          bcc: record.bcc,
+          bodyText: record.bodyText,
+          bodyHtml: record.bodyHtml,
+          attachments: record.attachments,
+        })
+      )
+      .digest('hex');
+
     const ref = adminDb.collection('organizations').doc(orgId).collection('mailScheduledMessages').doc(id);
-    const saved = await adminDb.runTransaction(async (tx) => {
+    const txOutcome = await adminDb.runTransaction(async (tx) => {
       const existing = await tx.get(ref);
-      if (existing.exists) return existing.data();
-      tx.set(ref, record);
-      return record;
+      if (existing.exists) {
+        const prev = existing.data();
+        if (prev?.payloadHash && prev.payloadHash !== payloadHash) {
+          return { conflict: true as const };
+        }
+        return { conflict: false as const, saved: prev };
+      }
+      const nextRecord = { ...record, payloadHash };
+      tx.set(ref, nextRecord);
+      return { conflict: false as const, saved: nextRecord };
     });
-    return NextResponse.json({ ok: true, scheduled: { id: saved?.id || id } });
+    if (txOutcome.conflict) {
+      return NextResponse.json(
+        { ok: false, error: 'Scheduled message ID already exists with different content. Please retry.' },
+        { status: 409 }
+      );
+    }
+    return NextResponse.json({ ok: true, scheduled: { id: txOutcome.saved?.id || id } });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || 'Failed to persist scheduled message.' },
@@ -307,7 +336,7 @@ export async function DELETE(req: NextRequest) {
       if (d.ownerEmail !== ownerEmail || d.actorUid !== actorUid) {
         return { status: 403 as const, error: 'Forbidden' };
       }
-      if ((d.status !== 'scheduled' && d.status !== 'failed') || (d.status === 'scheduled' && d.deliveryState === 'unknown')) {
+      if ((d.status !== 'scheduled' && d.status !== 'failed') || d.deliveryState === 'unknown') {
         return {
           status: 409 as const,
           error: 'Check Sent for this message.',

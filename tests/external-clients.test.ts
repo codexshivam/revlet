@@ -145,18 +145,19 @@ test('submission policy binds the authenticated sender, evaluates decoded MIME a
   const clean = await send();
   assert.equal(clean.action,'accept');
   const marker = clean.modifications.find((m: {name?:string}) => m.name === 'X-Revlet-Submission');
-  assert.match(marker.value,/^smtp_[a-f0-9]{64}\.[a-f0-9]{64}$/);
+  assert.match(marker.value,/^v2\.org\.smtp_[a-f0-9]{64}\.[a-f0-9]{64}$/);
   assert.ok(clean.modifications.some((m: {type:string}) => m.type === 'replaceContents'));
   assert.equal((await send()).action,'accept');
   assert.equal(org.mailDailySent,1);
   assert.equal((await send(owner,'other',[['X-Revlet-Submission',marker.value]])).response.status,550);
+  assert.equal((await send(owner,'other',[['X-SES-CONFIGURATION-SET','other-set']])).response.status,550);
   queueId = 'retry-queue';
   assert.equal((await send()).response.status,451);
   assert.equal(org.mailDailySent,1);
   org.mailHourlyLimit = 1;
   assert.equal((await send(owner,'second message')).response.status,451);
   const refund = () => reportQuota(new NextRequest('https://app.example.test', { method: 'PATCH',
-    headers: { Authorization: 'Bearer quota-test' }, body: JSON.stringify({ orgId: 'org', submissionId: marker.value.split('.')[0],
+    headers: { Authorization: 'Bearer quota-test' }, body: JSON.stringify({ orgId: 'org', submissionId: marker.value.split('.')[2],
     smtpQueueId: 'server-queue', submissionStatus:'failed', refundUnaccepted:true }) }));
   assert.equal((await refund()).status,200);
   assert.equal((await refund()).status,200);

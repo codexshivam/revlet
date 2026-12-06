@@ -105,7 +105,7 @@ export function setTelemetryConsent(enabled: boolean, policyVersion = COMPLIANCE
   }
 }
 
-const COMPLIANCE_PRIVACY_VERSION = '2026-12-05';
+const COMPLIANCE_PRIVACY_VERSION = '2026-11-24';
 
 export interface CrashReportMeta {
   fatal?: boolean;

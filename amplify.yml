@@ -7,7 +7,7 @@ frontend:
         - npm ci --no-audit --no-fund
     build:
       commands:
-        - env | grep -E '^(NEXT_PUBLIC_|FIREBASE_|CLOUDFLARE_|STALWART_|MAIL_|REVLET_|REVENUECAT_|TOKEN_ENCRYPTION_|MFA_|CRON_|TURNSTILE_|GOOGLE_SITE_VERIFICATION|UPSTASH_)' > .env.production || true
+        - env | grep -E '^(NEXT_PUBLIC_|FIREBASE_|CLOUDFLARE_|STALWART_|MAIL_|REVLET_|REVENUECAT_|TOKEN_ENCRYPTION_|MFA_|CRON_|TURNSTILE_|GOOGLE_SITE_VERIFICATION|UPSTASH_|AWS_)' > .env.production || true
         - npm run build
   artifacts:
     baseDirectory: .next

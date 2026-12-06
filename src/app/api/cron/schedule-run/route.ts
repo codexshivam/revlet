@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { purgeExpiredMailData } from '@/lib/mail-internal';
+import { reconcileSpamAndTrashMail } from '@/lib/mail-spam-trash-retention';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -40,12 +41,20 @@ async function executeScheduledRun(request: NextRequest) {
   const results: Record<string, unknown> = {};
   let hasFailure = false;
 
-  // 1. Purge expired organization mail data
+  // 1. Purge expired organization mail data & 14-day Spam/Trash retention
   try {
     results.purgeExpired = await purgeExpiredMailData();
   } catch (err: any) {
     hasFailure = true;
     results.purgeExpired = { error: err?.message || 'Purge failed' };
+  }
+  try {
+    const spamTrash = await reconcileSpamAndTrashMail();
+    results.spamTrashPurge = spamTrash;
+    if (spamTrash.failedMailboxes > 0) hasFailure = true;
+  } catch (err: any) {
+    hasFailure = true;
+    results.spamTrashPurge = { error: err?.message || 'Spam/Trash retention failed' };
   }
 
   // 2. Reconcile expired (>24h) rolling quota buckets & monthly rollovers without erasing live 24h sends

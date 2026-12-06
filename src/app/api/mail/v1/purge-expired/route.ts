@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { purgeExpiredMailData } from '@/lib/mail-internal';
 import { reconcileEphemeralMail } from '@/lib/mail-ephemeral-retention';
+import { reconcileSpamAndTrashMail } from '@/lib/mail-spam-trash-retention';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -34,11 +35,13 @@ export async function POST(req: NextRequest) {
     const devicesSynced = await retryDeviceSyncJobs().then(() => true, () => false);
     const ephemeralOnly = req.nextUrl.searchParams.get('mode') === 'ephemeral';
     const result = ephemeralOnly ? {} : await purgeExpiredMailData();
+    const spamTrash = ephemeralOnly ? undefined : await reconcileSpamAndTrashMail();
     const ephemeral = await reconcileEphemeralMail();
-    const ok = devicesSynced && ephemeral.failedMailboxes === 0;
+    const ok = devicesSynced && ephemeral.failedMailboxes === 0 && (spamTrash?.failedMailboxes ?? 0) === 0;
     return NextResponse.json({
       ok,
       ...result,
+      ...(spamTrash ? { spamTrash } : {}),
       ephemeral,
       devicesSynced,
       executedAt: new Date().toISOString(),

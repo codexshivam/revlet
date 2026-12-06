@@ -83,21 +83,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Unsupported content type' }, { status: 415 });
     }
 
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      return NextResponse.json({ ok: false, error: 'Invalid hook payload.' }, { status: 400 });
-    }
-    if ('context' in payload || 'envelope' in payload) {
-      const { context, envelope, message } = payload;
-      if (context?.stage !== 'data' || !Array.isArray(envelope?.to) || !envelope.to.length
-        || !envelope.to.every((recipient: { address?: unknown } | null) =>
-          typeof recipient?.address === 'string' && recipient.address.length > 0)
-        || !Array.isArray(message?.headers) || typeof message.contents !== 'string') {
-        return NextResponse.json({ ok: false, error: 'Invalid Stalwart DATA hook payload.' }, { status: 400 });
-      }
-      // This route accepts the native hook. Stalwart continues running its configured SMTP filters.
-      return NextResponse.json({ action: 'accept' });
-    }
-
     const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
     const rateLimit = await enforceRateLimit({ key: `rspamd:${clientIp}`, limit: 100, windowSec: 60, bucket: 'rspamd-webhook' });
     if (!rateLimit.allowed) {
@@ -106,15 +91,34 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return NextResponse.json({ ok: false, error: 'Invalid hook payload.' }, { status: 400 });
+    }
+
     // Support Stalwart native MTA Hook format ({ context, envelope, message }).
     // Stalwart sends original message headers before its own spam verdict, so never
     // trust sender-supplied X-Spam-Flag / X-Virus-* headers from this payload.
-    const isStalwartHook = Boolean(payload?.context && payload?.envelope);
-    if (isStalwartHook && !payload.action) {
-      return NextResponse.json({ action: 'accept' });
+    const isStalwartHook = 'context' in payload || 'envelope' in payload;
+    const action = typeof payload.action === 'string'
+      ? payload.action.trim().toLowerCase()
+      : sanitizeHeader(req.headers.get('x-spam-action') || '').toLowerCase();
+    const score = payload.score ?? req.headers.get('x-spam-score');
+
+    if (isStalwartHook) {
+      const { context, envelope, message } = payload;
+      if (context?.stage !== 'data' || !Array.isArray(envelope?.to) || !envelope.to.length
+        || !envelope.to.every((recipient: { address?: unknown } | null) =>
+          typeof recipient?.address === 'string' && recipient.address.length > 0)
+        || !Array.isArray(message?.headers) || typeof message.contents !== 'string') {
+        return NextResponse.json({ ok: false, error: 'Invalid Stalwart DATA hook payload.' }, { status: 400 });
+      }
+      if (!action) {
+        // This route accepts the native hook. Stalwart continues running its configured SMTP filters.
+        return NextResponse.json({ action: 'accept' });
+      }
     }
 
-    const { action, score, message_id, message_digest } = payload;
+    const { message_id, message_digest } = payload;
     if (typeof message_id !== 'string' || !message_id.trim() ||
         !['no action', 'add header', 'rewrite subject', 'reject', 'quarantine', 'soft reject'].includes(action) ||
         typeof payload.from !== 'string' || !payload.to) {

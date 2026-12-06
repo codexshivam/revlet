@@ -227,7 +227,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       version: data.version ?? 0,
-      rulesKnown: parsedRules.success,
+      rulesKnown: storedRules === undefined || parsedRules.success,
       rules: readableRules,
       customLabels: data.customLabels ?? [],
       snoozedUntilMap: data.snoozedUntilMap ?? {},

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 
 const TELEMETRY_CONSENT_KEY = 'revlet_cookie_preferences_v1';
-const PRIVACY_VERSION = '2026-12-05';
+const PRIVACY_VERSION = '2026-11-24';
 
 interface ConsentPreferences {
   telemetry: boolean;

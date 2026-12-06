@@ -2,15 +2,11 @@
 
 import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
 import crypto from 'crypto';
-import dns from 'dns';
+import dns from 'dns/promises';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { assertStepUpMfa, hasOrgPermission, verifyUserOrgAccess } from './auth-helper';
-import {
-  listDNSRecords,
-  createDNSRecord,
-  deleteDNSRecord,
-} from './dns-service';
+import { listDNSRecords, createDNSRecord, deleteDNSRecord } from './dns-service';
 import { validateAndSanitizeInput, stripScripts } from '@/lib/security/sanitize';
 import { hashMailPasswordAsync } from '@/lib/security/mail-crypto';
 import { encryptToken, decryptToken } from '@/lib/security/encryption';
@@ -29,8 +25,7 @@ import {
   callAwsSesV2Api,
   resolveOrganizationOwnerEmail,
 } from '@/lib/revlet-alerts';
-
-const dnsPromises = dns.promises;
+import { cache } from '@/lib/cache/upstash';
 
 export interface MailRequiredDnsRecord {
   id: string;
@@ -269,6 +264,19 @@ interface OrgDkimConfig {
   tokens: string[];
 }
 
+const SES_CONFIGURATION_SET = 'revlet-ses-cfg-default';
+
+async function verifySesEventDestination() {
+  const configuredTopics = (process.env.REVLET_AWS_SNS_BOUNCE_TOPIC_ARNS ||
+    process.env.AWS_SNS_BOUNCE_TOPIC_ARNS || '').split(',').map(topic => topic.trim()).filter(Boolean);
+  if (!configuredTopics.length) return false;
+  const result = await callAwsSesV2Api('GET', `/v2/email/configuration-sets/${SES_CONFIGURATION_SET}/event-destinations`);
+  return result.ok && Array.isArray(result.data?.EventDestinations) && result.data.EventDestinations.some((destination: {
+    Enabled?: boolean; SnsDestination?: { TopicArn?: string }; MatchingEventTypes?: string[];
+  }) => destination.Enabled === true && configuredTopics.includes(destination.SnsDestination?.TopicArn || '') &&
+    ['BOUNCE', 'COMPLAINT', 'DELIVERY'].every(event => destination.MatchingEventTypes?.includes(event)));
+}
+
 async function provisionAwsSesByoDkim(
   orgId: string,
   domain: string,
@@ -285,11 +293,17 @@ async function provisionAwsSesByoDkim(
 
   const existing = await callAwsSesV2Api('GET', identityPath);
   if (existing.ok) {
-    if (!bindingData.sesIdentityCreated && !legacyProvisioned) {
+    const taggedForOrg = Array.isArray(existing.data?.Tags) && existing.data.Tags.some(
+      (tag: { Key: string; Value: string }) => tag.Key === 'RevletOrgId' && tag.Value === orgId);
+    if (!bindingData.sesIdentityCreated && !legacyProvisioned && !taggedForOrg) {
       throw new Error('A sending identity already exists for this domain. Contact support to verify its ownership.');
     }
     // Existing identities require a separate, reviewed migration to change signing keys.
+    if (existing.data?.ConfigurationSetName !== SES_CONFIGURATION_SET) {
+      throw new Error('The sending identity does not have Revlet’s SES configuration set.');
+    }
     return existing.data?.DkimAttributes?.SigningAttributesOrigin === 'EXTERNAL'
+      && existing.data?.DkimAttributes?.SigningEnabled === true
       && existing.data?.VerifiedForSendingStatus === true
       && existing.data?.DkimAttributes?.Status === 'SUCCESS';
   }
@@ -297,11 +311,11 @@ async function provisionAwsSesByoDkim(
 
   const created = await callAwsSesV2Api('POST', '/v2/email/identities', {
     EmailIdentity: domain,
-    ConfigurationSetName: 'revlet-ses-cfg-default',
+    ConfigurationSetName: SES_CONFIGURATION_SET,
+    Tags: [{ Key: 'RevletOrgId', Value: orgId }],
     DkimSigningAttributes: {
       DomainSigningSelector: selector,
       DomainSigningPrivateKey: privateKeyB64,
-      DomainSigningAttributesOrigin: 'EXTERNAL',
     },
   });
   if (created.ok) {
@@ -318,10 +332,6 @@ async function provisionAwsSesByoDkim(
 // ============================================================================
 
 const PUBLIC_DNS_CACHE_TTL_MS = 60_000;
-const publicDnsCache = new Map<
-  string,
-  { records: Array<{ type: string; name: string; content: string; priority?: number }>; expiresAt: number }
->();
 
 /**
  * Resolves live public DNS records (MX, TXT, _dmarc TXT, and DKIM CNAMEs)
@@ -341,9 +351,12 @@ async function resolvePublicDnsRecords(
       ? `${normalizedDomain}:byodkim:${dkimConfig.selector}:${dkimConfig.publicKey}`
       : `${normalizedDomain}:${dkimConfig.tokens.slice(0, 3).join(',')}`;
   if (!bypassCache) {
-    const cached = publicDnsCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.records;
+    const cached = await cache.get(`dns:records:${cacheKey}`);
+    if (cached) {
+      const parsed = JSON.parse(cached as string);
+      if (parsed.expiresAt > Date.now()) {
+        return parsed.records;
+      }
     }
   }
 
@@ -358,10 +371,10 @@ async function resolvePublicDnsRecords(
   if (dkimConfig.mode === 'byodkim') {
     const dkimName = `${dkimConfig.selector}._domainkey.${normalizedDomain}`;
     const [mxRes, txtRes, dmarcRes, dkimTxtRes] = await Promise.all([
-      withTimeout(dnsPromises.resolveMx(normalizedDomain)),
-      withTimeout(dnsPromises.resolveTxt(normalizedDomain)),
-      withTimeout(dnsPromises.resolveTxt(`_dmarc.${normalizedDomain}`)),
-      withTimeout(dnsPromises.resolveTxt(dkimName)),
+      withTimeout(dns.resolveMx(normalizedDomain)),
+      withTimeout(dns.resolveTxt(normalizedDomain)),
+      withTimeout(dns.resolveTxt(`_dmarc.${normalizedDomain}`)),
+      withTimeout(dns.resolveTxt(dkimName)),
     ]);
 
     if (Array.isArray(mxRes)) {
@@ -385,16 +398,16 @@ async function resolvePublicDnsRecords(
       }
     }
 
-    publicDnsCache.set(cacheKey, { records, expiresAt: Date.now() + PUBLIC_DNS_CACHE_TTL_MS });
+    await cache.set(`dns:records:${cacheKey}`, JSON.stringify(records), { ex: 60 });
     return records;
   }
 
   const [mxRes, txtRes, dmarcRes, ...cnameResults] = await Promise.all([
-    withTimeout(dnsPromises.resolveMx(normalizedDomain)),
-    withTimeout(dnsPromises.resolveTxt(normalizedDomain)),
-    withTimeout(dnsPromises.resolveTxt(`_dmarc.${normalizedDomain}`)),
+    withTimeout(dns.resolveMx(normalizedDomain)),
+    withTimeout(dns.resolveTxt(normalizedDomain)),
+    withTimeout(dns.resolveTxt(`_dmarc.${normalizedDomain}`)),
     ...dkimConfig.tokens.slice(0, 3).map((token) =>
-      withTimeout(dnsPromises.resolveCname(`${token}._domainkey.${normalizedDomain}`))
+      withTimeout(dns.resolveCname(`${token}._domainkey.${normalizedDomain}`))
     ),
   ]);
 
@@ -442,10 +455,6 @@ async function resolvePublicDnsRecords(
     }
   });
 
-  publicDnsCache.set(cacheKey, {
-    records,
-    expiresAt: Date.now() + PUBLIC_DNS_CACHE_TTL_MS,
-  });
 
   return records;
 }
@@ -829,6 +838,10 @@ export async function activateMailService(idToken: string, orgId: string) {
       return { success: false, error: 'Public DNS has not verified the required MX and DKIM records yet. Publish them and check again.' };
     }
 
+    if (!(await verifySesEventDestination())) {
+      return { success: false, error: 'The SES delivery event destination could not be verified. Contact support before activating.' };
+    }
+
     await claimMailDomain(orgId, domain);
     if (dkimConfig.mode === 'byodkim') {
       const secret = (await adminDb.collection('organizations').doc(orgId).collection('privateSecrets').doc('dkim').get()).data();
@@ -840,6 +853,15 @@ export async function activateMailService(idToken: string, orgId: string) {
       }
       if (!(await provisionAwsSesByoDkim(orgId, domain, dkimConfig.selector, dkimPrivateKey, orgData.mailSesIdentityProvisioned === true))) {
         return { success: false, error: 'The sending provider has not verified this domain. Check again shortly. If verification remains pending, contact support.' };
+      }
+    }
+
+    if (dkimConfig.mode === 'easydkim') {
+      const verified = await callAwsSesV2Api('GET', `/v2/email/identities/${encodeURIComponent(domain)}`);
+      if (!verified.ok || verified.data?.VerifiedForSendingStatus !== true ||
+          verified.data?.DkimAttributes?.SigningEnabled !== true || verified.data?.DkimAttributes?.Status !== 'SUCCESS' ||
+          verified.data?.ConfigurationSetName !== SES_CONFIGURATION_SET) {
+        return { success: false, error: 'SES has not verified DKIM and event publishing for this domain.' };
       }
     }
 

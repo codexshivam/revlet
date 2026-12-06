@@ -544,7 +544,7 @@ export function EmailBillingPanel({
           </span>
           <div className="flex items-center gap-3 font-medium">
             <a
-              href="https://revlet.me/refund/"
+              href="https://revlet.me/refund-policy/"
               target="_blank"
               rel="noopener noreferrer"
               className="text-zinc-700 underline underline-offset-2 hover:text-zinc-950"

@@ -134,6 +134,9 @@ export async function GET(req: NextRequest) {
         role: resolveMailRole(primaryEmail, d.role, orgData),
         aliases,
         sharedMailboxes,
+        sharedMailboxAddresses: sharedSnap.docs
+          .map((doc) => String(doc.data()?.email || '').trim().toLowerCase())
+          .filter(Boolean),
         orgUnitPath: String(d.orgUnitPath || '/'),
         status,
         isCatchAllTarget,

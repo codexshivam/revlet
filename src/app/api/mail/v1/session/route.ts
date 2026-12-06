@@ -188,6 +188,8 @@ export async function PATCH(req: NextRequest) {
       const [org, user] = await tx.getAll(orgRef, userRef);
       if (!user.exists || user.get('status') !== 'active' || user.get('deleted') ||
           org.get('mailServiceActive') !== true || String(org.get('status')).toLowerCase() === 'suspended') return false;
+      const existing = user.get('stalwartAccountId');
+      if (existing && existing !== stalwartAccountId) return false;
       tx.update(userRef, { stalwartAccountId, stalwartAccountSyncedAt: new Date().toISOString() });
       return true;
     });

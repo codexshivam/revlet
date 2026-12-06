@@ -222,7 +222,9 @@ export async function POST(req: NextRequest) {
       return { id, created };
     }));
     return NextResponse.json({
-      ok: true, deduplicated: quarantineIds.every(entry => !entry.created),
+      ok: true,
+      ...(isStalwartHook ? { action: action === 'reject' ? 'reject' : 'discard' } : {}),
+      deduplicated: quarantineIds.every(entry => !entry.created),
       ...(quarantineIds.length === 1 ? { quarantineId: quarantineIds[0].id } : {}),
       quarantineIds: quarantineIds.map(entry => entry.id),
     });

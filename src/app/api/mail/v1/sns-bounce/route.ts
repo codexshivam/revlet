@@ -1,3 +1,4 @@
+import { readSesSubmissionMarker } from '@/lib/ses-submission';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -12,6 +13,7 @@ import { cache } from '@/lib/cache/upstash';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+const MAX_SNS_BYTES = 512 * 1024;
 const SAFE_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 const AWS_SNS_HOSTS = new Map<string, string>([
@@ -141,17 +143,35 @@ async function verifyAwsSnsSignature(msg: Record<string, any>): Promise<boolean>
  */
 export async function POST(req: NextRequest) {
   try {
-    const rawBody = await req.text();
+    if (!req.body || Number(req.headers.get('content-length')) > MAX_SNS_BYTES) {
+      return NextResponse.json({ ok: false, error: 'Missing or oversized SNS message.' }, { status: req.body ? 413 : 400 });
+    }
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        length += chunk.value.byteLength;
+        if (length > MAX_SNS_BYTES) {
+          await reader.cancel().catch(() => {});
+          return NextResponse.json({ ok: false, error: 'SNS message is too large.' }, { status: 413 });
+        }
+        chunks.push(chunk.value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
     let body: Record<string, any>;
     try {
-      body = JSON.parse(rawBody || '{}');
+      body = JSON.parse(Buffer.concat(chunks, length).toString('utf8'));
     } catch {
       return NextResponse.json({ ok: false, error: 'Invalid JSON payload' }, { status: 400 });
     }
-
-    const signatureValid = await verifyAwsSnsSignature(body);
-    if (!signatureValid) {
-      return NextResponse.json({ ok: false, error: 'Invalid or missing AWS SNS signature' }, { status: 403 });
+    if (!body || !['Notification', 'SubscriptionConfirmation', 'UnsubscribeConfirmation'].includes(body.Type)) {
+      return NextResponse.json({ ok: false, error: 'Invalid SNS message type.' }, { status: 400 });
     }
 
     // Enforce strict TopicArn allowlist (fail closed if unconfigured or mismatched)
@@ -168,10 +188,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Forbidden: Untrusted or unconfigured SNS TopicArn' }, { status: 403 });
     }
 
+    if (!(await verifyAwsSnsSignature(body))) {
+      return NextResponse.json({ ok: false, error: 'Invalid or missing AWS SNS signature' }, { status: 403 });
+    }
+
     // 1. Handle AWS SNS SubscriptionConfirmation automatically (strictly allowlisted SNS regional host)
     if (body.Type === 'SubscriptionConfirmation' && typeof body.SubscribeURL === 'string') {
       const safeSubUrl = resolveSafeSnsUrl(body.SubscribeURL, false);
-      if (!safeSubUrl) {
+      if (!safeSubUrl || new URL(safeSubUrl).searchParams.get('TopicArn') !== incomingTopicArn) {
         return NextResponse.json({ ok: false, error: 'Invalid SubscribeURL' }, { status: 400 });
       }
       const subRes = await fetch(safeSubUrl, {
@@ -186,45 +210,60 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, confirmed: true });
     }
 
-    // 2. Parse SNS Notification envelope or direct SES event payload
-    let sesEvent = body;
-    if (body.Type === 'Notification' && typeof body.Message === 'string') {
-      try {
-        sesEvent = JSON.parse(body.Message);
-      } catch {
-        return NextResponse.json({ ok: false, error: 'Invalid SNS Message JSON' }, { status: 400 });
-      }
-    }
+    if (body.Type !== 'Notification') return NextResponse.json({ ok: true, ignored: true });
+    const messageId = typeof body.MessageId === 'string' ? body.MessageId.trim() : '';
+    if (!messageId) return NextResponse.json({ ok: false, error: 'Missing SNS MessageId' }, { status: 400 });
 
-    const notificationType = sesEvent.notificationType || sesEvent.eventType;
+    let sesEvent: Record<string, any>;
+    try {
+      sesEvent = JSON.parse(body.Message);
+    } catch {
+      return NextResponse.json({ ok: false, error: 'Invalid SNS Message JSON' }, { status: 400 });
+    }
+    const notificationType = sesEvent?.notificationType || sesEvent?.eventType;
     if (!['Bounce', 'Complaint', 'Delivery', 'DeliveryDelay', 'Reject', 'Send'].includes(notificationType)) {
       return NextResponse.json({ ok: true, ignored: true });
     }
 
-    const sourceEmail: string = (sesEvent.mail?.source || sesEvent.fromEmail || '').toLowerCase().trim();
-    const domain = sourceEmail.includes('@') ? sourceEmail.split('@')[1]?.trim() || '' : '';
-    if (!domain || domain.length > 253 || !SAFE_DOMAIN_RE.test(domain)) {
-      return NextResponse.json({ ok: false, error: 'Missing or invalid source domain' }, { status: 400 });
-    }
-
-    // Resolve organization authoritatively via mailDomainBindings/{domain} first
-    let orgRef: FirebaseFirestore.DocumentReference | null = null;
-    const bindingSnap = await adminDb.collection('mailDomainBindings').doc(domain).get();
-    if (bindingSnap.exists && typeof bindingSnap.data()?.orgId === 'string') {
-      orgRef = adminDb.collection('organizations').doc(bindingSnap.data()!.orgId);
-    } else {
-      const orgSnap = await adminDb
-        .collection('organizations')
-        .where('domain', '==', domain)
-        .where('mailServiceActive', '==', true)
-        .limit(2)
-        .get();
-      if (orgSnap.size === 1) orgRef = orgSnap.docs[0].ref;
-    }
-
+    const source = sesEvent.mail?.source || sesEvent.fromEmail;
+    const sourceEmail = typeof source === 'string' ? source.toLowerCase().trim() : '';
+    const sourceDomain = sourceEmail.split('@')[1] || '';
+    const sourceArn = typeof sesEvent.mail?.sourceArn === 'string'
+      ? /^(?:arn:aws:ses:[a-z0-9-]+:\d{12}:identity\/)(?:[^@/]+@)?([a-z0-9.-]+)$/i.exec(sesEvent.mail.sourceArn)?.[1]?.toLowerCase()
+      : undefined;
+    const submissionHeader = Array.isArray(sesEvent.mail?.headers)
+      ? sesEvent.mail.headers.find((header: { name?: string }) => header.name?.toLowerCase() === 'x-revlet-submission')?.value
+      : undefined;
+    const secret = process.env.REVLET_MAIL_INTERNAL_SECRET?.trim() || '';
+    const marker = readSesSubmissionMarker(submissionHeader, secret);
+    let orgRef: FirebaseFirestore.DocumentReference | null = marker
+      ? adminDb.collection('organizations').doc(marker.orgId) : null;
+    let legacyMarker = null;
     if (!orgRef) {
-      return NextResponse.json({ ok: true, skipped: 'Domain not registered' });
+      for (const domain of new Set([sourceDomain, sourceArn])) {
+        if (!domain || domain.length > 253 || !SAFE_DOMAIN_RE.test(domain)) continue;
+        const binding = await adminDb.collection('mailDomainBindings').doc(domain).get();
+        let candidate: FirebaseFirestore.DocumentReference | undefined;
+        const boundOrg = binding.data()?.orgId;
+        if (typeof boundOrg === 'string') candidate = adminDb.collection('organizations').doc(boundOrg);
+        else {
+          const orgs = await adminDb.collection('organizations').where('domain', '==', domain)
+            .where('mailServiceActive', '==', true).limit(2).get();
+          if (orgs.size === 1) candidate = orgs.docs[0].ref;
+        }
+        if (!candidate) continue;
+        orgRef ||= candidate;
+        legacyMarker = readSesSubmissionMarker(submissionHeader, secret, candidate.id);
+        if (legacyMarker) {
+          orgRef = candidate;
+          break;
+        }
+      }
     }
+    if (!orgRef) return NextResponse.json({ ok: true, skipped: 'Domain not registered' });
+    const authenticated = marker || legacyMarker;
+    const submissionRef = authenticated ? orgRef.collection('mailQuotaSubmissions').doc(authenticated.submissionId) : null;
+
     const isBounce = notificationType === 'Bounce';
     const isComplaint = notificationType === 'Complaint';
     const isPermanentBounce = isBounce && sesEvent.bounce?.bounceType === 'Permanent';
@@ -241,47 +280,39 @@ export async function POST(req: NextRequest) {
       sesEvent.mail?.destination
     );
     const statsBounce = isPermanentBounce && !['Suppressed', 'OnAccountSuppressionList', 'OnTenantSuppressionList', 'UnsubscribedRecipient', 'EmailValidationSuppressed'].includes(sesEvent.bounce?.bounceSubType);
+    const statsComplaint = isComplaint && sesEvent.complaint?.complaintFeedbackType !== 'not-spam' &&
+      !['OnAccountSuppressionList', 'OnTenantSuppressionList'].includes(sesEvent.complaint?.complaintSubType);
     const eventTimestamp = Date.parse(String(sesEvent.mail?.timestamp || ''));
-    const submissionHeader = Array.isArray(sesEvent.mail?.headers)
-      ? sesEvent.mail.headers.find((header: { name?: string }) => header.name?.toLowerCase() === 'x-revlet-submission')?.value
-      : undefined;
-    const signed = typeof submissionHeader === 'string' ? submissionHeader.match(/^([a-zA-Z0-9_-]{1,128})\.([a-f0-9]{64})$/) : null;
-    const correlationSecret = process.env.REVLET_MAIL_INTERNAL_SECRET?.trim();
-    const expectedSignature = signed && correlationSecret
-      ? crypto.createHmac('sha256', correlationSecret).update(`ses:${orgRef.id}:${signed[1]}`).digest()
+    const feedbackId = isBounce ? sesEvent.bounce?.feedbackId : isComplaint ? sesEvent.complaint?.feedbackId : null;
+    const providerId = typeof sesEvent.mail?.messageId === 'string' ? sesEvent.mail.messageId : null;
+    const providerKey = typeof feedbackId === 'string' && feedbackId
+      ? [notificationType, feedbackId]
+      : providerId ? [notificationType, providerId, [...affected].sort(),
+          notificationType === 'DeliveryDelay' ? sesEvent.deliveryDelay?.timestamp || '' : '']
       : null;
-    const submissionRef = signed && expectedSignature && crypto.timingSafeEqual(expectedSignature, Buffer.from(signed[2], 'hex'))
-      ? orgRef.collection('mailQuotaSubmissions').doc(signed[1])
-      : null;
-
-    const messageId = typeof body.MessageId === 'string' ? body.MessageId.trim() : '';
-    if (body.Type === 'Notification' && !messageId) {
-      return NextResponse.json({ ok: false, error: 'Missing SNS MessageId' }, { status: 400 });
-    }
-    const dedupDocId = messageId
-      ? crypto.createHash('sha256').update(messageId).digest('hex')
-      : '';
-    const dedupRef = dedupDocId ? orgRef.collection('snsProcessedEvents').doc(dedupDocId) : null;
+    const processed = orgRef.collection('snsProcessedEvents');
+    const envelopeRef = processed.doc(crypto.createHash('sha256').update(messageId).digest('hex'));
+    const providerRef = providerKey ? processed.doc(crypto.createHash('sha256').update(JSON.stringify(providerKey)).digest('hex')) : null;
 
     const result = await adminDb.runTransaction(async (tx) => {
-      if (dedupRef) {
-        const dedupSnap = await tx.get(dedupRef);
-        if (dedupSnap.exists) {
-          return { duplicate: true, autoPaused: false, wasAlreadyPaused: true, orgData: {} } as any;
-        }
+      const envelope = await tx.get(envelopeRef);
+      if (envelope.exists || providerRef && (await tx.get(providerRef)).exists) {
+        return { duplicate: true as const };
       }
-
       const snap = await tx.get(orgRef);
-      const d = snap.data() || {};
-
+      const d = snap.data();
       const submission = submissionRef ? (await tx.get(submissionRef)).data() : undefined;
+      if (!d || marker && !submission) return { skipped: true as const };
+      const domain = String(d.mailDomain || d.domain || sourceDomain);
+      const recordedRecipients = Array.isArray(submission?.recipients) ? new Set(submission.recipients) : null;
+      const relevantRecipients = recordedRecipients ? affected.filter(email => recordedRecipients.has(email)) : affected;
       const currentMonthKey = new Date().toISOString().slice(0, 7);
       const sameMonth = d.mailBounceBucket === currentMonthKey;
       const inCurrentCohort = Number.isFinite(eventTimestamp) &&
         new Date(eventTimestamp).toISOString().slice(0, 7) === currentMonthKey;
-      const hasStats = inCurrentCohort && affected.length > 0 && (statsBounce || isComplaint);
-      const bounces = (sameMonth ? d.mailBounceCount ?? 0 : 0) + (hasStats && statsBounce ? affected.length : 0);
-      const complaints = (sameMonth ? d.mailComplaintCount ?? 0 : 0) + (hasStats && isComplaint ? affected.length : 0);
+      const hasStats = inCurrentCohort && relevantRecipients.length > 0 && (statsBounce || statsComplaint);
+      const bounces = (sameMonth ? d.mailBounceCount ?? 0 : 0) + (hasStats && statsBounce ? relevantRecipients.length : 0);
+      const complaints = (sameMonth ? d.mailComplaintCount ?? 0 : 0) + (hasStats && statsComplaint ? 1 : 0);
       const sentBaseline = Math.max(20, d.mailMonthlyBucket === currentMonthKey ? d.mailMonthlySent ?? 0 : 0);
       const bounceRate = Number(((bounces / sentBaseline) * 100).toFixed(2));
       const complaintRate = Number(((complaints / sentBaseline) * 100).toFixed(2));
@@ -296,8 +327,8 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      if (submissionRef && submission && affected.length && Array.isArray(submission.recipients) && !isComplaint) {
-        const eventRecipients = new Set(affected);
+      if (submissionRef && submission && relevantRecipients.length && Array.isArray(submission.recipients) && !isComplaint) {
+        const eventRecipients = new Set(relevantRecipients);
         const old = new Map<string, any>(
           Array.isArray(submission.recipientStatus) ? submission.recipientStatus.map((entry: any) => [entry.email, entry]) : [],
         );
@@ -319,17 +350,15 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      if (dedupRef) {
-        tx.set(dedupRef, {
-          messageId,
-          notificationType,
-          processedAt: FieldValue.serverTimestamp(),
-          expireAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-        });
-      }
+      const receipt = {
+        messageId, notificationType, processedAt: FieldValue.serverTimestamp(),
+        expireAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      };
+      tx.set(envelopeRef, receipt);
+      if (providerRef) tx.set(providerRef, receipt);
 
       return {
-        duplicate: false,
+        duplicate: false as const,
         domain,
         bounces,
         complaints,
@@ -341,6 +370,7 @@ export async function POST(req: NextRequest) {
       };
     });
 
+    if (result.skipped) return NextResponse.json({ ok: true, skipped: 'Submission or organization no longer exists' });
     if (result.duplicate) {
       return NextResponse.json({ ok: true, deduplicated: true });
     }
@@ -424,7 +454,7 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     console.error('[sns-bounce] Processing error:', err);
     return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to process SNS bounce webhook' },
+      { ok: false, error: 'Failed to process SNS bounce webhook' },
       { status: 500 }
     );
   }

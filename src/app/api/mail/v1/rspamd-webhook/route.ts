@@ -8,8 +8,6 @@ import crypto from 'crypto';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-const RSPAMD_HOOK_SECRET = (process.env.STALWART_MTA_HOOK_SECRET || '').trim();
-
 // Strict email regex (RFC 5322 compliant subset)
 const STRICT_EMAIL_REGEX = /^[^\s@,;<>[\]\\]+@[^\s@,;<>[\]\\]+\.[^\s@,;<>[\]\\]{2,}$/i;
 
@@ -56,18 +54,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const supplied = req.headers.get('x-stalwart-mta-hook-secret') || req.headers.get('x-rspamd-secret') || '';
-    const expected = Buffer.from(RSPAMD_HOOK_SECRET);
+    const expected = Buffer.from((process.env.STALWART_MTA_HOOK_SECRET || '').trim());
     const provided = Buffer.from(supplied);
     if (!expected.length || expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
       return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-    }
-
-    const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
-    const rateLimit = await enforceRateLimit({ key: `rspamd:${clientIp}`, limit: 100, windowSec: 60, bucket: 'rspamd-webhook' });
-    if (!rateLimit.allowed) {
-      return NextResponse.json({ ok: false, error: 'Rate limited' }, {
-        status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) },
-      });
     }
 
     // --- Parse Payload ---
@@ -91,6 +81,55 @@ export async function POST(req: NextRequest) {
     } else {
       logStructured('warn', 'Unsupported content type', { traceId, contentType });
       return NextResponse.json({ ok: false, error: 'Unsupported content type' }, { status: 415 });
+    }
+
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return NextResponse.json({ ok: false, error: 'Invalid hook payload.' }, { status: 400 });
+    }
+    if ('context' in payload || 'envelope' in payload) {
+      const { context, envelope, message } = payload;
+      if (context?.stage !== 'data' || !Array.isArray(envelope?.to) || !envelope.to.length
+        || !envelope.to.every((recipient: { address?: unknown } | null) =>
+          typeof recipient?.address === 'string' && recipient.address.length > 0)
+        || !Array.isArray(message?.headers) || typeof message.contents !== 'string') {
+        return NextResponse.json({ ok: false, error: 'Invalid Stalwart DATA hook payload.' }, { status: 400 });
+      }
+      // This route accepts the native hook. Stalwart continues running its configured SMTP filters.
+      return NextResponse.json({ action: 'accept' });
+    }
+
+    const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
+    const rateLimit = await enforceRateLimit({ key: `rspamd:${clientIp}`, limit: 100, windowSec: 60, bucket: 'rspamd-webhook' });
+    if (!rateLimit.allowed) {
+      return NextResponse.json({ ok: false, error: 'Rate limited' }, {
+        status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) },
+      });
+    }
+
+    // Support Stalwart native MTA Hook format ({ context, envelope, message })
+    const isStalwartHook = Boolean(payload?.context && payload?.envelope);
+    if (isStalwartHook && !payload.action) {
+      const hdrs: Record<string, string> = {};
+      if (Array.isArray(payload.message?.headers)) {
+        for (const h of payload.message.headers) {
+          if (Array.isArray(h) && typeof h[0] === 'string' && typeof h[1] === 'string') {
+            hdrs[h[0].toLowerCase()] = h[1];
+          }
+        }
+      }
+      const isSpam = (hdrs['x-spam-flag'] || '').toLowerCase() === 'yes' || (hdrs['x-spam-status'] || '').toLowerCase().startsWith('yes');
+      const isVirus = Boolean(hdrs['x-virus-infected'] || (hdrs['x-virus-status'] || '').toLowerCase().includes('infected'));
+      if (!isSpam && !isVirus) {
+        return NextResponse.json({ action: 'accept' });
+      }
+      payload.action = isVirus ? 'reject' : 'quarantine';
+      payload.from = payload.envelope?.from?.address || '';
+      payload.to = Array.isArray(payload.envelope?.to)
+        ? payload.envelope.to.map((r: any) => r?.address).filter(Boolean)
+        : [];
+      payload.message_id = hdrs['message-id'] || payload.context?.messageId || `stalwart-${Date.now()}`;
+      payload.subject = hdrs['subject'] || '(No Subject)';
+      payload.headers = hdrs;
     }
 
     const { action, score, message_id, message_digest } = payload;

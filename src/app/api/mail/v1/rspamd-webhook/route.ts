@@ -53,7 +53,13 @@ export async function POST(req: NextRequest) {
   const traceId = crypto.randomUUID().slice(0, 8);
 
   try {
-    const supplied = req.headers.get('x-stalwart-mta-hook-secret') || req.headers.get('x-rspamd-secret') || '';
+    const authHeader = req.headers.get('authorization') || '';
+    const bearerToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+    const supplied =
+      bearerToken ||
+      req.headers.get('x-stalwart-mta-hook-secret') ||
+      req.headers.get('x-rspamd-secret') ||
+      '';
     const expected = Buffer.from((process.env.STALWART_MTA_HOOK_SECRET || '').trim());
     const provided = Buffer.from(supplied);
     if (!expected.length || expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {

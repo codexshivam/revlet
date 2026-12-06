@@ -1,3 +1,5 @@
+import { defaultProvider } from '@aws-sdk/credential-provider-node';
+import { MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
 import crypto from 'crypto';
 import net from 'net';
 import tls from 'tls';
@@ -11,42 +13,28 @@ function awsSha256Hex(data: string): string {
   return crypto.createHash('sha256').update(data, 'utf8').digest('hex');
 }
 
+const awsCredentialProvider = defaultProvider();
+
 export async function callAwsSesV2Api(
   method: 'POST' | 'GET' | 'PUT',
   path: string,
   bodyObj?: Record<string, unknown>
-): Promise<{ ok: boolean; status: number; data: any }> {
-  const accessKeyId = (
-    process.env.REVLET_AWS_ACCESS_KEY_ID ||
-    process.env.AWS_ACCESS_KEY_ID ||
-    ''
-  ).trim();
-  const secretAccessKey = (
-    process.env.REVLET_AWS_SECRET_ACCESS_KEY ||
-    process.env.AWS_SECRET_ACCESS_KEY ||
-    ''
-  ).trim();
-  const region = (
-    process.env.REVLET_AWS_REGION ||
-    process.env.AWS_REGION ||
-    ''
-  ).trim();
+): Promise<{ ok: boolean; status: number; data: any; fallbackSafe?: boolean }> {
+  const region = (process.env.REVLET_AWS_REGION || process.env.AWS_REGION || '').trim()
+    || (process.env.NODE_ENV === 'production' ? '' : 'ap-south-1');
 
-  if (!region) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('Configuration Error: REVLET_AWS_REGION must be set in production.');
-    }
-    console.warn(
-      '[revlet-alerts] REVLET_AWS_REGION is not set; defaulting to ap-south-1 for dev only. Set REVLET_AWS_REGION in production.'
-    );
+  if (!/^[a-z]{2}(?:-[a-z]+)+-\d+$/.test(region)) {
+    return { ok: false, status: 0, data: null, fallbackSafe: true };
   }
-
-  if (!accessKeyId || !secretAccessKey) {
-    return { ok: false, status: 0, data: null };
-  }
-
-  const effectiveRegion = region || 'ap-south-1';
-  const host = `email.${effectiveRegion}.amazonaws.com`;
+  const explicitAccessKeyId = process.env.REVLET_AWS_ACCESS_KEY_ID?.trim();
+  const explicitSecretAccessKey = process.env.REVLET_AWS_SECRET_ACCESS_KEY?.trim();
+  const credentials = explicitAccessKeyId && explicitSecretAccessKey
+    ? { accessKeyId: explicitAccessKeyId, secretAccessKey: explicitSecretAccessKey,
+        sessionToken: process.env.REVLET_AWS_SESSION_TOKEN?.trim() }
+    : await awsCredentialProvider().catch(() => null);
+  if (!credentials) return { ok: false, status: 0, data: null, fallbackSafe: true };
+  const { accessKeyId, secretAccessKey, sessionToken } = credentials;
+  const host = `email.${region}.amazonaws.com`;
   const bodyStr = bodyObj ? JSON.stringify(bodyObj) : '';
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
@@ -56,8 +44,9 @@ export async function callAwsSesV2Api(
   const canonicalHeaders =
     `content-type:application/json\n` +
     `host:${host}\n` +
-    `x-amz-date:${amzDate}\n`;
-  const signedHeaders = 'content-type;host;x-amz-date';
+    `x-amz-date:${amzDate}\n` +
+    (sessionToken ? `x-amz-security-token:${sessionToken}\n` : '');
+  const signedHeaders = 'content-type;host;x-amz-date' + (sessionToken ? ';x-amz-security-token' : '');
   const canonicalRequest = [
     method,
     path,
@@ -94,6 +83,7 @@ export async function callAwsSesV2Api(
       headers: {
         'content-type': 'application/json',
         'x-amz-date': amzDate,
+        ...(sessionToken ? { 'x-amz-security-token': sessionToken } : {}),
         Authorization: authorization,
       },
       body: method === 'POST' || method === 'PUT' ? bodyStr : undefined,
@@ -101,9 +91,13 @@ export async function callAwsSesV2Api(
       signal: AbortSignal.timeout(10_000),
     });
     const data = await res.json().catch(() => ({}));
-    return { ok: res.ok, status: res.status, data };
-  } catch {
-    return { ok: false, status: 503, data: null };
+    const awsRecognizedRejection = Boolean(res.headers.get('x-amzn-requestid'))
+      && (res.status === 401 || res.status === 403);
+    return { ok: res.ok, status: res.status, data, fallbackSafe: awsRecognizedRejection };
+  } catch (error: unknown) {
+    const code = (error as { cause?: { code?: string } } | null)?.cause?.code;
+    return { ok: false, status: 503, data: null, fallbackSafe:
+      Boolean(code && ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) };
   }
 }
 
@@ -518,9 +512,10 @@ async function sendViaAwsSesSmtp(params: {
   ].join('\r\n');
 
   const runSmtpSession = (useImplicitTls: boolean, targetPort: number) =>
-    new Promise<boolean>((resolve) => {
+    new Promise<{ accepted: boolean; bodySent: boolean }>((resolve) => {
       let settled = false;
-      const finish = (ok: boolean) => {
+      let bodySent = false;
+      const finish = (accepted: boolean) => {
         if (settled) return;
         settled = true;
         try {
@@ -528,7 +523,7 @@ async function sendViaAwsSesSmtp(params: {
         } catch {
           // ignore
         }
-        resolve(ok);
+        resolve({ accepted, bodySent });
       };
 
       let socket: net.Socket | tls.TLSSocket = useImplicitTls
@@ -622,6 +617,7 @@ async function sendViaAwsSesSmtp(params: {
               }
             } else if (stage === 'data' && code === 354) {
               stage = 'body';
+              bodySent = true;
               socket.write(`${dotStuffSmtpBody(mimePayload)}\r\n.\r\n`);
             } else if (stage === 'body' && code === 250) {
               stage = 'quit';
@@ -638,11 +634,11 @@ async function sendViaAwsSesSmtp(params: {
 
   // Prefer implicit TLS on 465 for lowest serverless latency; fallback to STARTTLS if configured port differs
   if (port === 465) {
-    return runSmtpSession(true, 465);
+    return (await runSmtpSession(true, 465)).accepted;
   }
-  const ok = await runSmtpSession(false, port);
-  if (ok) return true;
-  return runSmtpSession(true, 465);
+  const attempt = await runSmtpSession(false, port);
+  if (attempt.accepted || attempt.bodySent) return attempt.accepted;
+  return (await runSmtpSession(true, 465)).accepted;
 }
 
 async function dispatchRevletSesEmail(params: {
@@ -658,7 +654,7 @@ async function dispatchRevletSesEmail(params: {
   const safeFromAddress = stripHeaderInjection(params.fromAddress);
   const safeSubject = stripHeaderInjection(params.payload.subject);
 
-  if (recipients.length === 0 || !STRICT_EMAIL_RE.test(extractEmailAddress(safeFromAddress))) {
+  if (recipients.length === 0 || recipients.length > MAX_SES_RECIPIENTS || !STRICT_EMAIL_RE.test(extractEmailAddress(safeFromAddress))) {
     return { sent: false, status: 400 };
   }
 
@@ -695,10 +691,10 @@ async function dispatchRevletSesEmail(params: {
 
   console.error('[revlet-alerts] SES v2 API failed:', {
     status: apiRes.status,
-    from: safeFromAddress,
-    to: recipients,
-    error: apiRes.data,
   });
+
+  // A timeout or provider 5xx can occur after SES accepted the message.
+  if (!apiRes.fallbackSafe) return { sent: false, status: apiRes.status || 502 };
 
   const smtpOk = await sendViaAwsSesSmtp({
     fromAddress: safeFromAddress,

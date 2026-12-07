@@ -39,7 +39,7 @@ export const REVLET_MAIL_PLANS: Record<RevletMailPlanTier, RevletMailPlanSpec> =
   free: {
     tier: 'free',
     name: 'Free',
-    tagline: 'Custom-domain business email for teams getting started.',
+    tagline: 'Professional business email on your own domain—free for your entire team.',
     monthlyPriceUsd: 0,
     annualPriceUsd: 0,
     annualMonthlyEquivalentUsd: 0,
@@ -67,7 +67,7 @@ export const REVLET_MAIL_PLANS: Record<RevletMailPlanTier, RevletMailPlanSpec> =
   pro: {
     tier: 'pro',
     name: 'Paid',
-    tagline: 'High-volume outbound sending, overage protection, compliance tools, and priority support.',
+    tagline: 'Built for growing teams that send at scale and need compliance, security logs, and priority support.',
     monthlyPriceUsd: 29,
     annualPriceUsd: 290,
     annualMonthlyEquivalentUsd: 24.17,
@@ -143,4 +143,14 @@ export function resolvePlanFromLimits(monthlyLimit?: number | null): RevletMailP
   const limit = Number(monthlyLimit ?? 1000);
   if (limit >= REVLET_MAIL_PLANS.pro.monthlyLimit) return 'pro';
   return 'free';
+}
+
+export function resolveOrgPlanTier(orgData?: {
+  mailPlanTier?: unknown;
+  mailMonthlyLimit?: unknown;
+} | null): RevletMailPlanTier {
+  if (String(orgData?.mailPlanTier || '').trim().toLowerCase() === 'pro') return 'pro';
+  return resolvePlanFromLimits(
+    typeof orgData?.mailMonthlyLimit === 'number' ? orgData.mailMonthlyLimit : null
+  );
 }

@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { FieldPath, type DocumentReference, type WriteBatch } from 'firebase-admin/firestore';
 import { argon2id } from 'hash-wasm';
 import { adminDb } from '@/firebase/admin';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 import { callStalwartJmap } from '@/lib/mail-internal';
 
 export function matchesBearer(value: string | null, secret: string | undefined) {
@@ -60,7 +61,7 @@ async function deviceState(orgId: string, userId: string, change: DeviceChange |
     }
     if (change !== 'list' && change !== 'snapshot') {
       tx.create(job, { orgId, userId, kick: typeof change === 'object' && 'revoke' in change, createdAt: new Date().toISOString() });
-      if (typeof change === 'object') tx.create(orgRef.collection('mailAuditLogs').doc(), {
+      if (typeof change === 'object' && resolveOrgPlanTier(org.data()) === 'pro') tx.create(orgRef.collection('mailAuditLogs').doc(), {
         actorUid: userId, target: 'create' in change ? change.create.id : change.revoke,
         action: 'create' in change ? 'MAIL_APP_PASSWORD_CREATED' : 'MAIL_APP_PASSWORD_REVOKED',
         createdAt: new Date().toISOString(),

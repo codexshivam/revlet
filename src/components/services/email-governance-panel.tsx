@@ -102,6 +102,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
   const [sharedMailboxes, setSharedMailboxes] = useState<SharedMailboxRecord[]>([])
   const [domainUsers, setDomainUsers] = useState<Array<{ email: string; displayName: string }>>([])
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([])
+  const [planTier, setPlanTier] = useState<"free" | "pro">("free")
 
   // Step-Up MFA state
   const [stepUpToken, setStepUpToken] = useState<string | null>(null)
@@ -185,6 +186,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
       const res = await getGovernanceOverview(idToken, orgId)
       if (res.success && res.data) {
         setCapabilities(res.data.capabilities)
+        setPlanTier(res.data.planTier === "pro" ? "pro" : "free")
         setLegalHolds(res.data.legalHolds)
         setDlpRules(res.data.dlpRules)
         setTransportRules(res.data.transportRules)
@@ -922,7 +924,22 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
 
       {activeSection === "dlp" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {capabilities?.canSecurityAdmin && (
+          {capabilities?.canSecurityAdmin && planTier !== "pro" && (
+          <Card className="border-slate-200/80 shadow-none">
+            <CardHeader>
+              <CardTitle className="text-sm font-medium text-slate-900">
+                Protect sensitive information (DLP)
+              </CardTitle>
+              <CardDescription className="text-xs">
+                Data Loss Prevention &amp; compliance scanning is disabled on the Free plan.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="text-xs text-slate-600">
+              Upgrade to the <strong>Paid plan ($29/mo · ₹2,700/mo)</strong> in the Billing tab to enable DLP rules, Legal Holds, and SIEM audit logging.
+            </CardContent>
+          </Card>
+          )}
+          {capabilities?.canSecurityAdmin && planTier === "pro" && (
           <Card className="border-slate-200/80 shadow-none">
             <CardHeader>
               <CardTitle className="text-sm font-medium text-slate-900">
@@ -933,8 +950,8 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="grid grid-cols-2 gap-2">
-                <Input value={dlpName} onChange={(e) => setDlpName(e.target.value)} placeholder="Rule name" className="h-8 text-xs" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Input value={dlpName} onChange={(e) => setDlpName(e.target.value)} placeholder="Rule name" className="h-9 sm:h-8 text-base sm:text-xs" />
                 <Select value={dlpType} onValueChange={(v) => setDlpType(v as any)}>
                   <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -946,12 +963,12 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                   </SelectContent>
                 </Select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Input
                   value={dlpPattern}
                   onChange={(e) => setDlpPattern(e.target.value)}
                   placeholder="Keyword or regex (if custom)"
-                  className="h-8 text-xs"
+                  className="h-9 sm:h-8 text-base sm:text-xs"
                 />
                 <Select value={dlpAction} onValueChange={(v) => setDlpAction(v as any)}>
                   <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
@@ -1021,8 +1038,8 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="grid grid-cols-2 gap-2">
-                <Input value={trName} onChange={(e) => setTrName(e.target.value)} placeholder="Rule name" className="h-8 text-xs" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <Input value={trName} onChange={(e) => setTrName(e.target.value)} placeholder="Rule name" className="h-9 sm:h-8 text-base sm:text-xs" />
                 <Select value={trType} onValueChange={(v) => setTrType(v as any)}>
                   <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -1089,7 +1106,23 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
         </div>
       )}
 
-      {activeSection === "ediscovery" && (
+      {activeSection === "ediscovery" && planTier !== "pro" && (
+        <Card className="border-slate-200/80 shadow-none">
+          <CardHeader>
+            <CardTitle className="text-sm font-medium text-slate-900">
+              Legal &amp; Compliance Tools Disabled on Free Plan
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Litigation holds, eDiscovery bundle exports, and compliance retention are not active on the Free plan.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="text-xs text-slate-600">
+            Upgrade to the <strong>Paid plan ($29/mo · ₹2,700/mo)</strong> in the Billing tab to unlock Legal Holds, eDiscovery exports, DLP rules, and SIEM audit logs.
+          </CardContent>
+        </Card>
+      )}
+
+      {activeSection === "ediscovery" && planTier === "pro" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <Card className="lg:col-span-1 border-slate-200/80 shadow-none">
             <CardHeader>
@@ -1231,7 +1264,23 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
         </div>
       )}
 
-      {activeSection === "audit" && (
+      {activeSection === "audit" && planTier !== "pro" && (
+        <Card className="border-slate-200/80 shadow-none">
+          <CardHeader>
+            <CardTitle className="text-sm font-medium text-slate-900">
+              SIEM Activity Logging Disabled on Free Plan
+            </CardTitle>
+            <CardDescription className="text-xs">
+              SIEM audit log recording and exports (JSON, NDJSON, CSV, CEF) are disabled for Free organizations to minimize storage and operating costs.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="text-xs text-slate-600">
+            Upgrade to the <strong>Paid plan ($29/mo · ₹2,700/mo)</strong> in the Billing tab to enable immutable SIEM audit logging and exports.
+          </CardContent>
+        </Card>
+      )}
+
+      {activeSection === "audit" && planTier === "pro" && (
         <Card className="border-slate-200/80 shadow-none">
           <CardHeader className="p-5 pb-4 border-b border-slate-100">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">

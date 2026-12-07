@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react"
 import dynamic from "next/dynamic"
 import { useRouter } from "next/navigation"
 import { DashboardShell } from "@/components/layout/dashboard-shell"
+import { PageHeader } from "@/components/layout/page-header"
 import { MfaEnrollmentCard } from "@/components/security/mfa-enrollment-card"
 
 const StepUpMfaDialog = dynamic(
@@ -14,9 +15,11 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Loader2, LogOut, Info, Download, Trash2 } from "lucide-react"
+import { Switch } from "@/components/ui/switch"
+import { Loader2, LogOut, Info, Download, Trash2, ExternalLink } from "lucide-react"
 import { exportPersonalAccountData, deletePersonalAccount, syncAccountProfile } from "@/app/actions/account-privacy"
 import { useUser, useAuth, useFirestore } from "@/firebase"
+import { hasTelemetryConsent, setTelemetryConsent } from "@/firebase/telemetry"
 import {
   updatePassword,
   updateProfile,
@@ -53,6 +56,11 @@ export default function SettingsPage() {
   const [deleteConfirmEmail, setDeleteConfirmEmail] = useState("")
   const [isDeletingAccount, setIsDeletingAccount] = useState(false)
   const [privacyStepUpAction, setPrivacyStepUpAction] = useState<"export" | "delete" | null>(null)
+  const [telemetryEnabled, setTelemetryEnabled] = useState(true)
+
+  useEffect(() => {
+    setTelemetryEnabled(hasTelemetryConsent())
+  }, [])
 
   const handleExportAccountData = async (stepUpToken?: string) => {
     if (!user) return
@@ -388,11 +396,7 @@ export default function SettingsPage() {
     <DashboardShell>
       <div className="max-w-3xl mx-auto space-y-6 animate-in fade-in duration-300">
         {/* Header */}
-        <div className="border-b border-slate-200/80 pb-5">
-          <h1 className="text-2xl sm:text-3xl font-headline font-semibold text-slate-900 tracking-tight">
-            Account Settings
-          </h1>
-        </div>
+        <PageHeader title="Account Settings" />
 
         {/* 1. Profile Details */}
         <Card className="bg-white border border-slate-200/80 shadow-none rounded-xl overflow-hidden">
@@ -637,6 +641,68 @@ export default function SettingsPage() {
               <Trash2 className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.5} />
               Delete Personal Account
             </Button>
+          </CardContent>
+        </Card>
+
+        {/* 6. Legal Policies & Telemetry */}
+        <Card className="rounded-xl border border-slate-200/80 shadow-none bg-white">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm font-headline font-semibold text-slate-900">
+              Legal Policies &amp; Telemetry
+            </CardTitle>
+            <CardDescription className="text-xs text-slate-500">
+              Review our platform policies or manage optional diagnostics and telemetry preferences.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-200/80 bg-slate-50/60 p-3.5">
+              <div className="space-y-0.5">
+                <Label htmlFor="allow-telemetry-switch" className="text-xs font-semibold text-slate-900 cursor-pointer">
+                  Allow Telemetry Services
+                </Label>
+                <p className="text-xs text-slate-500">
+                  Help improve Revlet reliability with optional performance and crash diagnostics. Essential security storage always stays active.
+                </p>
+              </div>
+              <Switch
+                id="allow-telemetry-switch"
+                checked={telemetryEnabled}
+                onCheckedChange={(checked) => {
+                  setTelemetryEnabled(checked)
+                  setTelemetryConsent(checked)
+                  if (typeof window !== "undefined") {
+                    window.dispatchEvent(new Event("revlet-telemetry-consent-changed"))
+                  }
+                  toast({
+                    title: checked ? "Telemetry enabled" : "Telemetry disabled",
+                    description: "Your diagnostic preference has been saved.",
+                  })
+                }}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {[
+                { label: "Privacy Policy", detail: "How Revlet collects and protects data", href: "https://revlet.me/privacy/" },
+                { label: "Terms of Service", detail: "Platform usage and service terms", href: "https://revlet.me/terms/" },
+                { label: "Refund Policy", detail: "Cancellations and refund eligibility", href: "https://revlet.me/refund-policy/" },
+                { label: "Cookie Policy", detail: "Essential storage and optional telemetry", href: "https://revlet.me/cookies/" },
+              ].map((item) => (
+                <a
+                  key={item.href}
+                  href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-slate-200/80 px-3.5 py-2.5 text-left transition-colors hover:bg-slate-50"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900">{item.label}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{item.detail}</p>
+                  </div>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                </a>
+              ))}
+            </div>
           </CardContent>
         </Card>
 

@@ -455,7 +455,7 @@ export default function SignupPage() {
                     rel="noopener noreferrer"
                     className="text-primary hover:underline font-medium"
                   >
-                    Terms of Service (v{TERMS_VERSION})
+                    Terms of Service
                   </a>{" "}
                   and{' '}
                   <a
@@ -464,7 +464,7 @@ export default function SignupPage() {
                     rel="noopener noreferrer"
                     className="text-primary hover:underline font-medium"
                   >
-                    Privacy Policy (v{PRIVACY_VERSION})
+                    Privacy Policy
                   </a>
                   .
                 </label>

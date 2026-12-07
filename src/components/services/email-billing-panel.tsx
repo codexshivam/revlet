@@ -38,6 +38,7 @@ interface EmailBillingPanelProps {
   dailyLimit: number;
   monthlySent: number;
   monthlyLimit: number;
+  monthlyOverageSent?: number;
   canManage: boolean;
   onPlanSynced?: (limits: { dailyLimit: number; monthlyLimit: number; tier: RevletMailPlanTier }) => void;
 }
@@ -49,12 +50,13 @@ export function EmailBillingPanel({
   dailyLimit,
   monthlySent,
   monthlyLimit,
+  monthlyOverageSent = 0,
   canManage,
   onPlanSynced,
 }: EmailBillingPanelProps) {
   const { user } = useUser();
 
-  const [interval, setInterval] = useState<RevletBillingInterval>('annual');
+  const [interval, setInterval] = useState<RevletBillingInterval>('monthly');
   const [snapshot, setSnapshot] = useState<OrgBillingSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -132,14 +134,18 @@ export function EmailBillingPanel({
   );
 
   const effectiveTier: RevletMailPlanTier = useMemo(() => {
-    if (snapshot?.configured) return snapshot.tier;
-    return resolvePlanFromLimits(monthlyLimit);
+    const limitTier = resolvePlanFromLimits(monthlyLimit);
+    if (snapshot?.configured && snapshot.tier === 'pro') return 'pro';
+    return limitTier;
   }, [snapshot, monthlyLimit]);
 
   const activePlan = REVLET_MAIL_PLANS[effectiveTier];
 
   const monthlyPct = Math.min(100, Math.round((monthlySent / Math.max(1, monthlyLimit)) * 100));
   const dailyPct = Math.min(100, Math.round((dailySent / Math.max(1, dailyLimit)) * 100));
+  const effectiveMonthlyOverage =
+    effectiveTier === 'pro' ? Math.max(monthlyOverageSent, Math.max(0, monthlySent - monthlyLimit)) : 0;
+  const estimatedOverageUsd = ((effectiveMonthlyOverage / 1000) * 0.2).toFixed(2);
 
   const isIndiaLocale = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -241,23 +247,14 @@ export function EmailBillingPanel({
               <span className="inline-flex items-center rounded-md border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-800">
                 {activePlan.slaLabel}
               </span>
-              {snapshot?.configured && (
-                <span
-                  className={cn(
-                    'inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold',
-                    snapshot.isTestStore
-                      ? 'border-amber-200 bg-amber-50 text-amber-800'
-                      : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  )}
-                >
-                  {snapshot.isTestStore ? 'RevenueCat Test Store' : 'RevenueCat Live Billing'}
-                </span>
-              )}
+              <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                Managed by RevenueCat
+              </span>
             </div>
             <p className="text-xs text-zinc-600">
-              Subscription &amp; outbound sending quotas for <span className="font-semibold text-zinc-900">{orgName}</span>.
+              Email plan and sending usage for <span className="font-semibold text-zinc-900">{orgName}</span>.
               {snapshot?.expirationDate && effectiveTier !== 'free' && (
-                <> Renews / expires on <span className="font-medium text-zinc-900">{new Date(snapshot.expirationDate).toLocaleDateString()}</span>.</>
+                <> Next billing date: <span className="font-medium text-zinc-900">{new Date(snapshot.expirationDate).toLocaleDateString()}</span>.</>
               )}
             </p>
           </div>
@@ -295,27 +292,36 @@ export function EmailBillingPanel({
         <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
           <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-zinc-800">Monthly outbound quota</span>
+              <span className="font-semibold text-zinc-800">Monthly Email Sends</span>
               <span className="font-mono font-semibold tabular-nums text-zinc-950">
                 {monthlySent.toLocaleString()} / {monthlyLimit.toLocaleString()}
               </span>
             </div>
             <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-200">
               <div
-                className="h-full rounded-full bg-zinc-950 transition-all duration-300"
+                className={cn(
+                  'h-full rounded-full transition-all duration-300',
+                  effectiveMonthlyOverage > 0 ? 'bg-amber-600' : 'bg-zinc-950'
+                )}
                 style={{ width: `${monthlyPct}%` }}
               />
             </div>
-            <p className="text-[11px] text-zinc-600">
-              {activePlan.overagePer1kUsd !== null
-                ? `Overages enabled at $${activePlan.overagePer1kUsd.toFixed(2)} per 1,000 extra emails.`
-                : 'Upgrade to Paid to unlock 25,000 monthly sends, $0.20/1k overages, unlimited aliases, and legal tools.'}
-            </p>
+            {effectiveTier === 'pro' && effectiveMonthlyOverage > 0 ? (
+              <p className="text-[11px] font-medium text-amber-800">
+                Overage This Month: {effectiveMonthlyOverage.toLocaleString()} extra emails (${estimatedOverageUsd} estimated at $0.20 / 1,000).
+              </p>
+            ) : (
+              <p className="text-[11px] text-zinc-600">
+                {activePlan.overagePer1kUsd !== null
+                  ? `Includes 25,000 sends/month, plus seamless overages at $${activePlan.overagePer1kUsd.toFixed(2)} per 1,000 extra emails.`
+                  : 'Upgrade to Paid for 25,000 monthly sends, unlimited aliases, compliance tools, and priority support.'}
+              </p>
+            )}
           </div>
 
           <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-zinc-800">Rolling 24-hour quota</span>
+              <span className="font-semibold text-zinc-800">Daily Sending Pace</span>
               <span className="font-mono font-semibold tabular-nums text-zinc-950">
                 {dailySent.toLocaleString()} / {dailyLimit.toLocaleString()}
               </span>
@@ -327,7 +333,7 @@ export function EmailBillingPanel({
               />
             </div>
             <p className="text-[11px] text-zinc-600">
-              Incoming emails are always unlimited ($0.00 cost) with automated bounce &amp; complaint protection.
+              Incoming emails are always free and unlimited for every member of your organization.
             </p>
           </div>
         </div>
@@ -336,9 +342,7 @@ export function EmailBillingPanel({
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
             <div>
-              <span className="font-semibold">RevenueCat SDK key pending:</span> Add{' '}
-              <code className="rounded bg-amber-100/80 px-1 py-0.5 font-mono text-[11px]">NEXT_PUBLIC_REVENUECAT_API_KEY</code>{' '}
-              (your Test Store <code className="font-mono text-[11px]">test_…</code> or Paddle Web key) in your AWS Amplify environment variables to activate live checkout buttons.
+              Online checkout is currently being finalized. Please check back shortly or contact support to upgrade your plan.
             </div>
           </div>
         )}
@@ -356,10 +360,10 @@ export function EmailBillingPanel({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-headline text-sm font-bold tracking-tight text-zinc-950">
-              Email Service Plans
+              Simple, Predictable Plans for Your Whole Team
             </h3>
             <p className="text-xs text-zinc-600">
-              Transparent quotas, zero per-seat tax, and 2.0× overage unit economics.
+              Add unlimited team members on every plan. Upgrade only when your team sends more email or needs compliance tools.
             </p>
           </div>
 
@@ -505,15 +509,15 @@ export function EmailBillingPanel({
         </div>
       </div>
 
-      {/* 3. Granular Quota & Architectural Breakdown */}
+      {/* 3. Plan Feature Comparison */}
       <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
         <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5">
           <div>
             <h3 className="font-headline text-sm font-bold text-zinc-950">
-              Granular Quota &amp; SLA Comparison
+              Compare Plans
             </h3>
             <p className="text-xs text-zinc-600">
-              Dual-window enforcement with automated bounce (&gt;5%) and complaint (&gt;0.1%) circuit breakers.
+              Everything included in Free and Paid, with no hidden per-user fees.
             </p>
           </div>
           <ShieldCheck className="hidden h-5 w-5 text-zinc-400 sm:block" />
@@ -540,7 +544,7 @@ export function EmailBillingPanel({
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/80 bg-zinc-50/70 px-5 py-3 text-[11px] text-zinc-500">
           <span>
-            Paid subscriptions are processed securely by Paddle via RevenueCat. Cancel anytime.
+            Billing and subscriptions managed by RevenueCat. Cancel anytime.
           </span>
           <div className="flex items-center gap-3 font-medium">
             <a

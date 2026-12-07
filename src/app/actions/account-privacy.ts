@@ -3,6 +3,7 @@
 import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/firebase/admin';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { assertStepUpMfa } from './auth-helper';
 import { escapeEmailFieldKey } from '@/lib/team-permissions';
 import { getEnrolledFactorCounts } from '@/lib/mfa-store';
@@ -235,6 +236,8 @@ export async function deletePersonalAccount(
       ops.slice(i, i + 400).forEach((fn) => fn(batch));
       await batch.commit();
     }
+
+    await Promise.all(memberOrgsSnap.docs.map((d) => invalidateOrgCache(d.id)));
 
     // Record anonymized auditable erasure receipt
     const uidHash = crypto.createHash('sha256').update(uid).digest('hex').slice(0, 24);

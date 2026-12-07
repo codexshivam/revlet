@@ -1,4 +1,3 @@
-import Link from "next/link"
 import React from "react"
 
 interface AuthFrameProps {
@@ -27,33 +26,6 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
             Revlet
           </span>
         </a>
-
-        <nav aria-label="Primary navigation" className="flex items-center gap-4 sm:gap-6 text-xs">
-          <a
-            href="https://revlet.me/dns/"
-            className="hidden sm:inline text-slate-500 hover:text-slate-900 transition-colors"
-          >
-            DNS Management
-          </a>
-          <a
-            href="https://revlet.me/mail/"
-            className="hidden sm:inline text-slate-500 hover:text-slate-900 transition-colors"
-          >
-            RevletMail
-          </a>
-          <Link
-            href="/support"
-            className="text-slate-500 hover:text-slate-900 transition-colors"
-          >
-            Help &amp; Support
-          </Link>
-          <a
-            href="https://revlet.me/about/"
-            className="text-slate-500 hover:text-slate-900 transition-colors"
-          >
-            About
-          </a>
-        </nav>
       </header>
 
       {/* Main Content Area */}
@@ -66,20 +38,13 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
       </main>
 
       {/* Bottom Footer */}
-      <footer className="w-full bg-white border-t border-slate-200 px-4 sm:px-8 lg:px-12 py-3.5 sm:py-4 flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-4 text-xs text-slate-500 shrink-0">
+      <footer className="w-full bg-white border-t border-slate-200 px-4 sm:px-8 lg:px-12 py-3.5 sm:py-4 flex items-center justify-center text-xs text-slate-500 shrink-0">
         <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <a
             href="https://revlet.me/security/whitepaper/"
             className="hover:text-slate-900 transition-colors"
           >
             Security Whitepaper
-          </a>
-          <span className="text-slate-200 select-none">/</span>
-          <a
-            href="https://revlet.me/contact/"
-            className="hover:text-slate-900 transition-colors"
-          >
-            Help &amp; Support
           </a>
           <span className="text-slate-200 select-none">/</span>
           <a
@@ -95,10 +60,6 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
           >
             Terms of Service
           </a>
-        </div>
-
-        <div className="text-center sm:text-right text-slate-400">
-          Revlet Platform &middot; Developed &amp; Managed by Shivam Yadav
         </div>
       </footer>
     </div>

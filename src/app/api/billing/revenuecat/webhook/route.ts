@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { Timestamp } from 'firebase-admin/firestore';
 import {
   resolvePlanFromEntitlements,
@@ -321,6 +322,9 @@ export async function POST(req: NextRequest) {
         };
       });
 
+      if (txOutcome.applied) {
+        await invalidateOrgCache(orgId);
+      }
       results.push({ orgId, ...txOutcome });
     }
 

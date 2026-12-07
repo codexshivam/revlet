@@ -141,16 +141,29 @@ function getDaysRemaining(recoverableUntil: string | null): number {
 }
 
 const EMAIL_SECTIONS = [
-  { value: "users", label: "Email accounts", icon: Mail },
-  { value: "groups", label: "Mailing groups", icon: Users },
-  { value: "shared", label: "Shared inboxes", icon: Inbox },
-  { value: "suspended", label: "Paused & deleted", icon: Ban },
-  { value: "governance", label: "Security & compliance", icon: ShieldCheck },
+  { value: "users", label: "Email Accounts", icon: Mail },
+  { value: "groups", label: "Groups", icon: Users },
+  { value: "shared", label: "Shared Inboxes", icon: Inbox },
+  { value: "suspended", label: "Paused & Deleted", icon: Ban },
+  { value: "governance", label: "Security & Compliance", icon: ShieldCheck },
   { value: "billing", label: "Billing & Plan", icon: CreditCard },
   { value: "settings", label: "Settings", icon: Settings2 },
 ] as const
 
-function SendingLimit({ label, sent, limit }: { label: string; sent: number; limit: number }) {
+function SendingLimit({
+  label,
+  sent,
+  limit,
+  overage = 0,
+  allowOverages = false,
+}: {
+  label: string
+  sent: number
+  limit: number
+  overage?: number
+  allowOverages?: boolean
+}) {
+  const effectiveOverage = allowOverages ? Math.max(overage, Math.max(0, sent - limit)) : 0
   return (
     <div className="min-w-0 space-y-2">
       <p className="text-sm font-medium text-zinc-900">{label}</p>
@@ -158,7 +171,13 @@ function SendingLimit({ label, sent, limit }: { label: string; sent: number; lim
         {sent.toLocaleString()} of {limit.toLocaleString()} sent
       </p>
       {limit > 0 && <progress className="block h-2 w-full accent-zinc-800" aria-label={label} max={limit} value={Math.min(sent, limit)} />}
-      <p className="text-sm text-zinc-600">{Math.max(0, limit - sent).toLocaleString()} sends remaining</p>
+      {effectiveOverage > 0 ? (
+        <p className="text-sm font-medium text-amber-800">
+          Overage: {effectiveOverage.toLocaleString()} extra sends billed at $0.20 / 1,000
+        </p>
+      ) : (
+        <p className="text-sm text-zinc-600">{Math.max(0, limit - sent).toLocaleString()} sends remaining</p>
+      )}
     </div>
   )
 }
@@ -202,6 +221,7 @@ export default function EmailServiceAdminPage() {
     setPendingSecurityPolicy(null)
     setDeactivationChallengeOrg(null)
     setCredentialStepUp(null)
+    setMonthlyOverageSent(0)
     setRequiredDnsRecords([])
   }, [selectedOrgId])
   const [isSyncingDns, setIsSyncingDns] = useState(false)
@@ -216,6 +236,7 @@ export default function EmailServiceAdminPage() {
   const [dailyOutboundLimit, setDailyOutboundLimit] = useState<number>(() => selectedOrg?.mailDailyLimit ?? 100)
   const [monthlySentCount, setMonthlySentCount] = useState<number>(() => selectedOrg?.mailMonthlySent ?? 0)
   const [dailySentCount, setDailySentCount] = useState<number>(() => selectedOrg?.mailDailySent ?? 0)
+  const [monthlyOverageSent, setMonthlyOverageSent] = useState<number>(0)
   const [catchAllUserId, setCatchAllUserId] = useState<string | null>(() => selectedOrg?.mailCatchAllUserId ?? null)
   const [catchAllEmail, setCatchAllEmail] = useState<string | null>(() => selectedOrg?.mailCatchAllEmail ?? null)
   const [requiredDnsRecords, setRequiredDnsRecords] = useState<MailRequiredDnsRecord[]>([])
@@ -596,7 +617,7 @@ export default function EmailServiceAdminPage() {
             if (groupsRes.success && groupsRes.data) {
               setGroups(groupsRes.data)
             } else if (!groupsRes.success) {
-              setGroupLoadError(groupsRes.error || "Could not load mailing groups.")
+              setGroupLoadError(groupsRes.error || "Could not load groups.")
             }
             setDirectoryError(failures.length > 0 ? failures[0] : null)
             setHasLoadedDirectory(true)
@@ -607,7 +628,7 @@ export default function EmailServiceAdminPage() {
             }
             console.error("Failed to load mail directory:", err)
             setDirectoryError(err?.message || "Could not load email directory.")
-            setGroupLoadError("Could not load mailing groups.")
+            setGroupLoadError("Could not load groups.")
             setHasLoadedDirectory(true)
           })
           .finally(() => {
@@ -651,6 +672,7 @@ export default function EmailServiceAdminPage() {
               setDailyOutboundLimit(stateRes.data.dailyOutboundLimit)
               setMonthlySentCount(stateRes.data.monthlySentCount)
               setDailySentCount(stateRes.data.dailySentCount)
+              setMonthlyOverageSent(stateRes.data.monthlyOverageSent ?? 0)
               setCatchAllUserId(stateRes.data.catchAllUserId)
               setCatchAllEmail(stateRes.data.catchAllEmail)
               setCatchAllSyncStatus(stateRes.data.catchAllSyncStatus)
@@ -680,7 +702,7 @@ export default function EmailServiceAdminPage() {
         if (loadRequestSeqRef.current === requestSeq) {
           setSetupError("Could not load Email Service settings. Try again.")
           setDirectoryError("Could not load your email directory. Try again.")
-          setGroupLoadError("Could not load mailing groups. Try again.")
+          setGroupLoadError("Could not load groups. Try again.")
           setHasLoadedDirectory(true)
           setIsLoadingDirectory(false)
           setIsLoadingQuota(false)
@@ -1706,12 +1728,16 @@ export default function EmailServiceAdminPage() {
 
   if (!isEffectiveServiceActive) {
     const setupTitle = areCoreRecordsVerified
-      ? "Turn on email"
+      ? "Turn On Email"
       : dnsServiceActive
-        ? "Connect your domain"
+        ? "Connect Your Domain"
         : hasDomainRecords
-          ? "Add records at your domain provider"
-          : "Prepare your domain records"
+          ? "Add DNS Records at Your Domain Provider"
+          : "Prepare Your Domain Records"
+
+    const requiredPct = coreDnsRecords.length > 0
+      ? Math.round((verifiedCoreDnsCount / coreDnsRecords.length) * 100)
+      : 0
 
     return (
       <DashboardShell>
@@ -1730,38 +1756,69 @@ export default function EmailServiceAdminPage() {
 
           <section aria-labelledby="mail-setup-heading" aria-busy={setupBusy} className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
             <div className="bg-zinc-950 p-5 text-white sm:p-8">
-              <h2 id="mail-setup-heading" className="text-xl font-semibold tracking-tight sm:text-2xl">Set up email for your domain</h2>
+              <h2 id="mail-setup-heading" className="text-xl font-semibold tracking-tight sm:text-2xl">Set Up Email for Your Domain</h2>
               <p className="mt-2 max-w-xl text-sm leading-relaxed text-zinc-300">
                 Connect <span className="break-all font-medium text-white">{selectedOrg.domain}</span> to RevletMail so your team can send and receive email at their work addresses.
               </p>
             </div>
-            <ol aria-label="Setup progress" className="grid gap-px border-b border-zinc-200 bg-zinc-200 text-sm sm:grid-cols-3">
-              {["Connect your domain", "Turn on email", "Create email accounts"].map((step, index) => (
-                <li key={step} aria-current={index === (areCoreRecordsVerified ? 1 : 0) ? "step" : undefined} className="flex items-center gap-2.5 bg-zinc-50 px-5 py-3.5 text-zinc-600 aria-[current=step]:bg-white aria-[current=step]:font-semibold aria-[current=step]:text-zinc-950">
-                  <span className="grid size-6 shrink-0 place-items-center rounded-full border border-zinc-200 bg-white text-xs tabular-nums">
-                    {index === 0 && areCoreRecordsVerified ? <Check className="size-3.5" aria-label="Complete" /> : index + 1}
-                  </span>
-                  {step}
-                </li>
-              ))}
+            <ol aria-label="Setup Progress" className="grid gap-px border-b border-zinc-200 bg-zinc-200 text-sm sm:grid-cols-3">
+              {["Connect Your Domain", "Turn On Email", "Create Email Accounts"].map((step, index) => {
+                const isCurrent = index === (areCoreRecordsVerified ? 1 : 0)
+                const isDone = index === 0 && areCoreRecordsVerified
+                return (
+                  <li key={step} aria-current={isCurrent ? "step" : undefined} className="flex items-center gap-2.5 bg-zinc-50 px-5 py-3.5 text-zinc-600 aria-[current=step]:bg-white aria-[current=step]:font-semibold aria-[current=step]:text-zinc-950">
+                    <span className="grid size-6 shrink-0 place-items-center rounded-full border border-zinc-200 bg-white text-xs tabular-nums">
+                      {isDone ? (
+                        <Check className="size-3.5 text-emerald-600" aria-label="Complete" />
+                      ) : isCurrent && setupBusy ? (
+                        <Loader2 className="size-3.5 animate-spin text-zinc-700" aria-hidden="true" />
+                      ) : (
+                        index + 1
+                      )}
+                    </span>
+                    {step}
+                  </li>
+                )
+              })}
             </ol>
             <div className="space-y-5 p-5 sm:p-8">
               <div className="space-y-2">
                 <h3 className="text-base font-semibold text-zinc-950">{setupTitle}</h3>
                 <p className="max-w-2xl text-sm leading-relaxed text-zinc-600">
                   {areCoreRecordsVerified
-                    ? "Your domain is verified. Turn on email to start creating addresses for your team."
+                    ? "All required DNS records are verified. Turn on email to start creating accounts for your team."
                     : dnsServiceActive
-                      ? "Revlet can add the settings needed to receive and send email. If you already use another email provider, review the move in DNS Management first."
+                      ? "Revlet can automatically add the required DNS records to your domain. If you currently use another email provider, review your MX records in DNS Management first."
                       : hasDomainRecords
-                        ? "Open the DNS settings at the company that manages your domain. Add each record shown below, then return here to check them. If someone else manages your domain, share these records with them."
-                        : "Revlet will create the settings you need to add at your domain provider. Keep this page open while you make those changes."}
+                        ? "Open the DNS settings at your domain provider, add each required record shown below, and then click Check My Records."
+                        : "Revlet will prepare the DNS records you need to publish at your domain provider."}
                 </p>
               </div>
-              {hasDomainRecords && !areCoreRecordsVerified && (
-                <p role="status" className="text-sm text-zinc-600">
-                  {verifiedCoreDnsCount} of {coreDnsRecords.length} required records verified. Changes can take time to appear.
-                </p>
+              {hasDomainRecords && (
+                <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-800">
+                      {areCoreRecordsVerified ? "Domain DNS Verified" : "Required DNS Verification"}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-zinc-950">
+                      {verifiedCoreDnsCount} / {coreDnsRecords.length} Verified
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
+                    <div
+                      className={cn(
+                        "h-full rounded-full transition-all duration-300",
+                        areCoreRecordsVerified ? "bg-emerald-600" : "bg-zinc-950"
+                      )}
+                      style={{ width: `${requiredPct}%` }}
+                    />
+                  </div>
+                  {!areCoreRecordsVerified && (
+                    <p role="status" className="text-xs text-zinc-600">
+                      DNS updates usually propagate within a few minutes. Click Check My Records once published.
+                    </p>
+                  )}
+                </div>
               )}
               {setupError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">{setupError}</p>}
               {!isLoadingQuota && lifecycleAccess?.orgId === selectedOrgId && !canManageMailService && (
@@ -1770,17 +1827,22 @@ export default function EmailServiceAdminPage() {
               <div className="flex flex-wrap gap-2">
                 <Button onClick={areCoreRecordsVerified ? handleActivateService : handleSyncDnsRecords} disabled={!canManageMailService || setupBusy} className="min-h-11 w-full bg-zinc-950 text-white hover:bg-zinc-800 sm:w-auto">
                   {setupBusy && <Loader2 className="mr-2 size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
-                  {isActivating ? "Turning on email…" : isSyncingDns ? "Checking domain…" : isLoadingQuota
-                    ? "Loading setup…" : areCoreRecordsVerified ? "Turn on email" : dnsServiceActive
-                      ? "Add required records" : hasDomainRecords ? "Check my records" : "Prepare records"}
+                  {isActivating ? "Turning On Email…" : isSyncingDns ? "Checking Domain…" : isLoadingQuota
+                    ? "Loading Setup…" : areCoreRecordsVerified ? "Turn On Email" : dnsServiceActive
+                      ? "Add Required Records" : hasDomainRecords ? "Check My Records" : "Prepare Records"}
                 </Button>
+                {dnsServiceActive && !areCoreRecordsVerified && hasDomainRecords && (
+                  <Button variant="outline" className="min-h-11 w-full sm:w-auto" onClick={() => loadAllMailData(true)} disabled={setupBusy}>
+                    Re-check DNS
+                  </Button>
+                )}
                 {dnsServiceActive && !areCoreRecordsVerified && (
                   <Button variant="outline" asChild className="min-h-11 w-full sm:w-auto">
                     <Link href="/services/dns">Open DNS Management</Link>
                   </Button>
                 )}
                 {!isLoadingQuota && !lifecycleAccess && (
-                  <Button variant="outline" className="min-h-11" onClick={() => loadAllMailData(true)} disabled={setupBusy}>Try again</Button>
+                  <Button variant="outline" className="min-h-11" onClick={() => loadAllMailData(true)} disabled={setupBusy}>Try Again</Button>
                 )}
               </div>
               <EmailDomainRecords key={selectedOrgId} records={coreDnsRecords} domain={selectedOrg.domain} defaultOpen={!dnsServiceActive && !areCoreRecordsVerified} />
@@ -1826,9 +1888,9 @@ export default function EmailServiceAdminPage() {
           </div>
         )}
 
-        <Tabs value={activeTab} onValueChange={setActiveTab} activationMode="manual" className="space-y-4">
-          <TabsList aria-label="Email service sections" className="grid h-auto w-full grid-cols-2 justify-start gap-1 rounded-xl bg-zinc-100 p-1 min-[420px]:grid-cols-3 xl:flex xl:flex-wrap">
-            {EMAIL_SECTIONS.map(({ value, label, icon: Icon }) => (
+        <Tabs value={activeTab === "governance" && monthlyOutboundLimit < 25000 ? "users" : activeTab} onValueChange={setActiveTab} activationMode="manual" className="space-y-4">
+          <TabsList aria-label="Email Service Sections" className="grid h-auto w-full grid-cols-2 justify-start gap-1 rounded-xl bg-zinc-100 p-1 min-[420px]:grid-cols-3 xl:flex xl:flex-wrap">
+            {EMAIL_SECTIONS.filter(({ value }) => value !== "governance" || monthlyOutboundLimit >= 25000).map(({ value, label, icon: Icon }) => (
               <TabsTrigger key={value} value={value} className="min-h-11 justify-start gap-2 whitespace-normal px-2 text-left text-sm font-medium text-zinc-600 data-[state=active]:text-zinc-950 sm:px-3">
                 <Icon className="size-4 shrink-0" aria-hidden="true" />{label}
               </TabsTrigger>
@@ -1842,12 +1904,12 @@ export default function EmailServiceAdminPage() {
             <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
               <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
                 <div className="space-y-1">
-                  <h2 className="text-base font-semibold text-zinc-950">Email accounts</h2>
+                  <h2 className="text-base font-semibold text-zinc-950">Email Accounts</h2>
                   <p className="text-sm text-zinc-600">Give each person their own address and inbox.</p>
                 </div>
                 {canCreateAccounts && (
                   <Button className="min-h-11 w-full sm:w-auto" onClick={openCreateAccount}>
-                    <Plus className="mr-2 size-4" aria-hidden="true" /> Add email account
+                    <Plus className="mr-2 size-4" aria-hidden="true" /> Add Email Account
                   </Button>
                 )}
               </div>
@@ -1878,11 +1940,11 @@ export default function EmailServiceAdminPage() {
                             ? "border-primary/40 bg-primary/5 text-primary hover:bg-primary/10"
                             : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                         )}
-                        aria-label="Filter accounts by department"
+                        aria-label="Filter accounts by Organizational Unit"
                       >
                         <Filter className="w-3.5 h-3.5" strokeWidth={1.5} />
                         <span className="hidden sm:inline">
-                          {selectedUserOu === "ALL" ? "Department" : selectedUserOu === "/" ? "General" : selectedUserOu.slice(1)}
+                          {selectedUserOu === "ALL" ? "Organizational Unit" : selectedUserOu === "/" ? "General" : selectedUserOu.slice(1)}
                         </span>
                       </Button>
                     </DropdownMenuTrigger>
@@ -1892,7 +1954,7 @@ export default function EmailServiceAdminPage() {
                         className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white"
                       >
                         <Check className={cn("w-3.5 h-3.5", selectedUserOu === "ALL" ? "opacity-100" : "opacity-0")} />
-                        <span className="flex-1">All departments</span>
+                        <span className="flex-1">All Organizational Units</span>
                         <span className="font-mono text-[11px] opacity-70">{activeUsers.length}</span>
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
@@ -1910,38 +1972,6 @@ export default function EmailServiceAdminPage() {
                           </DropdownMenuItem>
                         )
                       })}
-                      {canManageMailService && externalPolicy?.orgId === selectedOrgId && externalPolicy && (
-                        <>
-                          <DropdownMenuItem
-                            disabled={savingExternal}
-                            onSelect={() => {
-                              if (selectedOrgId) {
-                                setExternalChallenge({
-                                  orgId: selectedOrgId,
-                                  enabled: !externalPolicy.enabled,
-                                  allowUserOverride: externalPolicy.allowUserOverride,
-                                })
-                              }
-                            }}
-                          >
-                            {externalPolicy.enabled ? "Disable" : "Enable"} external mail clients
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            disabled={savingExternal}
-                            onSelect={() => {
-                              if (selectedOrgId) {
-                                setExternalChallenge({
-                                  orgId: selectedOrgId,
-                                  enabled: externalPolicy.enabled,
-                                  allowUserOverride: !externalPolicy.allowUserOverride,
-                                })
-                              }
-                            }}
-                          >
-                            {externalPolicy.allowUserOverride ? "Lock IMAP & POP to org defaults" : "Allow user IMAP & POP overrides"}
-                          </DropdownMenuItem>
-                        </>
-                      )}
                       {canManageMailService && <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
@@ -1949,7 +1979,7 @@ export default function EmailServiceAdminPage() {
                         className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>Manage departments</span>
+                        <span>Manage Organizational Units</span>
                       </DropdownMenuItem>
                       </>}
                     </DropdownMenuContent>
@@ -2026,7 +2056,7 @@ export default function EmailServiceAdminPage() {
                         Aliases
                       </TableHead>
                       <TableHead className="text-xs font-medium py-3 text-slate-500">
-                        Department
+                        Organizational Unit
                       </TableHead>
                       <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
                         Actions
@@ -2071,7 +2101,7 @@ export default function EmailServiceAdminPage() {
                   <p className="text-xs text-slate-500 max-w-sm mx-auto">
                     {activeUsers.length === 0
                       ? `Accounts created here can sign in to RevletMail with an @${selectedOrg.domain} address.`
-                      : "Try another search or clear the department filter."}
+                      : "Try another search or clear the organizational unit filter."}
                   </p>
                   {activeUsers.length === 0 && canCreateAccounts && !directoryError && (
                     <div className="pt-2">
@@ -2103,7 +2133,7 @@ export default function EmailServiceAdminPage() {
                         Aliases
                       </TableHead>
                       <TableHead className="text-xs font-medium py-3 text-slate-500">
-                        Department
+                        Organizational Unit
                       </TableHead>
                       <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
                         Actions
@@ -2382,22 +2412,22 @@ export default function EmailServiceAdminPage() {
             <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
               <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
                 <div className="space-y-1">
-                  <h2 className="text-base font-semibold text-zinc-950">Mailing groups</h2>
+                  <h2 className="text-base font-semibold text-zinc-950">Groups</h2>
                   <p className="text-sm text-zinc-600">Messages to a group address go to each member’s own inbox.</p>
                 </div>
                 {canManageMailService && (
                   <Button className="min-h-11 w-full sm:w-auto" onClick={openCreateGroup}>
-                    <Plus className="mr-2 size-4" aria-hidden="true" /> Create mailing group
+                    <Plus className="mr-2 size-4" aria-hidden="true" /> Create Group
                   </Button>
                 )}
               </div>
               <div className="p-4 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-50/40">
                 <Select value={selectedGroupOu} onValueChange={setSelectedGroupOu}>
-                  <SelectTrigger aria-label="Filter mailing groups by department" className="min-h-11 w-full text-sm lg:w-48">
+                  <SelectTrigger aria-label="Filter groups by Organizational Unit" className="min-h-11 w-full text-sm lg:w-52">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="ALL">All departments</SelectItem>
+                    <SelectItem value="ALL">All Organizational Units</SelectItem>
                     {allOuOptions.map((path) => (
                       <SelectItem key={path} value={path}>{path === "/" ? "General" : path.slice(1)}</SelectItem>
                     ))}
@@ -2413,7 +2443,7 @@ export default function EmailServiceAdminPage() {
                     <Input
                       value={groupSearchQuery}
                       onChange={(e) => setGroupSearchQuery(e.target.value)}
-                      aria-label="Search mailing groups"
+                      aria-label="Search groups"
                       placeholder="Search groups"
                       className="min-h-11 pl-9 text-base sm:text-sm border-slate-200 bg-white rounded-lg"
                     />
@@ -2422,7 +2452,7 @@ export default function EmailServiceAdminPage() {
               </div>
 
               {isLoadingDirectory || !hasLoadedDirectory ? (
-                <div className="space-y-3 p-5" aria-busy="true" aria-label="Loading mailing groups">
+                <div className="space-y-3 p-5" aria-busy="true" aria-label="Loading groups">
                   <Skeleton className="h-10 w-full" />
                   <Skeleton className="h-10 w-full" />
                 </div>
@@ -2434,12 +2464,12 @@ export default function EmailServiceAdminPage() {
               ) : filteredGroups.length === 0 ? (
                 <div className="py-16 px-4 text-center space-y-2">
                   <p className="text-sm font-medium text-slate-900">
-                    {groups.length === 0 ? "No mailing groups yet" : "No matching mailing groups"}
+                    {groups.length === 0 ? "No groups yet" : "No matching groups"}
                   </p>
                   <p className="text-xs text-slate-500 max-w-sm mx-auto">
                     {groups.length === 0
                       ? `Create shared addresses on @${selectedOrg.domain} that deliver incoming messages to multiple members`
-                      : "Try another search or clear the department filter."}
+                      : "Try another search or clear the Organizational Unit filter."}
                   </p>
                   {groups.length === 0 && canManageMailService && (
                     <div className="pt-2">
@@ -2449,7 +2479,7 @@ export default function EmailServiceAdminPage() {
                         className="bg-primary hover:bg-primary/95 !text-white text-white font-medium min-h-11 px-4 rounded-lg text-sm"
                       >
                         <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
-                        Create mailing group
+                        Create Group
                       </Button>
                     </div>
                   )}
@@ -2471,7 +2501,7 @@ export default function EmailServiceAdminPage() {
                         Members
                       </TableHead>
                       <TableHead className="text-xs font-medium py-3 text-slate-500">
-                        Department
+                        Organizational Unit
                       </TableHead>
                       <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
                         Actions
@@ -2705,7 +2735,7 @@ export default function EmailServiceAdminPage() {
                         Primary Address
                       </TableHead>
                       <TableHead className="text-xs font-medium py-3 text-slate-500">
-                        Department
+                        Organizational Unit
                       </TableHead>
                       <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
                         Actions
@@ -2959,7 +2989,7 @@ export default function EmailServiceAdminPage() {
             <section aria-labelledby="email-domain-heading" className="space-y-4 rounded-xl border border-zinc-200 bg-white p-4 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <h2 id="email-domain-heading" className="text-base font-semibold text-zinc-950">Domain connection</h2>
+                  <h2 id="email-domain-heading" className="text-base font-semibold text-zinc-950">Domain Connection</h2>
                   <p className="text-sm leading-relaxed text-zinc-600">{domainStatus}</p>
                   {hasDomainRecords && !areCoreRecordsVerified && !isLoadingQuota && (
                     <p className="text-sm text-zinc-600">{verifiedCoreDnsCount} of {coreDnsRecords.length} required records verified</p>
@@ -2982,12 +3012,23 @@ export default function EmailServiceAdminPage() {
             </section>
 
             <section aria-labelledby="email-limits-heading" aria-busy={isLoadingQuota} className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6">
-              <h2 id="email-limits-heading" className="text-base font-semibold text-zinc-950">Sending limits</h2>
+              <h2 id="email-limits-heading" className="text-base font-semibold text-zinc-950">Sending Limits</h2>
               <p className="mt-1 text-sm text-zinc-600">These limits are shared by the whole workspace. An email sent to three recipients uses three sends.</p>
               {isLoadingQuota ? <Skeleton className="mt-4 h-16" /> : lifecycleAccess?.orgId === selectedOrgId ? (
                 <div className="mt-4 grid gap-5 sm:grid-cols-2">
-                  <SendingLimit label="Last 24 hours" sent={dailySentCount} limit={dailyOutboundLimit} />
-                  <SendingLimit label="This calendar month (UTC)" sent={monthlySentCount} limit={monthlyOutboundLimit} />
+                  <SendingLimit
+                    label="Last 24 Hours"
+                    sent={dailySentCount}
+                    limit={dailyOutboundLimit}
+                    allowOverages={monthlyOutboundLimit >= 25000}
+                  />
+                  <SendingLimit
+                    label="This Calendar Month (UTC)"
+                    sent={monthlySentCount}
+                    limit={monthlyOutboundLimit}
+                    overage={monthlyOverageSent}
+                    allowOverages={monthlyOutboundLimit >= 25000}
+                  />
                 </div>
               ) : (
                 <p className="mt-4 text-sm text-zinc-600">Sending limits are unavailable. Refresh status to try again.</p>
@@ -2997,7 +3038,7 @@ export default function EmailServiceAdminPage() {
             <section aria-labelledby="email-imap-pop-heading" className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <h2 id="email-imap-pop-heading" className="text-base font-semibold text-zinc-950">IMAP &amp; POP access</h2>
+                  <h2 id="email-imap-pop-heading" className="text-base font-semibold text-zinc-950">IMAP &amp; POP Access</h2>
                   <p className="text-sm text-zinc-600">
                     Control organization-wide external mail client access (IMAP, POP3, SMTP) and default sync behavior.
                   </p>
@@ -3274,11 +3315,13 @@ export default function EmailServiceAdminPage() {
             )}
           </TabsContent>
 
-          <TabsContent value="governance" className="mt-0">
-            {selectedOrgId && (
-              <EmailGovernancePanel key={selectedOrgId} orgId={selectedOrgId} domain={selectedOrg?.domain || ""} mode="quarantine" />
-            )}
-          </TabsContent>
+          {monthlyOutboundLimit >= 25000 && (
+            <TabsContent value="governance" className="mt-0">
+              {selectedOrgId && (
+                <EmailGovernancePanel key={`${selectedOrgId}-${monthlyOutboundLimit}`} orgId={selectedOrgId} domain={selectedOrg?.domain || ""} mode="quarantine" />
+              )}
+            </TabsContent>
+          )}
 
           <TabsContent value="billing" className="mt-0 focus-visible:outline-none">
             {selectedOrgId && (
@@ -3290,6 +3333,7 @@ export default function EmailServiceAdminPage() {
                 dailyLimit={dailyOutboundLimit}
                 monthlySent={monthlySentCount}
                 monthlyLimit={monthlyOutboundLimit}
+                monthlyOverageSent={monthlyOverageSent}
                 canManage={Boolean(canManageMailService)}
                 onPlanSynced={({ dailyLimit, monthlyLimit }) => {
                   setDailyOutboundLimit(dailyLimit)
@@ -3385,10 +3429,10 @@ export default function EmailServiceAdminPage() {
           <DialogContent className="max-w-lg bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
             <DialogHeader className="p-6 border-b border-slate-100">
               <DialogTitle className="font-headline font-semibold text-base text-slate-900">
-                Departments
+                Organizational Units
               </DialogTitle>
               <DialogDescription className="text-xs text-slate-500">
-                Organize email accounts and mailing groups by department.
+                Organize email accounts and groups by organizational unit.
               </DialogDescription>
             </DialogHeader>
 
@@ -3396,11 +3440,11 @@ export default function EmailServiceAdminPage() {
               <div className="space-y-3 bg-slate-50/70 p-4 rounded-lg border border-slate-200/80">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <Label className="text-xs font-medium text-slate-700">Department name</Label>
+                    <Label className="text-xs font-medium text-slate-700">Organizational Unit Name</Label>
                     <Input
                       value={newOuName}
                       onChange={(e) => setNewOuName(e.target.value)}
-                      placeholder="Faculty"
+                      placeholder="Engineering"
                       className="h-9 text-xs bg-white border-slate-200 rounded-lg"
                     />
                   </div>
@@ -3411,7 +3455,7 @@ export default function EmailServiceAdminPage() {
                     <Input
                       value={newOuDescription}
                       onChange={(e) => setNewOuDescription(e.target.value)}
-                      placeholder="Academic staff"
+                      placeholder="Product and platform team"
                       className="h-9 text-xs bg-white border-slate-200 rounded-lg"
                     />
                   </div>
@@ -3426,7 +3470,7 @@ export default function EmailServiceAdminPage() {
                     {isSavingOu && (
                       <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" strokeWidth={1.5} />
                     )}
-                    Create department
+                    Create Organizational Unit
                   </Button>
                 </div>
               </div>
@@ -3435,7 +3479,7 @@ export default function EmailServiceAdminPage() {
                 <div className="flex items-center justify-between p-3 rounded-lg border border-slate-200/80 bg-white">
                   <div>
                     <div className="text-xs font-mono font-medium text-slate-800">General</div>
-                    <div className="text-xs text-slate-400">Default department for new accounts</div>
+                    <div className="text-xs text-slate-400">Default organizational unit for new accounts</div>
                   </div>
                   <span className="text-xs font-mono text-slate-400">Default</span>
                 </div>
@@ -3491,7 +3535,7 @@ export default function EmailServiceAdminPage() {
             </DialogHeader>
 
             <div className="p-6 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="createUserForm-firstName" className="text-sm font-medium text-slate-700">First name</Label>
                   <Input
@@ -3578,14 +3622,14 @@ export default function EmailServiceAdminPage() {
 
               {orgUnits.length > 0 && (
                 <details className="rounded-lg border border-zinc-200 p-3">
-                  <summary className="cursor-pointer text-sm font-medium text-zinc-700">Department (optional)</summary>
+                  <summary className="cursor-pointer text-sm font-medium text-zinc-700">Organizational Unit (Optional)</summary>
                   <Select
                     value={createUserForm.orgUnitPath}
                     onValueChange={(val) =>
                       setCreateUserForm((prev) => ({ ...prev, orgUnitPath: val }))
                     }
                   >
-                    <SelectTrigger aria-label="Department" className="mt-3 min-h-11 text-sm">
+                    <SelectTrigger aria-label="Organizational Unit" className="mt-3 min-h-11 text-sm">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="bg-white border-slate-200">
@@ -3748,7 +3792,7 @@ export default function EmailServiceAdminPage() {
             </DialogHeader>
 
             <div className="p-6 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium text-slate-700">First Name</Label>
                   <Input
@@ -3756,7 +3800,7 @@ export default function EmailServiceAdminPage() {
                     onChange={(e) =>
                       setEditUserForm((prev) => ({ ...prev, firstName: e.target.value }))
                     }
-                    className="h-9 text-xs border-slate-200 rounded-lg"
+                    className="h-10 sm:h-9 text-base sm:text-sm border-slate-200 rounded-lg"
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -3766,7 +3810,7 @@ export default function EmailServiceAdminPage() {
                     onChange={(e) =>
                       setEditUserForm((prev) => ({ ...prev, lastName: e.target.value }))
                     }
-                    className="h-9 text-xs border-slate-200 rounded-lg"
+                    className="h-10 sm:h-9 text-base sm:text-sm border-slate-200 rounded-lg"
                   />
                 </div>
               </div>
@@ -4189,7 +4233,7 @@ export default function EmailServiceAdminPage() {
           <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-0">
             <DialogHeader className="p-6 border-b border-slate-100">
               <DialogTitle className="font-headline font-semibold text-base text-slate-900">
-                Create mailing group
+                Create Group
               </DialogTitle>
               <DialogDescription className="text-xs text-slate-500">
                 Email sent to this address is forwarded to each member. The group has no inbox or sign-in.
@@ -4230,14 +4274,14 @@ export default function EmailServiceAdminPage() {
 
               {orgUnits.length > 0 && (
                 <details className="rounded-lg border border-zinc-200 p-3">
-                  <summary className="cursor-pointer text-sm font-medium text-zinc-700">Department (optional)</summary>
+                  <summary className="cursor-pointer text-sm font-medium text-zinc-700">Organizational Unit (Optional)</summary>
                   <Select
                     value={createGroupForm.orgUnitPath}
                     onValueChange={(val) =>
                       setCreateGroupForm((prev) => ({ ...prev, orgUnitPath: val }))
                     }
                   >
-                    <SelectTrigger aria-label="Department" className="mt-3 min-h-11 text-sm">
+                    <SelectTrigger aria-label="Organizational Unit" className="mt-3 min-h-11 text-sm">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="bg-white border-slate-200">
@@ -4329,7 +4373,7 @@ export default function EmailServiceAdminPage() {
                 {isCreatingGroup && (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
                 )}
-                Create mailing group
+                Create Group
               </Button>
             </DialogFooter>
           </DialogContent>

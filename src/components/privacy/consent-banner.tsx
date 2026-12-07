@@ -13,19 +13,19 @@ interface ConsentPreferences {
 
 function readPreferences(): ConsentPreferences {
   if (typeof window === 'undefined' || !window.localStorage) {
-    return { telemetry: false, updatedAt: '', policyVersion: PRIVACY_VERSION };
+    return { telemetry: true, updatedAt: '', policyVersion: PRIVACY_VERSION };
   }
   try {
     const raw = window.localStorage.getItem(TELEMETRY_CONSENT_KEY);
-    if (!raw) return { telemetry: false, updatedAt: '', policyVersion: PRIVACY_VERSION };
+    if (!raw) return { telemetry: true, updatedAt: '', policyVersion: PRIVACY_VERSION };
     const parsed = JSON.parse(raw);
     return {
-      telemetry: parsed && typeof parsed === 'object' && parsed.telemetry === true,
+      telemetry: !(parsed && typeof parsed === 'object' && parsed.telemetry === false),
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
       policyVersion: typeof parsed.policyVersion === 'string' ? parsed.policyVersion : PRIVACY_VERSION,
     };
   } catch {
-    return { telemetry: false, updatedAt: '', policyVersion: PRIVACY_VERSION };
+    return { telemetry: true, updatedAt: '', policyVersion: PRIVACY_VERSION };
   }
 }
 
@@ -98,7 +98,7 @@ export function TelemetryConsentBanner({
 
   return (
     <div
-      className="fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-slate-200 p-4 sm:p-6 shadow-lg"
+      className="fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-slate-200 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 shadow-lg"
       role="dialog"
       aria-modal="true"
       aria-label="Cookie and telemetry preferences"
@@ -113,7 +113,7 @@ export function TelemetryConsentBanner({
           </p>
         </div>
 
-        <div className="flex items-start justify-between gap-3 pt-2 border-t border-slate-100">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100">
           <div className="flex items-center gap-2">
             <input
               id="telemetry-accept"

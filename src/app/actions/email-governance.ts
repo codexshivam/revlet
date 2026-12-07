@@ -21,6 +21,14 @@ import {
   COMPLIANCE_ADMIN_PERMISSION,
   SECURITY_ADMIN_PERMISSION,
 } from '@/lib/team-permissions';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
+
+async function assertPaidCompliancePlan(orgId: string): Promise<void> {
+  const orgSnap = await adminDb.collection('organizations').doc(orgId).get();
+  if (!orgSnap.exists || resolveOrgPlanTier(orgSnap.data()) !== 'pro') {
+    throw new Error('SIEM audit logs and Legal & Compliance tools require the Paid plan ($29/mo).');
+  }
+}
 
 export interface LegalHoldRecord {
   id: string;
@@ -165,40 +173,46 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
     const canSecurityAdmin = hasOrgPermission(auth.permissions, SECURITY_ADMIN_PERMISSION);
     const canComplianceAdmin = hasOrgPermission(auth.permissions, COMPLIANCE_ADMIN_PERMISSION);
 
-    // Audit governance data access — non-blocking, throttled to once per actor per 10 min
-    void (async () => {
-      try {
-        const throttleRef = adminDb
-          .collection('system')
-          .doc('governanceAuditThrottle')
-          .collection(`${orgId}:${auth.uid}`)
-          .doc('overview');
-        const throttleSnap = await throttleRef.get();
-        const nowMs = Date.now();
-        const lastAt = Number(throttleSnap.data()?.lastAt || 0);
-        if (nowMs - lastAt < 10 * 60 * 1000) return; // throttle: once per 10 min per actor
-        await throttleRef.set({ lastAt: nowMs }, { merge: true });
-        await logMailAuditEvent({
-          orgId,
-          actorUid: auth.uid,
-          actorEmail: auth.email,
-          action: 'GOVERNANCE_DATA_ACCESSED',
-          target: 'overview',
-          metadata: {
-            capabilities: { canEmailAdmin, canSecurityAdmin, canComplianceAdmin },
-          },
-        });
-      } catch {
-        // audit failure must not block governance reads
-      }
-    })();
-
     const orgRef = adminDb.collection('organizations').doc(orgId);
+    const orgSnap = await orgRef.get();
+    const planTier = resolveOrgPlanTier(orgSnap.data());
+    const isPaidPlan = planTier === 'pro';
+
+    // Audit governance data access — non-blocking, throttled to once per actor per 10 min (Paid plan only)
+    if (isPaidPlan) {
+      void (async () => {
+        try {
+          const throttleRef = adminDb
+            .collection('system')
+            .doc('governanceAuditThrottle')
+            .collection(`${orgId}:${auth.uid}`)
+            .doc('overview');
+          const throttleSnap = await throttleRef.get();
+          const nowMs = Date.now();
+          const lastAt = Number(throttleSnap.data()?.lastAt || 0);
+          if (nowMs - lastAt < 10 * 60 * 1000) return; // throttle: once per 10 min per actor
+          await throttleRef.set({ lastAt: nowMs }, { merge: true });
+          await logMailAuditEvent({
+            orgId,
+            actorUid: auth.uid,
+            actorEmail: auth.email,
+            action: 'GOVERNANCE_DATA_ACCESSED',
+            target: 'overview',
+            metadata: {
+              capabilities: { canEmailAdmin, canSecurityAdmin, canComplianceAdmin },
+            },
+          });
+        } catch {
+          // audit failure must not block governance reads
+        }
+      })();
+    }
+
     const [holdsSnap, dlpSnap, transportSnap, quarSnap, sharedSnap, auditSnap, usersSnap] = await Promise.all([
-      canComplianceAdmin
+      isPaidPlan && canComplianceAdmin
         ? orgRef.collection('mailLegalHolds').orderBy('createdAt', 'desc').get()
         : Promise.resolve(null),
-      canSecurityAdmin || canComplianceAdmin
+      isPaidPlan && (canSecurityAdmin || canComplianceAdmin)
         ? orgRef.collection('mailDlpRules').orderBy('createdAt', 'desc').get()
         : Promise.resolve(null),
       canEmailAdmin || canSecurityAdmin || canComplianceAdmin
@@ -210,7 +224,7 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
       canEmailAdmin
         ? orgRef.collection('mailSharedMailboxes').orderBy('createdAt', 'desc').get()
         : Promise.resolve(null),
-      canSecurityAdmin || canComplianceAdmin
+      isPaidPlan && (canSecurityAdmin || canComplianceAdmin)
         ? orgRef.collection('mailAuditLogs').orderBy('createdAt', 'desc').limit(150).get()
         : Promise.resolve(null),
       canEmailAdmin
@@ -319,6 +333,7 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
     return {
       success: true,
       data: {
+        planTier,
         legalHolds,
         dlpRules,
         transportRules,
@@ -357,6 +372,7 @@ export async function createLegalHold(
     const auth = await verifyUserOrgAccess(idToken, orgId, undefined, [
       COMPLIANCE_ADMIN_PERMISSION,
     ]);
+    await assertPaidCompliancePlan(orgId);
 
     // Rate limit: 5 legal hold writes per minute per UID
     const holdRl = await enforceRateLimit({ key: `legal-hold:${auth.uid}`, limit: 5, windowSec: 60, bucket: 'legal-hold' });
@@ -434,6 +450,7 @@ export async function releaseLegalHold(
     const auth = await verifyUserOrgAccess(idToken, orgId, undefined, [
       COMPLIANCE_ADMIN_PERMISSION,
     ]);
+    await assertPaidCompliancePlan(orgId);
     assertStepUpMfa(auth.uid, stepUpToken);
 
     const safeHoldId = assertSafeDocId(holdId, 'legal hold');
@@ -487,6 +504,7 @@ export async function exportEDiscoveryBundle(
       COMPLIANCE_ADMIN_PERMISSION,
       SECURITY_ADMIN_PERMISSION,
     ]);
+    await assertPaidCompliancePlan(orgId);
     assertStepUpMfa(auth.uid, stepUpToken);
 
     const AUDIT_LIMIT = 500;
@@ -604,6 +622,7 @@ export async function saveDlpRule(
       SECURITY_ADMIN_PERMISSION,
       COMPLIANCE_ADMIN_PERMISSION,
     ]);
+    await assertPaidCompliancePlan(orgId);
     assertStepUpMfa(auth.uid, stepUpToken);
 
     const nameRes = validateAndSanitizeInput(input.name || '', 'Rule name');
@@ -665,6 +684,7 @@ export async function deleteDlpRule(
       SECURITY_ADMIN_PERMISSION,
       COMPLIANCE_ADMIN_PERMISSION,
     ]);
+    await assertPaidCompliancePlan(orgId);
     assertStepUpMfa(auth.uid, stepUpToken);
 
     const safeRuleId = assertSafeDocId(ruleId, 'DLP rule');
@@ -1334,6 +1354,7 @@ export async function exportSiemAuditLogs(
       SECURITY_ADMIN_PERMISSION,
       COMPLIANCE_ADMIN_PERMISSION,
     ]);
+    await assertPaidCompliancePlan(orgId);
     assertStepUpMfa(auth.uid, stepUpToken);
 
     const snap = await adminDb

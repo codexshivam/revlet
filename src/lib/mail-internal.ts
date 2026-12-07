@@ -6,6 +6,8 @@ import {
   sendRevletAlertEmail,
 } from '@/lib/revlet-alerts';
 import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 
 async function stalwartJsonRequest(
   urlStr: string,
@@ -50,6 +52,12 @@ export async function logMailAuditEvent(params: {
   metadata?: Record<string, unknown>;
 }) {
   try {
+    const orgRef = adminDb.collection('organizations').doc(params.orgId);
+    const orgSnap = await orgRef.get();
+    if (!orgSnap.exists || resolveOrgPlanTier(orgSnap.data()) !== 'pro') {
+      return;
+    }
+
     const data: Record<string, any> = {
       actorUid: params.actorUid,
       actorEmail: params.actorEmail || null,
@@ -66,11 +74,7 @@ export async function logMailAuditEvent(params: {
       data.expireAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
     }
 
-    await adminDb
-      .collection('organizations')
-      .doc(params.orgId)
-      .collection('mailAuditLogs')
-      .add(data);
+    await orgRef.collection('mailAuditLogs').add(data);
   } catch (err) {
     console.warn('[Revlet Mail Audit] Non-fatal audit log write warning:', err);
   }
@@ -579,9 +583,7 @@ export async function calculateRollingQuota(orgData: any) {
   const isCurrentMonth = !orgData.mailMonthlyBucket || orgData.mailMonthlyBucket === currentMonthKey;
 
   if (isCurrentMonth) {
-    const recordedMonthly = orgData.mailMonthlySent ?? 0;
-    // Monthly count must accumulate and never drop below recorded monthly or daily sent
-    monthlySentCount = Math.max(recordedMonthly, dailySentCount);
+    monthlySentCount = Math.max(0, Number(orgData.mailMonthlySent ?? 0));
   } else {
     // New calendar month rollover
     monthlySentCount = 0;
@@ -785,6 +787,8 @@ export async function purgeExpiredMailData(): Promise<{
           mailCatchAllEmail: null,
           updatedAt: FieldValue.serverTimestamp(),
         });
+
+        await invalidateOrgCache(orgId);
 
         await logMailAuditEvent({
           orgId,

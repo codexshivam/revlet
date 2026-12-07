@@ -1,5 +1,6 @@
 import { adminDb } from '@/firebase/admin';
 import { logMailAuditEvent as emitSiemAuditEvent } from '@/lib/mail-internal';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 import { persistQuarantine as reportQuarantinedMessage } from '@/lib/mail-quarantine';
 import sanitizeHtml from 'sanitize-html';
 import { Worker } from 'node:worker_threads';
@@ -79,11 +80,15 @@ export async function evaluateOutboundGovernance(input: {
   bodyHtml: string;
 }> {
   const org = adminDb.collection('organizations').doc(input.orgId);
-  if (!(await org.get()).exists) throw new Error('Organization unavailable');
-  const [rules, transport] = await Promise.all(['mailDlpRules','mailTransportRules'].map(name =>
-    org.collection(name).where('enabled', '==', true).get()));
+  const orgSnap = await org.get();
+  if (!orgSnap.exists) throw new Error('Organization unavailable');
+  const isPaidPlan = resolveOrgPlanTier(orgSnap.data()) === 'pro';
+  const [rules, transport] = await Promise.all([
+    isPaidPlan ? org.collection('mailDlpRules').where('enabled', '==', true).get() : Promise.resolve(null),
+    org.collection('mailTransportRules').where('enabled', '==', true).get(),
+  ]);
   const policy = {
-    dlpRules: rules.docs.map(d => d.data() as GovernancePolicyBundle['dlpRules'][number]),
+    dlpRules: (rules?.docs || []).map(d => d.data() as GovernancePolicyBundle['dlpRules'][number]),
     transportRules: transport.docs.map(d => d.data() as GovernancePolicyBundle['transportRules'][number]),
   };
   const normalizedHtml = sanitizeHtml(input.bodyHtml, { allowedTags: [], allowedAttributes: {} });

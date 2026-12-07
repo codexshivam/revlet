@@ -28,6 +28,7 @@ import {
   resolveOrganizationOwnerEmail,
 } from '@/lib/revlet-alerts';
 import { cache } from '@/lib/cache/upstash';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 
 export interface MailRequiredDnsRecord {
   id: string;
@@ -822,6 +823,10 @@ export async function getMailServiceState(idToken: string, orgId: string) {
         dailyOutboundLimit: orgData.mailDailyLimit ?? 100,
         monthlySentCount: rolling.monthlySentCount,
         dailySentCount: rolling.dailySentCount,
+        monthlyOverageSent:
+          orgData.mailMonthlyBucket === new Date().toISOString().slice(0, 7)
+            ? Math.max(0, Number(orgData.mailMonthlyOverageSent ?? 0))
+            : 0,
         catchAllUserId: orgData.mailCatchAllUserId || null,
         catchAllEmail: orgData.mailCatchAllEmail || null,
         catchAllSyncStatus: orgData.mailCatchAllSyncStatus === 'pending' || orgData.mailCatchAllSyncStatus === 'failed'
@@ -1483,13 +1488,6 @@ export async function createMailUser(
     }
 
     const colRef = adminDb.collection('organizations').doc(orgId).collection('mailUsers');
-    const existingCountSnap = await colRef.count().get();
-    if (existingCountSnap.data().count >= MAX_MAILBOXES_PER_ORG) {
-      return {
-        success: false,
-        error: `Organization mailbox limit (${MAX_MAILBOXES_PER_ORG}) reached.`,
-      };
-    }
 
     const primaryEmail = `${prefixCheck.prefix}@${domain}`;
     releaseRouting = await reserveMailRoutingChange(orgId, [primaryEmail]);
@@ -1826,10 +1824,11 @@ export async function manageMailUserAlias(
     let replacementAddress: string | undefined;
 
     if (action === 'add') {
-      if (currentAliases.length >= MAX_ALIASES_PER_USER) {
+      const isPaidPlan = resolveOrgPlanTier(orgData) === 'pro';
+      if (!isPaidPlan && currentAliases.length >= MAX_ALIASES_PER_USER) {
         return {
           success: false,
-          error: `Maximum of ${MAX_ALIASES_PER_USER} aliases per email account reached.`,
+          error: `Free plan allows up to ${MAX_ALIASES_PER_USER} aliases per email account. Upgrade to Paid for unlimited aliases.`,
         };
       }
       const prefixCheck = validateEmailLocalPart(payload.aliasPrefix || '', 'Alias username');
@@ -2008,6 +2007,7 @@ export async function toggleMailUserSuspend(
         mailCatchAllUserId: null,
         mailCatchAllEmail: null,
       });
+      await invalidateOrgCache(orgId);
     }
 
     await logMailAuditEvent({
@@ -2092,6 +2092,7 @@ export async function deleteMailUserAccount(idToken: string, orgId: string, user
         mailCatchAllUserId: null,
         mailCatchAllEmail: null,
       });
+      await invalidateOrgCache(orgId);
     }
 
     await logMailAuditEvent({
@@ -2312,7 +2313,7 @@ export async function createMailGroup(
       await syncStalwartGroupPrincipal({ groupEmail, name, memberEmails, isCreate: true });
       await docRef.update({ routingStatus: 'active' });
     } catch (error) {
-      await docRef.update({ routingStatus: 'failed' });
+      await docRef.delete().catch(() => docRef.update({ routingStatus: 'failed' }).catch(() => undefined));
       throw error;
     }
 
@@ -2392,19 +2393,23 @@ export async function updateMailGroup(
 
     let memberEmails: string[];
     if (payload.memberEmails !== undefined) {
-      if (payload.memberEmails.length > MAX_MEMBERS_PER_GROUP) {
+      const rawMembers = payload.memberEmails
+        .map((m) => String(m || '').toLowerCase().trim())
+        .filter(Boolean);
+      if (rawMembers.length > MAX_MEMBERS_PER_GROUP) {
         return {
           success: false,
           error: `A group cannot exceed ${MAX_MEMBERS_PER_GROUP} member addresses.`,
         };
       }
-      memberEmails = Array.from(
-        new Set(
-          payload.memberEmails
-            .map((m) => m.toLowerCase().trim())
-            .filter((m) => isValidEmailAddress(m))
-        )
-      );
+      const invalidMembers = rawMembers.filter((m) => !isValidEmailAddress(m));
+      if (invalidMembers.length > 0) {
+        return {
+          success: false,
+          error: `Invalid member email address: ${invalidMembers[0]}`,
+        };
+      }
+      memberEmails = Array.from(new Set(rawMembers));
     } else {
       memberEmails = Array.isArray(current.memberEmails) ? current.memberEmails : [];
     }
@@ -2590,10 +2595,6 @@ export async function bulkCreateMailUsers(
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       const rowLabel = `Row ${i + 1}`;
-      if (currentCount >= MAX_MAILBOXES_PER_ORG) {
-        errors.push(`${rowLabel}: Organization mailbox limit (${MAX_MAILBOXES_PER_ORG}) reached.`);
-        break;
-      }
 
       const firstCheck = validateAndSanitizeInput(row.firstName || '', 'First name', {
         required: true,
@@ -2754,6 +2755,7 @@ export async function setMailImapPopPolicy(
     batch.update(adminDb.collection('organizations').doc(orgId), updateData);
     const job = enqueueDeviceSync(batch, orgId);
     await batch.commit();
+    await invalidateOrgCache(orgId);
     await logMailAuditEvent({
       orgId,
       actorUid: uid,

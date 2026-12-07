@@ -1912,7 +1912,7 @@ export default function DNSManagementPage() {
                     {formErrors.content && <p className="text-xs text-red-500">{formErrors.content}</p>}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {formData.type === "MX" || formData.type === "SRV" ? (
                       <div className="space-y-1.5">
                         <Label className="text-xs font-medium text-slate-700">Priority</Label>

@@ -9,6 +9,8 @@ import {
   SERVICE_PERMISSION_OPTIONS,
 } from '@/lib/team-permissions';
 import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 import { verifyStepUpToken } from '@/lib/mfa';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { getEnrolledFactorCounts } from '@/lib/mfa-store';
@@ -67,8 +69,16 @@ async function writeTeamAuditLog(
   const uniqueOrgIds = Array.from(new Set(orgIds.filter(Boolean)));
   if (uniqueOrgIds.length === 0) return;
   try {
+    const orgSnaps = await Promise.all(
+      uniqueOrgIds.map((orgId) => adminDb.collection('organizations').doc(orgId).get())
+    );
+    const paidOrgIds = orgSnaps
+      .filter((snap) => snap.exists && resolveOrgPlanTier(snap.data()) === 'pro')
+      .map((snap) => snap.id);
+    if (paidOrgIds.length === 0) return;
+
     const batch = adminDb.batch();
-    for (const orgId of uniqueOrgIds) {
+    for (const orgId of paidOrgIds) {
       const logRef = adminDb.collection('organizations').doc(orgId).collection('teamAuditLogs').doc();
       const logData: Record<string, any> = {
         ...entry,
@@ -1425,6 +1435,8 @@ export async function acceptInvitationByToken(
 
     const { orgIds: acceptedOrgIds, primaryOrgId, primaryPerms } = txResult;
 
+    await Promise.all(acceptedOrgIds.map((oid) => invalidateOrgCache(oid)));
+
     await writeTeamAuditLog(acceptedOrgIds, {
       action: 'team.accept_invite',
       actorUid: caller.uid,
@@ -1701,6 +1713,8 @@ export async function acceptPendingInvitations(
     if (uniqueOrgIds.length === 0) {
       return { success: false, error: 'None of the selected invitations could be accepted.' };
     }
+
+    await Promise.all(uniqueOrgIds.map((oid) => invalidateOrgCache(oid)));
 
     return {
       success: true,

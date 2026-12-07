@@ -18,8 +18,11 @@ import { assertStepUpMfa, verifyUserOrgAccess } from './auth-helper';
 import { cfFetch } from './dns-client';
 import { adminDb } from '@/firebase/admin';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
+import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 import { encryptToken } from '@/lib/security/encryption';
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 
 const ALLOWED_RECORD_TYPES = new Set([
   'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SRV', 'CAA', 'PTR', 'SPF', 'TLSA', 'HTTPS', 'SVCB', 'URI', 'LOC', 'NAPTR',
@@ -36,20 +39,26 @@ async function logDnsAuditEvent(params: {
   metadata?: Record<string, unknown>;
 }) {
   try {
-    await adminDb
-      .collection('organizations')
-      .doc(params.orgId)
-      .collection('dnsAuditLogs')
-      .add({
-        actorUid: params.actorUid,
-        actorEmail: params.actorEmail || null,
-        action: params.action,
-        zoneId: params.zoneId || null,
-        target: params.target,
-        metadata: params.metadata || {},
-        createdAt: new Date().toISOString(),
-        timestamp: FieldValue.serverTimestamp(),
-      });
+    const orgRef = adminDb.collection('organizations').doc(params.orgId);
+    const orgSnap = await orgRef.get();
+    if (!orgSnap.exists || resolveOrgPlanTier(orgSnap.data()) !== 'pro') {
+      return;
+    }
+    const logData: Record<string, unknown> = {
+      actorUid: params.actorUid,
+      actorEmail: params.actorEmail || null,
+      action: params.action,
+      zoneId: params.zoneId || null,
+      target: params.target,
+      metadata: params.metadata || {},
+      createdAt: new Date().toISOString(),
+      timestamp: FieldValue.serverTimestamp(),
+    };
+    if (isRetentionEnabled('mailAuditLogs')) {
+      const days = getRetentionDays('mailAuditLogs');
+      logData.expireAt = Timestamp.fromMillis(Date.now() + days * 86_400_000);
+    }
+    await orgRef.collection('dnsAuditLogs').add(logData);
   } catch (err) {
     console.warn('[DNS Audit] Failed to write audit log:', err);
   }
@@ -470,6 +479,7 @@ export async function createZone(
 
       const ns = existingZone.name_servers || [];
       await persistManagedBinding(existingZone.id, ns);
+      await invalidateOrgCache(orgId);
       await logDnsAuditEvent({
         orgId,
         actorUid: verified.uid,
@@ -499,6 +509,7 @@ export async function createZone(
 
     const createdNs = zoneData.result.name_servers || [];
     await persistManagedBinding(zoneData.result.id, createdNs);
+    await invalidateOrgCache(orgId);
     await logDnsAuditEvent({
       orgId,
       actorUid: verified.uid,
@@ -643,6 +654,7 @@ export async function verifyAndConnectCloudflareToken(
         ...tokenAuditMeta,
       },
     });
+    await invalidateOrgCache(orgId);
 
     await logDnsAuditEvent({
       orgId,
@@ -748,6 +760,7 @@ export async function disconnectCloudflareToken(
         updatedAt: new Date().toISOString(),
       });
     });
+    await invalidateOrgCache(orgId);
 
     await logDnsAuditEvent({
       orgId,

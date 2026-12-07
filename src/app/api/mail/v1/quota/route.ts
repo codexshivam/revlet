@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 
 // Short-TTL in-memory caches to cut Firestore reads by ~80% on outbound mail bursts
 const CACHE_TTL_MS = 60_000;
@@ -285,7 +286,7 @@ export async function POST(req: NextRequest) {
       }
       const projectedDaily = rollingDailySent + recipientCount;
       const projectedMonthly = currentMonthlySent + recipientCount;
-      const overagesEnabled = d.mailOveragesEnabled === true;
+      const overagesEnabled = resolveOrgPlanTier(d) === 'pro' && d.mailOveragesEnabled !== false;
       // Paid plans with overages allow sends up to a 2x abuse ceiling while metering overage counts.
       const effectiveDailyCap = overagesEnabled ? dailyLimit * 2 : dailyLimit;
       const effectiveMonthlyCap = overagesEnabled ? monthlyLimit * 2 : monthlyLimit;
@@ -504,7 +505,7 @@ export async function PATCH(req: NextRequest) {
         const rolling = Object.entries(hourly).reduce((sum,[key,v]) =>
           Date.parse(key + ':00:00Z') >= nowMs - 86400000 ? sum + Number(v) : sum, 0);
         const monthly = Math.max(0, Number(org.mailMonthlySent || 0) - (org.mailMonthlyBucket === month ? count : 0));
-        const overagesEnabled = org.mailOveragesEnabled === true;
+        const overagesEnabled = resolveOrgPlanTier(org) === 'pro' && org.mailOveragesEnabled !== false;
         tx.update(orgRef, { mailHourlyBuckets: hourly, mailDailyBuckets: daily, mailDailySent: rolling, mailMonthlySent: monthly,
           mailDailyOverageSent: overagesEnabled ? Math.max(0, rolling - (org.mailDailyLimit ?? 100)) : 0,
           mailMonthlyOverageSent: overagesEnabled ? Math.max(0, monthly - (org.mailMonthlyLimit ?? 1000)) : 0 });

@@ -1,10 +1,11 @@
 "use client"
 
-import { LegalLinks } from '@/components/privacy/legal-links'
 import * as React from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { LayoutDashboard, Globe, Mail, Users, WifiOff } from "lucide-react"
+import { guardOfflineAction, isClientOffline } from "@/lib/network-status"
+import { toast } from "@/hooks/use-toast"
 import { RecursiveSidebar } from "@/components/layout/recursive-sidebar"
 import { TopHeader } from "@/components/layout/top-header"
 import { cn } from "@/lib/utils"
@@ -66,8 +67,23 @@ function DashboardShellInner({
   React.useEffect(() => {
     if (typeof window === "undefined") return
     setIsOffline(!navigator.onLine)
-    const onOnline = () => setIsOffline(false)
-    const onOffline = () => setIsOffline(true)
+    const onOnline = () => {
+      setIsOffline(false)
+      void refreshOrgs()
+      window.dispatchEvent(new Event("revlet-orgs-refresh"))
+      toast({
+        title: "Back online",
+        description: "Connection restored. Syncing workspace state.",
+      })
+    }
+    const onOffline = () => {
+      setIsOffline(true)
+      toast({
+        variant: "destructive",
+        title: "You’re offline",
+        description: "Changes cannot be saved until you reconnect.",
+      })
+    }
     window.addEventListener("online", onOnline)
     window.addEventListener("offline", onOffline)
     const onSignOut = () => {
@@ -80,7 +96,7 @@ function DashboardShellInner({
       window.removeEventListener("offline", onOffline)
       window.removeEventListener("revlet-signout", onSignOut)
     }
-  }, [])
+  }, [refreshOrgs])
 
   const buildLoginRedirect = React.useCallback(
     (mfaRequired = false) => {
@@ -140,9 +156,17 @@ function DashboardShellInner({
         })
         .catch(() => {
           if (!isCancelled()) {
+            if (isClientOffline() && isMfaCachedForUser(activeUser.uid)) {
+              setMfaAllowed(true)
+              return
+            }
             verifiedMfaUids.delete(activeUser.uid)
             setMfaAllowed(false)
-            setMfaCheckError("Network error while verifying 2-Step Verification. Please retry.")
+            setMfaCheckError(
+              isClientOffline()
+                ? "You appear to be offline. Reconnect to verify your 2-Step Verification session."
+                : "Network error while verifying 2-Step Verification. Please retry."
+            )
           }
         })
     },
@@ -216,7 +240,15 @@ function DashboardShellInner({
 
   return (
     <InsidePersistentShellContext.Provider value={true}>
-      <div className="h-screen h-[100dvh] w-full flex bg-slate-50 overflow-hidden pt-[env(safe-area-inset-top)]">
+      <div
+        className="h-screen h-[100dvh] w-full flex bg-slate-50 overflow-hidden pt-[env(safe-area-inset-top)]"
+        onSubmitCapture={(e) => {
+          if (guardOfflineAction()) {
+            e.preventDefault()
+            e.stopPropagation()
+          }
+        }}
+      >
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-3.5 focus:py-2 focus:rounded-lg focus:bg-primary focus:text-white focus:text-xs focus:font-medium focus:shadow-md focus:outline-none"
@@ -235,11 +267,16 @@ function DashboardShellInner({
             >
               <span className="flex items-center gap-2">
                 <WifiOff className="w-3.5 h-3.5 shrink-0" />
-                You appear to be offline. Changes may not save until reconnected.
+                You’re offline. Reconnect to sync your workspace and save changes.
               </span>
               <button
                 type="button"
-                onClick={() => window.location.reload()}
+                onClick={() => {
+                  if (guardOfflineAction("refresh your workspace")) return
+                  setIsOffline(false)
+                  void refreshOrgs()
+                  if (user) verifyMfa(user, () => false)
+                }}
                 className="px-2.5 py-1 rounded bg-white text-zinc-900 font-medium hover:bg-zinc-200 transition-colors"
               >
                 Retry
@@ -249,7 +286,7 @@ function DashboardShellInner({
           <main
             id="main-content"
             tabIndex={-1}
-            className="flex-1 overflow-y-auto custom-scrollbar bg-slate-50 focus:outline-none"
+            className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar bg-slate-50 focus:outline-none"
           >
             <div
               className={cn(
@@ -307,7 +344,6 @@ function DashboardShellInner({
                 ) : (
                   children
                 )}
-                <LegalLinks />
               </div>
             </div>
           </main>

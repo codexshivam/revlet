@@ -259,7 +259,11 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // Ignore storage errors
       }
-      router.replace(legacyWorkspaceDestination(pathname, window.location.search, window.location.hash))
+      const target = legacyWorkspaceDestination(pathname, window.location.search, window.location.hash)
+      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
+      if (target && target !== current) {
+        router.replace(target)
+      }
     }
   }, [routeMatchedOrg, activeOrgId, pathname, router, user?.uid])
 

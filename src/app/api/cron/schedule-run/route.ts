@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { purgeExpiredMailData } from '@/lib/mail-internal';
 import { reconcileSpamAndTrashMail } from '@/lib/mail-spam-trash-retention';
 
@@ -118,6 +119,7 @@ async function executeScheduledRun(request: NextRequest) {
         });
         if (rolled) monthlyRolloverCount++;
         reconciledOrgsCount++;
+        await invalidateOrgCache(orgDoc.id);
       }
 
       await stateRef.set(
@@ -160,7 +162,7 @@ async function executeScheduledRun(request: NextRequest) {
       headers: {
         Authorization: `Bearer ${cronSecret}`,
       },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(45000),
     });
     const schedBody = await schedRes.json().catch(() => ({}));
     if (!schedRes.ok) {

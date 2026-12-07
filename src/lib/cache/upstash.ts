@@ -64,18 +64,24 @@ export async function enforceRateLimit(params: {
   resetAt: number;
 }> {
   const { key, limit, windowSec, bucket = 'general' } = params;
-  const hashedKey = hashKey(key);
-  const redisKey = `ratelimit:${params.bucket || 'general'}:${hashKey(params.key)}`;
-  const resetAt = Date.now() + params.windowSec * 1000;
-
-  const count = await cache.incr(`ratelimit:${params.bucket || 'general'}:${hashKey(params.key)}`);
-  if (count === 1) await cache.pexpire(key, params.windowSec * 1000);
+  const redisKey = `ratelimit:${bucket}:${hashKey(key)}`;
+  const [count, ttl] = await cache.eval<[number], [number, number]>(
+    `local count = redis.call('INCR', KEYS[1])
+     local ttl = redis.call('TTL', KEYS[1])
+     if ttl < 0 then
+       redis.call('EXPIRE', KEYS[1], ARGV[1])
+       ttl = tonumber(ARGV[1])
+     end
+     return {count, ttl}`,
+    [redisKey],
+    [windowSec],
+  );
 
   return {
     allowed: count <= limit,
     remaining: Math.max(0, limit - count),
-    retryAfterSec: Math.ceil((await cache.ttl(key)) / 1000),
-    resetAt,
+    retryAfterSec: Math.max(1, ttl),
+    resetAt: Date.now() + Math.max(1, ttl) * 1000,
     limit,
   };
 }

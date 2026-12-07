@@ -36,7 +36,7 @@ let crashlyticsInstance: Crashlytics | null = null;
 let initPromise: Promise<TelemetryHandles> | null = null;
 let currentTelemetryUid: string | null = null;
 let flushListenersAttached = false;
-let telemetryConsented = false; // default off until consent given
+let telemetryConsented = true; // enabled by default; users can opt out in Settings
 
 const TELEMETRY_CONSENT_KEY = 'revlet_cookie_preferences_v1';
 
@@ -46,14 +46,14 @@ if (typeof window !== 'undefined' && window.localStorage) {
 }
 
 function readTelemetryConsent(): boolean {
-  if (typeof window === 'undefined' || !window.localStorage) return false;
+  if (typeof window === 'undefined' || !window.localStorage) return true;
   try {
     const raw = window.localStorage.getItem(TELEMETRY_CONSENT_KEY);
-    if (!raw) return false;
+    if (!raw) return true;
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && parsed.telemetry === true;
+    return !(parsed && typeof parsed === 'object' && parsed.telemetry === false);
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -72,7 +72,7 @@ function writeTelemetryConsent(enabled: boolean, policyVersion: string): void {
 }
 
 /**
- * Returns whether the user has consented to telemetry (default off).
+ * Returns whether telemetry is enabled (on by default; user can opt out in Settings).
  */
 export function hasTelemetryConsent(): boolean {
   return telemetryConsented;

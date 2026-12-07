@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb, adminAuth } from '@/firebase/admin';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -177,6 +178,7 @@ export async function POST(req: NextRequest) {
           });
           if (rolled) monthlyRolloverCount++;
           resetCount++;
+          await invalidateOrgCache(orgDoc.id);
         }
 
         return NextResponse.json({
@@ -251,6 +253,8 @@ export async function POST(req: NextRequest) {
     if (!txResult.found) {
       return NextResponse.json({ ok: false, error: 'Organization not found.' }, { status: 404 });
     }
+
+    await invalidateOrgCache(orgDocId);
 
     return NextResponse.json({
       ok: true,

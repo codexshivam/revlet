@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { persistQuarantine } from '@/lib/mail-quarantine';
 import { adminDb } from '@/firebase/admin';
 import { logMailAuditEvent } from '@/lib/mail-internal';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 
 function verifyInternalServiceSecret(req: NextRequest): boolean {
   const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
@@ -37,6 +38,7 @@ export async function GET(req: NextRequest) {
       const heldOrgs: string[] = [];
       const heldCustodians: string[] = [];
       for (const orgDoc of orgsSnap.docs) {
+        if (resolveOrgPlanTier(orgDoc.data()) !== 'pro') continue;
         const holdsSnap = await orgDoc.ref.collection('mailLegalHolds').where('status', '==', 'active').get();
         for (const h of holdsSnap.docs) {
           const data = h.data();
@@ -81,7 +83,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Organization not found.' }, { status: 404 });
     }
 
+    const isPaidPlan = resolveOrgPlanTier(orgDoc.data()) === 'pro';
+
     if (req.nextUrl.searchParams.get('auditLogs') === '1') {
+      if (!isPaidPlan) {
+        return NextResponse.json({ ok: true, orgId: orgDoc.id, auditLogs: [] });
+      }
       const auditSnap = await orgDoc.ref
         .collection('mailAuditLogs')
         .orderBy('createdAt', 'desc')
@@ -95,8 +102,12 @@ export async function GET(req: NextRequest) {
     }
 
     const [holdsSnap, dlpSnap, transportSnap, sharedSnap] = await Promise.all([
-      orgDoc.ref.collection('mailLegalHolds').where('status', '==', 'active').get(),
-      orgDoc.ref.collection('mailDlpRules').where('enabled', '==', true).get(),
+      isPaidPlan
+        ? orgDoc.ref.collection('mailLegalHolds').where('status', '==', 'active').get()
+        : Promise.resolve(null),
+      isPaidPlan
+        ? orgDoc.ref.collection('mailDlpRules').where('enabled', '==', true).get()
+        : Promise.resolve(null),
       orgDoc.ref.collection('mailTransportRules').where('enabled', '==', true).get(),
       orgDoc.ref.collection('mailSharedMailboxes').get(),
     ]);
@@ -104,8 +115,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       orgId: orgDoc.id,
-      legalHolds: holdsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
-      dlpRules: dlpSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+      legalHolds: (holdsSnap?.docs || []).map((d) => ({ id: d.id, ...d.data() })),
+      dlpRules: (dlpSnap?.docs || []).map((d) => ({ id: d.id, ...d.data() })),
       transportRules: transportSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
       sharedMailboxes: sharedSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
     });

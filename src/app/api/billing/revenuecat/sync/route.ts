@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { hasOrgPermission, verifyUserOrgAccess } from '@/app/actions/auth-helper';
 import {
   resolvePlanFromEntitlements,
@@ -136,6 +137,7 @@ export async function POST(req: NextRequest) {
       mailBillingExpiresAt: expirationDate,
       mailBillingUpdatedAt: new Date().toISOString(),
     });
+    await invalidateOrgCache(orgId);
 
     return NextResponse.json({
       ok: true,

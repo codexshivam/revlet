@@ -56,6 +56,16 @@ export function TopHeader() {
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
         <Button
           type="button"
+          variant="ghost"
+          size="icon"
+          onClick={() => window.dispatchEvent(new CustomEvent("revlet:open-command-palette"))}
+          aria-label="Open quick navigation command palette"
+          className="md:hidden h-9 w-9 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg shrink-0"
+        >
+          <Search className="w-4 h-4" aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
           variant="outline"
           size="sm"
           onClick={() => window.dispatchEvent(new CustomEvent("revlet:open-command-palette"))}

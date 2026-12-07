@@ -145,6 +145,10 @@ export async function createOrganizationWorkspace(
       description: (input.description || '').trim().slice(0, 500),
       status: 'Active',
       mailServiceActive: false,
+      mailPlanTier: 'free',
+      mailMonthlyLimit: 1000,
+      mailDailyLimit: 100,
+      mailOveragesEnabled: false,
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
@@ -693,6 +697,8 @@ export async function deleteOrganization(
       }
       await batch.commit();
     }
+
+    await invalidateOrgCache(orgId);
 
     // Record immutable platform-level organization deletion audit receipt
     await adminDb

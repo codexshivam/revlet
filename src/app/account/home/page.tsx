@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic"
 import { DashboardShell } from "@/components/layout/dashboard-shell"
+import { PageHeader } from "@/components/layout/page-header"
 
 const SetupChecklist = dynamic(
   () => import("@/components/org/setup-checklist").then((mod) => mod.SetupChecklist),
@@ -466,56 +467,53 @@ export default function AccountHomePage() {
     <DashboardShell>
       <div className="space-y-6 animate-in fade-in duration-300">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
-          <div className="space-y-1">
-            <h1 className="text-2xl sm:text-3xl font-headline font-semibold text-slate-900 tracking-tight">
-              {localDisplayName}
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="Account actions"
-                  className="h-9 w-9 bg-white border-slate-200 hover:bg-slate-50 rounded-lg"
+        <PageHeader
+          title={localDisplayName}
+          actions={
+            <>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    aria-label="Account actions"
+                    className="h-9 w-9 bg-white border-slate-200 hover:bg-slate-50 rounded-lg"
+                  >
+                    <MoreVertical className="w-4 h-4 text-slate-600" strokeWidth={1.5} />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-52 bg-white border border-slate-200 shadow-md rounded-xl p-1"
                 >
-                  <MoreVertical className="w-4 h-4 text-slate-600" strokeWidth={1.5} />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className="w-52 bg-white border border-slate-200 shadow-md rounded-xl p-1"
+                  <DropdownMenuItem
+                    onSelect={() => setIsEditNameOpen(true)}
+                    className="group gap-2 py-2 text-xs cursor-pointer rounded-lg focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-400 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>Update Account Name</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => setIsSignOutOpen(true)}
+                    className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white cursor-pointer rounded-lg"
+                  >
+                    <LogOut className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>Sign Out</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <Button
+                onClick={handleOpenCreate}
+                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs transition-colors shadow-none"
               >
-                <DropdownMenuItem
-                  onSelect={() => setIsEditNameOpen(true)}
-                  className="group gap-2 py-2 text-xs cursor-pointer rounded-lg focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-400 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
-                >
-                  <Edit2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>Update Account Name</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => setIsSignOutOpen(true)}
-                  className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white cursor-pointer rounded-lg"
-                >
-                  <LogOut className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>Sign Out</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <Button
-              onClick={handleOpenCreate}
-              className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs transition-colors shadow-none"
-            >
-              <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
-              Register Organization
-            </Button>
-          </div>
-        </div>
+                <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
+                Register Organization
+              </Button>
+            </>
+          }
+        />
 
         <PendingInvitationsBanner />
         <SetupChecklist />

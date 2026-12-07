@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 import { enforceRateLimit } from '@/lib/security/rate-limit-upstash';
 import crypto from 'crypto';
 
@@ -181,14 +182,15 @@ export async function POST(req: NextRequest) {
     const quarantineIds = await Promise.all([...byOrg.values()].map(async ({ org, recipients: scopedRecipients }) => {
       const scopedSet = new Set(scopedRecipients);
       const filterAddresses = (input: unknown) => addresses(input).filter(address => scopedSet.has(address));
+      const isPaidPlan = resolveOrgPlanTier(org.data()) === 'pro';
       const id = crypto.createHash('sha256').update(JSON.stringify([eventId, [...scopedSet].sort()])).digest('hex');
       const quarantineRef = org.ref.collection('mailQuarantine').doc(id);
       const eventRef = adminDb.collection('rspamdDedup').doc(`${org.id}-${id}`);
-      const auditRef = org.ref.collection('mailAuditLogs').doc();
-      const holds = org.ref.collection('mailLegalHolds').where('status', '==', 'active').limit(1);
+      const auditRef = isPaidPlan ? org.ref.collection('mailAuditLogs').doc() : null;
+      const holds = isPaidPlan ? org.ref.collection('mailLegalHolds').where('status', '==', 'active').limit(1) : null;
       const created = await adminDb.runTransaction(async transaction => {
         if ((await transaction.get(eventRef)).exists || (await transaction.get(quarantineRef)).exists) return false;
-        const underLegalHold = !(await transaction.get(holds)).empty;
+        const underLegalHold = holds ? !(await transaction.get(holds)).empty : false;
         transaction.create(quarantineRef, {
           sender: sanitizeHeader(payload.from).toLowerCase(),
           orgDomain: String(org.get('mailDomain') || org.get('domain') || '').toLowerCase() || null,
@@ -205,10 +207,12 @@ export async function POST(req: NextRequest) {
             ? { expireAt: Timestamp.fromMillis(now + getRetentionDays('mailQuarantine') * 86_400_000) } : {}),
         });
         transaction.create(eventRef, { expiresAt: Timestamp.fromMillis(now + 86_400_000) });
-        transaction.create(auditRef, {
-          actorUid: 'rspamd-engine', actorEmail: sanitizeHeader(payload.from), action: 'MESSAGE_QUARANTINED_RSPAMD',
-          target: subject, metadata: { reason, score: scoreNum, action }, createdAt: receivedAt, timestamp: Timestamp.fromMillis(now),
-        });
+        if (auditRef) {
+          transaction.create(auditRef, {
+            actorUid: 'rspamd-engine', actorEmail: sanitizeHeader(payload.from), action: 'MESSAGE_QUARANTINED_RSPAMD',
+            target: subject, metadata: { reason, score: scoreNum, action }, createdAt: receivedAt, timestamp: Timestamp.fromMillis(now),
+          });
+        }
         return true;
       });
       return { id, created };

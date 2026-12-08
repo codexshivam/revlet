@@ -25,6 +25,66 @@
     --input: 214 32% 91%;
     --ring: 240 10% 3.9%;
     --radius: 0.25rem;
+
+    /* Charts - Categorical (colorblind-safe) */
+    --chart-1: 221 83% 53%;
+    --chart-2: 142 71% 45%;
+    --chart-3: 38 92% 50%;
+    --chart-4: 0 72% 51%;
+    --chart-5: 262 83% 58%;
+
+    /* Semantic Aliases */
+    --color-action-primary: var(--primary);
+    --color-action-secondary: var(--secondary);
+    --color-action-tertiary: var(--muted);
+    --color-status-success: var(--chart-2);
+    --color-status-success-bg: 142 71% 95%;
+    --color-status-warning: var(--chart-3);
+    --color-status-warning-bg: 38 92% 95%;
+    --color-status-error: var(--destructive);
+    --color-status-error-bg: 0 84% 95%;
+    --color-status-info: var(--chart-1);
+    --color-status-info-bg: 221 83% 95%;
+    --color-surface-0: var(--background);
+    --color-surface-1: var(--card);
+    --color-surface-2: var(--muted);
+    --color-surface-3: var(--secondary);
+    --color-border-subtle: var(--border);
+    --color-border-default: var(--border);
+    --color-border-emphasis: var(--ring);
+  }
+
+  .dark {
+    --background: 215 25% 8%;
+    --foreground: 210 20% 96%;
+    --card: 215 25% 10%;
+    --card-foreground: 210 20% 96%;
+    --popover: 215 25% 10%;
+    --popover-foreground: 210 20% 96%;
+    --primary: 217 91% 60%;
+    --primary-foreground: 215 25% 8%;
+    --secondary: 215 15% 65%;
+    --secondary-foreground: 215 25% 8%;
+    --muted: 215 20% 18%;
+    --muted-foreground: 215 15% 60%;
+    --accent: 215 20% 18%;
+    --accent-foreground: 210 20% 96%;
+    --destructive: 0 63% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 215 20% 22%;
+    --input: 215 20% 22%;
+    --ring: 217 91% 60%;
+
+    --chart-1: 217 91% 60%;
+    --chart-2: 142 69% 58%;
+    --chart-3: 38 92% 58%;
+    --chart-4: 0 63% 55%;
+    --chart-5: 262 83% 65%;
+
+    --color-status-success-bg: 142 40% 15%;
+    --color-status-warning-bg: 38 50% 15%;
+    --color-status-error-bg: 0 45% 15%;
+    --color-status-info-bg: 217 50% 15%;
   }
 }
 

@@ -179,10 +179,7 @@ export function OrgSelector({
                   >
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <Building2
-                        className={cn(
-                          "h-3.5 w-3.5 shrink-0 transition-colors",
-                          isSelected ? "text-foreground" : "text-muted-foreground"
-                        )}
+                        className="h-3.5 w-3.5 shrink-0 text-black dark:text-white"
                       />
                       <div className="flex flex-col min-w-0 flex-1">
                         <span className="font-bold text-foreground truncate text-xs">

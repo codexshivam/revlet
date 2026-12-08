@@ -1,3 +1,5 @@
+import { handleApiError } from '@/lib/security/api-error';
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { persistQuarantine } from '@/lib/mail-quarantine';
@@ -5,26 +7,12 @@ import { adminDb } from '@/firebase/admin';
 import { logMailAuditEvent } from '@/lib/mail-internal';
 import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 
-function verifyInternalServiceSecret(req: NextRequest): boolean {
-  const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!configuredSecret) return false;
-
-  const authHeader = req.headers.get('authorization') || '';
-  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!bearerToken) return false;
-
-  try {
-    const a = Buffer.from(configuredSecret, 'utf8');
-    const b = Buffer.from(bearerToken, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
+  return verifyMailInternalSecret(req);
 }
 
 export async function GET(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -121,12 +109,12 @@ export async function GET(req: NextRequest) {
       sharedMailboxes: sharedSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
     });
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err?.message || 'Internal error' }, { status: 500 });
+    return handleApiError(err, { action: 'mail/v1/governance', fallbackMessage: 'Internal error', fallbackStatus: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -157,6 +145,6 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: false, error: 'Invalid type' }, { status: 400 });
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err?.message || 'Internal error' }, { status: 500 });
+    return handleApiError(err, { action: 'mail/v1/governance', fallbackMessage: 'Internal error', fallbackStatus: 500 });
   }
 }

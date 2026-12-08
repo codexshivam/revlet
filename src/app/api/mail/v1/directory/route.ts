@@ -1,25 +1,13 @@
+import { handleApiError } from '@/lib/security/api-error';
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 import { calculateRollingQuota } from '@/lib/mail-internal';
 import { buildCanonicalStalwartEmails } from '@/lib/security/mail-crypto';
 
-function verifyInternalServiceSecret(req: NextRequest): boolean {
-  const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!configuredSecret) return false;
-
-  const authHeader = req.headers.get('authorization') || '';
-  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!bearerToken) return false;
-
-  try {
-    const a = Buffer.from(configuredSecret, 'utf8');
-    const b = Buffer.from(bearerToken, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
+  return verifyMailInternalSecret(req);
 }
 
 /**
@@ -29,7 +17,7 @@ function verifyInternalServiceSecret(req: NextRequest): boolean {
  * Never returns passwordHash.
  */
 export async function GET(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json(
       { ok: false, error: 'Unauthorized: Invalid internal service token.' },
       { status: 401 }
@@ -88,23 +76,32 @@ export async function GET(req: NextRequest) {
       orgDoc.ref.collection('mailSharedMailboxes').get(),
     ]);
 
-    const sharedMailboxes = sharedSnap.docs.map((doc) => {
-      const sd = doc.data();
-      return {
-        id: doc.id,
-        displayName: String(sd.displayName || sd.email || ''),
-        email: String(sd.email || '').toLowerCase(),
-        delegates: Array.isArray(sd.delegates)
-          ? sd.delegates.map((del: any) => ({
-              email: String(del?.email || '').toLowerCase(),
-              accessLevel: (del?.accessLevel || 'FULL_ACCESS') as
-                | 'FULL_ACCESS'
-                | 'SEND_AS'
-                | 'READ_ONLY',
-            }))
-          : [],
-      };
-    });
+    type SharedGrant = { id: string; displayName: string; email: string; accessLevel: 'FULL_ACCESS' | 'SEND_AS' | 'READ_ONLY' };
+    const sharedMailboxes: Array<Omit<SharedGrant, 'accessLevel'> & { delegates: Array<{ email: string; accessLevel: SharedGrant['accessLevel'] }> }> = [];
+    const grantsByEmail = new Map<string, SharedGrant[]>();
+    for (const doc of sharedSnap.docs) {
+      const data = doc.data();
+      const mailboxEmail = String(data.email || '').toLowerCase();
+      const seen = new Set<string>();
+      const mailbox = { id: doc.id, displayName: String(data.displayName || mailboxEmail), email: mailboxEmail };
+      const validDelegates: (typeof sharedMailboxes)[number]['delegates'] = [];
+      const delegates: unknown[] = Array.isArray(data.delegates) ? data.delegates : [];
+      for (const delegate of delegates) {
+        if (!delegate || typeof delegate !== 'object' || !('email' in delegate) || typeof delegate.email !== 'string') continue;
+        if (!('accessLevel' in delegate)) continue;
+        const { accessLevel } = delegate;
+        if (accessLevel !== 'FULL_ACCESS' && accessLevel !== 'SEND_AS' && accessLevel !== 'READ_ONLY') continue;
+        const member = delegate.email.trim().toLowerCase();
+        if (!member || seen.has(member)) continue;
+        seen.add(member);
+        const grant: SharedGrant = { ...mailbox, accessLevel };
+        validDelegates.push({ email: member, accessLevel });
+        const grants = grantsByEmail.get(member);
+        if (grants) grants.push(grant);
+        else grantsByEmail.set(member, [grant]);
+      }
+      sharedMailboxes.push({ ...mailbox, delegates: validDelegates });
+    }
 
     const mailboxes = usersSnap.docs
       .map((doc) => {
@@ -112,20 +109,7 @@ export async function GET(req: NextRequest) {
         const primaryEmail = (d.primaryEmail || '').toLowerCase();
         const aliases: string[] = Array.isArray(d.aliases) ? d.aliases : [];
         const isCatchAllTarget = orgData.mailCatchAllUserId === doc.id;
-        const userSharedMailboxes = sharedMailboxes
-          .map((sm) => {
-            const match = sm.delegates.find(
-              (del) => del.email.toLowerCase() === primaryEmail
-            );
-            if (!match) return null;
-            return {
-              id: sm.id,
-              displayName: sm.displayName,
-              email: sm.email,
-              accessLevel: match.accessLevel,
-            };
-          })
-          .filter(Boolean);
+        const userSharedMailboxes = grantsByEmail.get(primaryEmail) ?? [];
         return {
           id: doc.id,
           firstName: d.firstName || '',
@@ -203,9 +187,6 @@ export async function GET(req: NextRequest) {
       orgUnits,
     });
   } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to resolve directory.' },
-      { status: 500 }
-    );
+    return handleApiError(err, { action: 'mail/v1/directory', fallbackMessage: 'Failed to resolve directory.', fallbackStatus: 500 });
   }
 }

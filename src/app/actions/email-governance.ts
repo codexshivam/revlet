@@ -1,5 +1,7 @@
 'use server';
 
+import { log } from '@/lib/observability/logger';
+import { actionFailure } from '@/lib/security/api-error';
 import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
@@ -349,7 +351,7 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
       },
     };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to load governance data.' };
+    return actionFailure(err, 'Failed to load governance data.', 'email-governance');
   }
 }
 
@@ -434,9 +436,9 @@ export async function createLegalHold(
     });
 
     const deviceSyncPending = !await processDeviceSync(job).catch(() => false);
-    return { success: true, deviceSyncPending, data: { id: ref.id, ...record } };
+    return { success: true as const, deviceSyncPending, data: { id: ref.id, ...record } };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to create Legal Hold.' };
+    return actionFailure(err, 'Failed to create Legal Hold.', 'email-governance');
   }
 }
 
@@ -482,9 +484,9 @@ export async function releaseLegalHold(
     });
 
     const deviceSyncPending = !await processDeviceSync(job).catch(() => false);
-    return { success: true, deviceSyncPending };
+    return { success: true as const, deviceSyncPending };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to release Legal Hold.' };
+    return actionFailure(err, 'Failed to release Legal Hold.', 'email-governance');
   }
 }
 
@@ -598,7 +600,7 @@ export async function exportEDiscoveryBundle(
 
     return { success: true, data: bundle };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to export governance metadata bundle.' };
+    return actionFailure(err, 'Failed to export governance metadata bundle.', 'email-governance');
   }
 }
 
@@ -669,7 +671,7 @@ export async function saveDlpRule(
 
     return { success: true, data: { id: ref.id, ...record } };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to create DLP rule.' };
+    return actionFailure(err, 'Failed to create DLP rule.', 'email-governance');
   }
 }
 
@@ -709,7 +711,7 @@ export async function deleteDlpRule(
     });
     return { success: true };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to delete DLP rule.' };
+    return actionFailure(err, 'Failed to delete DLP rule.', 'email-governance');
   }
 }
 
@@ -770,7 +772,7 @@ export async function saveTransportRule(
 
     return { success: true, data: { id: ref.id, ...record } };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to create transport rule.' };
+    return actionFailure(err, 'Failed to create transport rule.', 'email-governance');
   }
 }
 
@@ -810,7 +812,7 @@ export async function deleteTransportRule(
     });
     return { success: true };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to delete transport rule.' };
+    return actionFailure(err, 'Failed to delete transport rule.', 'email-governance');
   }
 }
 
@@ -1012,21 +1014,14 @@ export async function resolveQuarantineItem(
           const emailSetResp = jmapRes.find((r) => r[0] === 'Email/set' && r[2] === 'cRel')?.[1];
           const subSetResp = jmapRes.find((r) => r[0] === 'EmailSubmission/set' && r[2] === 'sRel')?.[1];
           if (!emailSetResp?.created?.relMsg) {
-            const errDesc =
-              emailSetResp?.notCreated?.relMsg?.description ||
-              emailSetResp?.notCreated?.relMsg?.type ||
-              'Mail server failed to stage released message.';
-            deliveryError = String(errDesc);
+            deliveryError = 'Mail server did not accept the release. Try again.';
           } else if (!subSetResp?.created?.relSub) {
-            const errDesc =
-              subSetResp?.notCreated?.relSub?.description ||
-              subSetResp?.notCreated?.relSub?.type ||
-              'Mail server rejected message submission.';
-            deliveryError = String(errDesc);
+            deliveryError = 'Mail server did not accept the release. Try again.';
           }
         }
       } catch (releaseErr: any) {
-        deliveryError = releaseErr?.message || 'Mail server delivery failed.';
+        deliveryError = 'Mail server delivery failed. Try again.';
+        log('error', 'Quarantine release delivery failed', { action: 'email-governance.release', orgId, error: releaseErr });
       }
 
       if (deliveryError) {
@@ -1088,7 +1083,7 @@ export async function resolveQuarantineItem(
 
     return { success: true };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to update quarantine item.' };
+    return actionFailure(err, 'Failed to update quarantine item.', 'email-governance');
   }
 }
 
@@ -1194,7 +1189,7 @@ export async function createSharedMailbox(
 
     return { success: true, data: { id: ref.id, ...record } };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to create shared mailbox.' };
+    return actionFailure(err, 'Failed to create shared mailbox.', 'email-governance');
   } finally {
     await releaseRouting?.();
   }
@@ -1290,7 +1285,7 @@ export async function updateSharedMailboxDelegates(
       } as SharedMailboxRecord,
     };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to update shared mailbox delegates.' };
+    return actionFailure(err, 'Failed to update shared mailbox delegates.', 'email-governance');
   } finally {
     await releaseRouting?.();
   }
@@ -1333,7 +1328,7 @@ export async function deleteSharedMailbox(
     });
     return { success: true };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to delete shared mailbox.' };
+    return actionFailure(err, 'Failed to delete shared mailbox.', 'email-governance');
   } finally {
     await releaseRouting?.();
   }
@@ -1418,7 +1413,7 @@ export async function exportSiemAuditLogs(
 
     return { success: true, content, count: logs.length };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to export SIEM audit logs.' };
+    return actionFailure(err, 'Failed to export SIEM audit logs.', 'email-governance');
   }
 }
 
@@ -1433,7 +1428,7 @@ export async function getOrganizationSecurityPolicy(idToken: string, orgId: stri
       enforceMfa: Boolean(data.enforceMfa),
     };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to load security policy.' };
+    return actionFailure(err, 'Failed to load security policy.', 'email-governance');
   }
 }
 
@@ -1461,9 +1456,9 @@ export async function setOrganizationEnforceMfa(
       target: orgId,
       metadata: { enforceMfa: Boolean(enforceMfa) },
     });
-    return { success: true, enforceMfa: Boolean(enforceMfa) };
+    return { success: true as const, enforceMfa: Boolean(enforceMfa) };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to update MFA enforcement policy.' };
+    return actionFailure(err, 'Failed to update MFA enforcement policy.', 'email-governance');
   }
 }
 
@@ -1602,7 +1597,7 @@ export async function purgeMemberMailbox(
 
     return { success: true };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to purge member mailbox.' };
+    return actionFailure(err, 'Failed to purge member mailbox.', 'email-governance');
   }
 }
 

@@ -831,12 +831,13 @@ export default function DNSManagementPage() {
         return
       }
 
-      if (!res.success && !res.data?.created) {
+      const data = "data" in res ? res.data : undefined
+      if (!res.success && !data?.created) {
         throw new Error(res.error || "Could not import records from zone file.")
       }
 
-      const created = res.data?.created || 0
-      const failed = res.data?.failed || 0
+      const created = data?.created || 0
+      const failed = data?.failed || 0
       toast({
         variant: failed > 0 && created === 0 ? "destructive" : "default",
         title: failed > 0 ? "Import completed with warnings" : "Import complete",

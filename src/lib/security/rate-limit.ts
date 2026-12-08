@@ -14,7 +14,7 @@ function hashKey(key: string): string {
 }
 
 /**
- * Enforces a sliding-window rate limit using Firestore transactions.
+ * Enforces a fixed-window rate limit using Firestore transactions.
  * Keys are hashed before storage — raw IPs/emails are never persisted.
  * Uses the existing `system/rateLimits/{bucket}/{hash}` document pattern.
  */
@@ -27,15 +27,14 @@ export async function enforceRateLimit(params: {
   const { key, limit, windowSec, bucket = 'general' } = params;
   const hashedKey = hashKey(key);
   const ref = adminDb.collection('system').doc('rateLimits').collection(bucket).doc(hashedKey);
-  const now = Date.now();
   const windowMs = windowSec * 1000;
-  const resetAt = now + windowMs;
 
   const result = await adminDb.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
+    const now = Date.now();
     const prev = snap.data();
     const expired = !prev || now >= Number(prev.resetAt || 0);
-    const nextReset = expired ? resetAt : Number(prev.resetAt || 0);
+    const nextReset = expired ? now + windowMs : Number(prev.resetAt || 0);
     const count = expired ? 0 : Number(prev.count || 0);
 
     if (count >= limit) {
@@ -47,7 +46,7 @@ export async function enforceRateLimit(params: {
       {
         count: count + 1,
         resetAt: nextReset,
-        expireAt: new Date(nextReset + windowMs), // Firestore TTL: auto-delete after window + slack
+        expireAt: new Date(nextReset), // The counter expires when the fixed window ends.
         updatedAt: new Date().toISOString(),
       },
       { merge: true }

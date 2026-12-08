@@ -1,3 +1,4 @@
+import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { adminDb } from '@/firebase/admin';
 import { encryptToken } from '@/lib/security/encryption';
 
@@ -5,8 +6,8 @@ export function sealSecrets(record: FirebaseFirestore.DocumentData) {
   const sealed = { ...record };
   for (const key of ['totpSecret', 'totpPendingSecret']) {
     if (typeof sealed[key] === 'string' && sealed[key]) {
-      const { ciphertext, iv, tag } = encryptToken(sealed[key]);
-      sealed[key] = { ciphertext, iv, tag };
+      const { masked: _masked, ...envelope } = encryptToken(sealed[key]);
+      sealed[key] = envelope;
     }
   }
   return sealed;
@@ -14,6 +15,7 @@ export function sealSecrets(record: FirebaseFirestore.DocumentData) {
 
 // Move legacy email-keyed records under the immutable mailbox ID on first access.
 export async function mailboxMfa(org: FirebaseFirestore.DocumentReference, userId: string, email: string) {
+  await loadRuntimeSecret('TOKEN_ENCRYPTION_SECRET');
   const col = org.collection('mailUserMfa');
   const ref = col.doc(userId);
   const legacy = col.doc(encodeURIComponent(email));

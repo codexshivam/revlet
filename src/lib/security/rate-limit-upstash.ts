@@ -22,21 +22,22 @@ export async function enforceRateLimit(params: {
 }> {
   const { key, limit, windowSec, bucket = 'general' } = params;
   const redisKey = `ratelimit:${bucket}:${hashKey(key)}`;
-  const [count, ttl] = await cache.eval<[number], [number, number]>(
-    `local count = redis.call('INCR', KEYS[1])
+  const [count, ttl, allowed] = await cache.eval<number[], [number, number, number]>(
+    `local count = tonumber(redis.call('GET', KEYS[1]) or '0')
      local ttl = redis.call('TTL', KEYS[1])
      if ttl < 0 then
-       redis.call('EXPIRE', KEYS[1], ARGV[1])
-       ttl = tonumber(ARGV[1])
+       redis.call('SET', KEYS[1], 1, 'EX', ARGV[1])
+       return {1, tonumber(ARGV[1]), 1}
      end
-     return {count, ttl}`,
-    [redisKey], [windowSec],
+     if count >= tonumber(ARGV[2]) then return {count, ttl, 0} end
+     return {redis.call('INCR', KEYS[1]), ttl, 1}`,
+    [redisKey], [windowSec, limit],
   );
 
   return {
-    allowed: count <= limit,
+    allowed: allowed === 1,
     remaining: Math.max(0, limit - count),
-    retryAfterSec: ttl,
+    retryAfterSec: allowed === 1 ? 0 : Math.max(1, ttl),
     resetAt: Date.now() + ttl * 1000,
     limit,
   };

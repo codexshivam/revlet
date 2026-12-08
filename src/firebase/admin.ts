@@ -1,4 +1,5 @@
-import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { log } from '@/lib/observability/logger';
+import { applicationDefault, initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { loadEnvConfig } from '@next/env';
@@ -20,6 +21,7 @@ const firebaseProjectId =
   process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'revlet';
 
 const apps = getApps();
+const supportsManagedCredentials = Boolean(process.env.K_SERVICE || process.env.FIREBASE_CONFIG) && !googleAppCredsPath;
 let app;
 let initializedWithCredentials = Boolean(apps.length);
 
@@ -43,8 +45,8 @@ if (!apps.length) {
         projectId: credentials.project_id || firebaseProjectId,
       });
       initializedWithCredentials = true;
-    } catch (e) {
-      console.warn("Could not parse FIREBASE_SERVICE_ACCOUNT_KEY, trying fallback credentials", e);
+    } catch {
+      log('warn', "Could not parse FIREBASE_SERVICE_ACCOUNT_KEY, trying fallback credentials", { action: 'admin' });
     }
   }
 
@@ -56,8 +58,8 @@ if (!apps.length) {
         projectId: credentials.project_id || firebaseProjectId,
       });
       initializedWithCredentials = true;
-    } catch (e) {
-      console.warn("Could not initialize Firebase Admin from GOOGLE_APPLICATION_CREDENTIALS", e);
+    } catch {
+      log('warn', "Could not initialize Firebase Admin from GOOGLE_APPLICATION_CREDENTIALS", { action: 'admin' });
     }
   }
 
@@ -73,23 +75,27 @@ if (!apps.length) {
         })
       });
       initializedWithCredentials = true;
-    } catch (e) {
-      console.warn("Could not initialize Firebase Admin with individual credentials, trying ADC", e);
+    } catch {
+      log('warn', "Could not initialize Firebase Admin with individual credentials, trying ADC", { action: 'admin' });
     }
   }
 
-  // Fallback to ADC / project ID only
+  if (!app && supportsManagedCredentials) {
+    app = initializeApp({ projectId: firebaseProjectId, credential: applicationDefault() });
+    initializedWithCredentials = true;
+  }
   if (!app) {
-    app = initializeApp({ 
-      projectId: firebaseProjectId 
-    });
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Firebase Admin credentials are required in production.');
+    }
+    app = initializeApp({ projectId: firebaseProjectId });
   }
 } else {
   app = apps[0];
 }
 
 export const isFirebaseAdminConfigured =
-  initializedWithCredentials || Boolean(googleAppCredsPath || process.env.K_SERVICE);
+  initializedWithCredentials;
 export const adminAuth = getAuth(app);
 export const adminDb = getFirestore(app);
 try {

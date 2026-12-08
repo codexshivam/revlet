@@ -1,3 +1,4 @@
+import { readRuntimeSecret } from '@/lib/security/secret-loader';
 import crypto from 'crypto';
 
 /**
@@ -10,36 +11,20 @@ const CURRENT_KEY_VERSION = 2;
 const HKDF_INFO = 'revlet-token-enc-v2';
 
 function getMasterKey(): Buffer {
-  const secret = process.env.TOKEN_ENCRYPTION_SECRET;
+  const secret = readRuntimeSecret('TOKEN_ENCRYPTION_SECRET').current;
 
-  if (process.env.NODE_ENV === 'production') {
-    if (!secret || secret.trim().length < 32) {
-      throw new Error('Configuration Error: TOKEN_ENCRYPTION_SECRET (>=32 bytes) must be set in production.');
-    }
-    return Buffer.from(crypto.hkdfSync('sha256', secret.trim(), 'revlet-token-enc-v2', HKDF_INFO, 32) as ArrayBuffer);
+  if (!secret || Buffer.byteLength(secret.trim()) < 32) {
+    throw new Error('Configuration Error: TOKEN_ENCRYPTION_SECRET (>=32 bytes) must be set.');
   }
-
-  // Dev fallback with warning — never silently use service account / DNS token as key
-  const devSecret =
-    secret ||
-    process.env.FIREBASE_SERVICE_ACCOUNT_KEY ||
-    process.env.CLOUDFLARE_DNS_TOKEN;
-
-  if (!devSecret || !devSecret.trim()) {
-    throw new Error('Configuration Error: TOKEN_ENCRYPTION_SECRET must be configured.');
+  // Keep the existing derivation for records written in development.
+  if (process.env.NODE_ENV !== 'production') {
+    return crypto.createHash('sha256').update(secret.trim()).digest();
   }
-
-  if (!secret) {
-    console.warn(
-      '[encryption] Dev fallback using non-dedicated secret as master key; set TOKEN_ENCRYPTION_SECRET for production safety.'
-    );
-  }
-
-  return crypto.createHash('sha256').update(devSecret.trim()).digest();
+  return Buffer.from(crypto.hkdfSync('sha256', secret.trim(), HKDF_INFO, HKDF_INFO, 32));
 }
 
 function getPreviousMasterKey(): Buffer | null {
-  const prev = process.env.TOKEN_ENCRYPTION_SECRET_PREVIOUS;
+  const prev = readRuntimeSecret('TOKEN_ENCRYPTION_SECRET').previous;
   if (!prev || prev.trim().length === 0) return null;
   return Buffer.from(crypto.hkdfSync('sha256', prev.trim(), 'revlet-token-enc-v2', HKDF_INFO, 32) as ArrayBuffer);
 }
@@ -50,10 +35,12 @@ export interface EncryptedPayload {
   tag: string;
   masked: string;
   keyVersion?: number;
+  keyId?: string;
 }
 
 export function encryptToken(token: string): EncryptedPayload {
   const cleanToken = token.trim();
+  const { versionId } = readRuntimeSecret('TOKEN_ENCRYPTION_SECRET');
   const key = getMasterKey();
   const iv = crypto.randomBytes(12); // Standard 96-bit IV for GCM
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
@@ -73,6 +60,7 @@ export function encryptToken(token: string): EncryptedPayload {
     tag,
     masked,
     keyVersion: CURRENT_KEY_VERSION,
+    ...(versionId ? { keyId: versionId } : {}),
   };
 }
 
@@ -91,12 +79,18 @@ export function decryptToken(
     candidates.push(getMasterKey());
     const prev = getPreviousMasterKey();
     if (prev) candidates.push(prev);
+    // Dev v2 historically wrote SHA-256-derived records. Former fallback keys are read-only.
+    if (process.env.NODE_ENV !== 'production') {
+      for (const secret of [readRuntimeSecret('TOKEN_ENCRYPTION_SECRET').previous, process.env.FIREBASE_SERVICE_ACCOUNT_KEY, process.env.CLOUDFLARE_DNS_TOKEN]) {
+        if (secret?.trim()) candidates.push(crypto.createHash('sha256').update(secret.trim()).digest());
+      }
+    }
   } else {
     // Legacy v1: sha256 of whichever secret in the old fallback chain was used at encryption time.
     // Try every configured one so setting a new TOKEN_ENCRYPTION_SECRET does not orphan old data.
     const legacySecrets = [
-      process.env.TOKEN_ENCRYPTION_SECRET,
-      process.env.TOKEN_ENCRYPTION_SECRET_PREVIOUS,
+      readRuntimeSecret('TOKEN_ENCRYPTION_SECRET').current,
+      readRuntimeSecret('TOKEN_ENCRYPTION_SECRET').previous,
       process.env.FIREBASE_SERVICE_ACCOUNT_KEY,
       process.env.CLOUDFLARE_DNS_TOKEN,
     ].filter((v): v is string => !!v && v.trim().length > 0);
@@ -106,6 +100,13 @@ export function decryptToken(
     if (candidates.length === 0) {
       throw new Error('Cannot decrypt legacy payload: no encryption secret configured.');
     }
+  }
+
+  // Older mailbox MFA writers omitted keyVersion even for HKDF-derived records.
+  if (encrypted.keyVersion === undefined && version === LEGACY_KEY_VERSION) {
+    try { candidates.push(getMasterKey()); } catch { /* Legacy candidates can still be used. */ }
+    const previous = getPreviousMasterKey();
+    if (previous) candidates.push(previous);
   }
 
   let lastErr: unknown;

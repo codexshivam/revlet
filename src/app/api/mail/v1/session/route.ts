@@ -1,24 +1,11 @@
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { resolveMailRole } from '@/lib/mail-role';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 
-function verifyInternalServiceSecret(req: NextRequest): boolean {
-  const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!configuredSecret) return false;
-
-  const authHeader = req.headers.get('authorization') || '';
-  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!bearerToken) return false;
-
-  try {
-    const a = Buffer.from(configuredSecret, 'utf8');
-    const b = Buffer.from(bearerToken, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
+  return verifyMailInternalSecret(req);
 }
 
 /**
@@ -27,7 +14,7 @@ function verifyInternalServiceSecret(req: NextRequest): boolean {
  * Avoids scanning the organization's full mailUsers, mailGroups, and mailOrgUnits collections.
  */
 export async function GET(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -163,7 +150,7 @@ export async function GET(req: NextRequest) {
  * Persists or invalidates the immutable Stalwart account ID on a verified tenant mailbox document.
  */
 export async function PATCH(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 

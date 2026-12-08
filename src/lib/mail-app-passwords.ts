@@ -6,11 +6,18 @@ import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 import { callStalwartJmap } from '@/lib/mail-internal';
 
 export function matchesBearer(value: string | null, secret: string | undefined) {
-  secret = secret?.trim();
-  if (!secret || !value?.startsWith('Bearer ')) return false;
+  const primary = secret?.trim();
+  if (!primary || !value?.startsWith('Bearer ')) return false;
   const token = Buffer.from(value.slice(7));
-  const expected = Buffer.from(secret);
-  return token.length === expected.length && timingSafeEqual(token, expected);
+  const candidates = [primary];
+  if (primary === process.env.REVLET_MAIL_INTERNAL_SECRET?.trim()) {
+    const prev = process.env.REVLET_MAIL_INTERNAL_SECRET_PREVIOUS?.trim();
+    if (prev) candidates.push(prev);
+  }
+  return candidates.some((cand) => {
+    const expected = Buffer.from(cand);
+    return token.length === expected.length && timingSafeEqual(token, expected);
+  });
 }
 
 export type DeviceChange = { create: { label: string; id: string; hash: string; prefix: string } } | { revoke: string } | 'sync' | 'list';

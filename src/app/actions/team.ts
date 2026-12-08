@@ -11,6 +11,7 @@ import {
 import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
 import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
+import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { verifyStepUpToken } from '@/lib/mfa';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { getEnrolledFactorCounts } from '@/lib/mfa-store';
@@ -1260,6 +1261,7 @@ export async function acceptInvitationByToken(
     // Pre-fetch enrolled MFA factor counts and inviter team-membership docs so
     // all authorization, token, role, and MFA checks execute atomically inside
     // the acceptance transaction against fresh state.
+    await loadRuntimeSecret('MFA_SIGNING_SECRET');
     const mfaCounts = await getEnrolledFactorCounts(caller.uid);
     const preInviterUid = String(preData.invitedByUid || preData.ownerId || '');
     const inviterMembershipSnap = preInviterUid
@@ -1562,6 +1564,7 @@ export async function acceptPendingInvitations(
     }
 
     // Pre-fetch enrolled MFA factor count once (immutable inside transaction)
+    await loadRuntimeSecret('MFA_SIGNING_SECRET');
     const mfaCounts = await getEnrolledFactorCounts(caller.uid);
     const hasValidStepUp = verifyStepUpToken(stepUpToken, caller.uid);
 

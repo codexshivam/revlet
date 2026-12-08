@@ -1,3 +1,5 @@
+import { loadRuntimeSecret } from '@/lib/security/secret-loader';
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { mailboxMfa, sealSecrets } from '@/lib/mail-mfa-record';
 import { decryptToken } from '@/lib/security/encryption';
 import { z } from 'zod';
@@ -6,22 +8,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 import { sendRevletAccountEmail } from '@/lib/revlet-alerts';
 
-function verifyInternalServiceSecret(req: NextRequest): boolean {
-  const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!configuredSecret) return false;
-
-  const authHeader = req.headers.get('authorization') || '';
-  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!bearerToken) return false;
-
-  try {
-    const a = Buffer.from(configuredSecret, 'utf8');
-    const b = Buffer.from(bearerToken, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
+  return verifyMailInternalSecret(req);
 }
 
 const secret = z.string().regex(/^[A-Z2-7]{16,128}$/).nullable();
@@ -50,7 +38,8 @@ async function resolveMailbox(orgId: string, userId: string, email: string) {
 }
 
 export async function GET(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  await loadRuntimeSecret('TOKEN_ENCRYPTION_SECRET');
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -84,7 +73,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  await loadRuntimeSecret('TOKEN_ENCRYPTION_SECRET');
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -123,7 +113,8 @@ export async function PUT(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  await loadRuntimeSecret('TOKEN_ENCRYPTION_SECRET');
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 

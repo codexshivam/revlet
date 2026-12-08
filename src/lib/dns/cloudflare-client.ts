@@ -1,3 +1,6 @@
+import { AppError } from '@/lib/security/api-error';
+import { log } from '@/lib/observability/logger';
+
 const CLOUDFLARE_API_ORIGIN = 'https://api.cloudflare.com';
 
 const ALLOWED_CF_PATHS: RegExp[] = [
@@ -31,7 +34,6 @@ function buildSafeCloudflareUrl(path: string): string {
 export async function cfFetch(path: string, options: RequestInit = {}, customToken?: string) {
   // Never silently fall back to the platform master token; callers must pass an explicit token.
   const dnsToken = customToken;
-  const safeLogPath = String(path || '').replace(/[\r\n\x00-\x1f\x7f]/g, '');
 
   const resolvedHeaders: Record<string, string> = {};
 
@@ -45,8 +47,8 @@ export async function cfFetch(path: string, options: RequestInit = {}, customTok
   if (cleanToken) {
     resolvedHeaders['Authorization'] = `Bearer ${cleanToken}`;
   } else {
-    console.error('[DNS Action] Missing edge authorization for request:', safeLogPath);
-    throw new Error("Authorization failed. No active DNS authorization is configured for this organization.");
+    log('error', '[DNS Action] Missing edge authorization for request:', { action: 'cloudflare-client' });
+    throw new AppError('DNS_TOKEN_MISSING', 409, 'Connect a DNS token before making changes.');
   }
 
   const method = (options.method || 'GET').toUpperCase();
@@ -92,37 +94,33 @@ export async function cfFetch(path: string, options: RequestInit = {}, customTok
       data = await response.json();
     } else {
       await response.text().catch(() => '');
-      console.error('[DNS Action] Unexpected response format:', response.status, safeLogPath);
+      log('warn', 'Unexpected DNS provider response format', { action: 'dns.provider', details: { status: response.status } });
       throw new Error(`Edge network returned an unexpected response (${response.status}).`);
     }
 
     if (!response.ok) {
-      const message = data.errors?.[0]?.message || data.message || `Edge request error (${response.status})`;
-      const err = new Error(message);
-      (err as any).status = response.status;
-      throw err;
+      throw new CloudflareHttpError(response.status);
     }
     
     return data;
-  } catch (error: any) {
-    console.error('DNS action failure:', safeLogPath, 'status=', error?.status || 'unknown');
-    
-    // User-friendly network edge error translation (no internal tech/key details)
-    let friendlyMessage = error.message || "An unexpected error occurred.";
-    if (friendlyMessage.includes("fetch failed") || friendlyMessage.includes("ENOTFOUND")) {
-      friendlyMessage = "Connection failed. Unable to reach the edge network. Please check your internet connection.";
-    } else if (error.status === 403 || error.status === 401 || friendlyMessage.includes("Unauthorized") || friendlyMessage.toLowerCase().includes("token")) {
-      if (path.includes('/dns_records')) {
-        friendlyMessage = "Missing required DNS edit permissions. Please update your access permissions and try again.";
-      } else {
-        friendlyMessage = "Authorization failed. The configured access credentials are invalid or have insufficient permissions.";
+  } catch (error) {
+    if (error instanceof CloudflareHttpError) {
+      if (error.status === 401 || error.status === 403) {
+        throw new AppError('DNS_ACCESS_DENIED', 403, 'DNS access is unavailable. Check the configured token permissions.', { cause: error });
       }
-    } else if (error.status === 404 || friendlyMessage.includes("not found")) {
-      friendlyMessage = "Requested DNS resource was not found.";
-    } else if (error.status === 429 || friendlyMessage.includes("Too Many Requests")) {
-      friendlyMessage = "Rate limit reached. Please wait a moment before trying again.";
+      if (error.status === 404) {
+        throw new AppError('DNS_NOT_FOUND', 404, 'The requested DNS resource was not found.', { cause: error });
+      }
+      if (error.status === 429) {
+        throw new AppError('DNS_RATE_LIMITED', 429, 'The DNS provider rate limit was reached. Try again shortly.', { cause: error });
+      }
     }
-    
-    throw new Error(friendlyMessage);
+    throw new AppError('DNS_PROVIDER_ERROR', 502, 'The DNS provider could not complete this request. Try again.', { cause: error });
+  }
+}
+
+class CloudflareHttpError extends Error {
+  constructor(readonly status: number) {
+    super('Cloudflare returned an HTTP error.');
   }
 }

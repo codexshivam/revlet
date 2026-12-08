@@ -1,0 +1,127 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Rotation for one verified Revlet signing or service secret. Deploy separately after staged consumer verification.
+Parameters:
+  SecretArn:
+    Type: String
+    AllowedPattern: 'arn:aws:secretsmanager:ap-south-1:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+'
+  AmplifyComputeRoleName:
+    Type: String
+  EnableRotation:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+Conditions:
+  ShouldRotate: !Equals [!Ref EnableRotation, 'true']
+Resources:
+  ReadStages:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: !Sub '${AWS::StackName}-read-stages'
+      Roles: [!Ref AmplifyComputeRoleName]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: secretsmanager:GetSecretValue
+            Resource: !Ref SecretArn
+  RotationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+      Policies:
+        - PolicyName: RotateOnlyThisSecret
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:DescribeSecret
+                  - secretsmanager:GetSecretValue
+                  - secretsmanager:PutSecretValue
+                  - secretsmanager:UpdateSecretVersionStage
+                Resource: !Ref SecretArn
+  RotationFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt RotationRole.Arn
+      Timeout: 35
+      Environment:
+        Variables:
+          ALLOWED_SECRET_ARN: !Ref SecretArn
+      Code:
+        ZipFile: |
+          import os
+          import re
+          import secrets
+          import boto3
+
+          client = boto3.client("secretsmanager")
+
+          def handler(event, context):
+              arn = event["SecretId"]
+              token = event["ClientRequestToken"]
+              step = event["Step"]
+              if arn != os.environ["ALLOWED_SECRET_ARN"]:
+                  raise ValueError("Unexpected secret")
+              if step not in ("createSecret", "setSecret", "testSecret", "finishSecret"):
+                  raise ValueError("Unexpected rotation step")
+
+              metadata = client.describe_secret(SecretId=arn)
+              if not metadata.get("RotationEnabled"):
+                  raise ValueError("Rotation is disabled")
+              versions = metadata["VersionIdsToStages"]
+              stages = versions.get(token, [])
+              if "AWSCURRENT" in stages:
+                  return
+              if "AWSPENDING" not in stages:
+                  raise ValueError("Expected pending rotation version")
+
+              if step == "createSecret":
+                  try:
+                      client.get_secret_value(SecretId=arn, VersionId=token, VersionStage="AWSPENDING")
+                  except client.exceptions.ResourceNotFoundException:
+                      client.put_secret_value(
+                          SecretId=arn, ClientRequestToken=token,
+                          VersionStages=["AWSPENDING"], SecretString=secrets.token_urlsafe(32),
+                      )
+                  return
+
+              pending = client.get_secret_value(SecretId=arn, VersionId=token, VersionStage="AWSPENDING")
+              if not re.fullmatch(r"[A-Za-z0-9_-]{43}", pending.get("SecretString", "")):
+                  raise ValueError("Invalid pending rotation value")
+
+              if step == "finishSecret":
+                  current = next((key for key, labels in versions.items() if "AWSCURRENT" in labels), None)
+                  if not current:
+                      raise ValueError("No existing current version")
+                  client.update_secret_version_stage(
+                      SecretId=arn, VersionStage="AWSCURRENT",
+                      MoveToVersionId=token, RemoveFromVersionId=current,
+                  )
+  PermitRotation:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref RotationFunction
+      Action: lambda:InvokeFunction
+      Principal: secretsmanager.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Ref SecretArn
+  Schedule:
+    Type: AWS::SecretsManager::RotationSchedule
+    Condition: ShouldRotate
+    DependsOn: PermitRotation
+    Properties:
+      SecretId: !Ref SecretArn
+      RotationLambdaARN: !GetAtt RotationFunction.Arn
+      RotateImmediatelyOnUpdate: false
+      RotationRules:
+        AutomaticallyAfterDays: 90

@@ -1,3 +1,4 @@
+import { readRuntimeSecret } from '@/lib/security/secret-loader';
 import crypto from 'crypto';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -88,7 +89,7 @@ export function buildOtpAuthUri(accountEmail: string, secret: string, issuer = '
 }
 
 function getMfaSigningSecret(): string {
-  const secret = process.env.MFA_SIGNING_SECRET;
+  const secret = readRuntimeSecret('MFA_SIGNING_SECRET').current;
   if (process.env.NODE_ENV === 'production') {
     if (!secret || secret.trim().length < 32) {
       throw new Error('Configuration Error: MFA_SIGNING_SECRET (>=32 bytes) must be set in production.');
@@ -112,8 +113,7 @@ function getMfaSigningSecret(): string {
   return secret.trim();
 }
 
-function getSigningKey(purpose: 'step_up' | 'mfa_session' | 'otp'): Buffer {
-  const secret = getMfaSigningSecret();
+function deriveSigningKey(secret: string, purpose: 'step_up' | 'mfa_session' | 'otp'): Buffer {
   const infoMap: Record<typeof purpose, string> = {
     step_up: 'revlet-mfa-key',
     mfa_session: 'revlet-mfa-session-key',
@@ -124,8 +124,18 @@ function getSigningKey(purpose: 'step_up' | 'mfa_session' | 'otp'): Buffer {
   );
 }
 
+function getSigningKey(purpose: 'step_up' | 'mfa_session' | 'otp'): Buffer {
+  return deriveSigningKey(getMfaSigningSecret(), purpose);
+}
+
+function getPreviousSigningKey(purpose: 'step_up' | 'mfa_session' | 'otp'): Buffer | null {
+  const prev = readRuntimeSecret('MFA_SIGNING_SECRET').previous;
+  if (!prev || prev.length < 32) return null;
+  return deriveSigningKey(prev, purpose);
+}
+
 function getLegacySigningKey(purpose: 'step_up' | 'mfa_session' | 'otp'): Buffer | null {
-  const secret = process.env.MFA_SIGNING_SECRET;
+  const secret = readRuntimeSecret('MFA_SIGNING_SECRET').current;
   if (!secret || !secret.trim()) return null;
   const infoMap: Record<typeof purpose, string> = {
     step_up: 'revlet-mfa-key',
@@ -178,27 +188,24 @@ function verifyTokenWithPurpose(
   if (!encoded || !providedSig) return null;
 
   try {
-    // Dual-verify: try new per-purpose salt key first, then legacy static-salt key
-    let verified = false;
-    const expectedSigNew = crypto
-      .createHmac('sha256', getSigningKey(expectedPurpose))
-      .update(encoded)
-      .digest('base64url');
+    // Multi-key verify: current key -> previous rotation key -> legacy static-salt key
+    const candidateKeys = [
+      getSigningKey(expectedPurpose),
+      getPreviousSigningKey(expectedPurpose),
+      getLegacySigningKey(expectedPurpose),
+    ].filter((k): k is Buffer => k !== null);
+
     const a = Buffer.from(providedSig, 'utf8');
-    const bNew = Buffer.from(expectedSigNew, 'utf8');
-    if (a.length === bNew.length && crypto.timingSafeEqual(a, bNew)) {
-      verified = true;
-    } else {
-      const legacyKey = getLegacySigningKey(expectedPurpose);
-      if (legacyKey) {
-        const expectedSigLegacy = crypto
-          .createHmac('sha256', legacyKey)
-          .update(encoded)
-          .digest('base64url');
-        const bLegacy = Buffer.from(expectedSigLegacy, 'utf8');
-        if (a.length === bLegacy.length && crypto.timingSafeEqual(a, bLegacy)) {
-          verified = true;
-        }
+    let verified = false;
+    for (const key of candidateKeys) {
+      const expectedSig = crypto
+        .createHmac('sha256', key)
+        .update(encoded)
+        .digest('base64url');
+      const b = Buffer.from(expectedSig, 'utf8');
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        verified = true;
+        break;
       }
     }
     if (!verified) return null;
@@ -253,11 +260,19 @@ export function hashOtpCode(uid: string, code: string): string {
 export function verifyOtpHash(uid: string, code: string, storedHex: string): boolean {
   if (!code || !storedHex || typeof storedHex !== 'string') return false;
   try {
-    const computedHex = hashOtpCode(uid, code);
-    const a = Buffer.from(computedHex, 'hex');
     const b = Buffer.from(storedHex, 'hex');
-    if (a.length === 0 || a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
+    if (b.length === 0) return false;
+    const candidateKeys = [getSigningKey('otp'), getPreviousSigningKey('otp')].filter(
+      (k): k is Buffer => k !== null
+    );
+    for (const key of candidateKeys) {
+      const salt = Buffer.concat([key, Buffer.from(`:${uid}`, 'utf8')]);
+      const a = crypto.scryptSync(code.trim(), salt, 32);
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        return true;
+      }
+    }
+    return false;
   } catch {
     return false;
   }

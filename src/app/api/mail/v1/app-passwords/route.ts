@@ -1,10 +1,11 @@
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { DeviceError, matchesBearer, newDeviceSecret, updateDevices } from '@/lib/mail-app-passwords';
+import { DeviceError, newDeviceSecret, updateDevices } from '@/lib/mail-app-passwords';
 
 async function handle(req: NextRequest) {
   const reply = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
-  if (!matchesBearer(req.headers.get('authorization'), process.env.REVLET_MAIL_INTERNAL_SECRET)) return reply({ error: 'Unauthorized' }, 401);
+  if (!await verifyMailInternalSecret(req)) return reply({ error: 'Unauthorized' }, 401);
   const q = req.nextUrl.searchParams;
   const org = q.get('orgId'), user = q.get('userId');
   const safe = /^[A-Za-z0-9_-]{1,128}$/;

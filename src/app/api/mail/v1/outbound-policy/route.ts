@@ -1,5 +1,5 @@
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { z } from 'zod';
-import { matchesBearer } from '@/lib/mail-app-passwords';
 import { evaluateOutboundGovernance } from '@/lib/mail-dlp-evaluator';
 
 const addresses = z.array(z.string().email().max(320)).max(100);
@@ -11,7 +11,7 @@ const payload = z.object({
 });
 
 export async function POST(req: Request) {
-  if (!matchesBearer(req.headers.get('authorization'), process.env.REVLET_MAIL_INTERNAL_SECRET)) return new Response(null, { status: 401 });
+  if (!await verifyMailInternalSecret(req)) return new Response(null, { status: 401 });
   const input = payload.safeParse(await req.json().catch(() => null));
   if (!input.success) return Response.json({ allowed: false, error: 'Invalid policy input' }, { status: 400 });
   try { return Response.json(await evaluateOutboundGovernance(input.data)); }

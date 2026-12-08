@@ -1,3 +1,5 @@
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
+import { readBoundedJson } from '@/lib/security/request-json';
 import { resolveMailRole } from '@/lib/mail-role';
 import { mailboxMfa } from '@/lib/mail-mfa-record';
 import crypto from 'crypto';
@@ -11,22 +13,8 @@ import {
   buildCanonicalStalwartEmails,
 } from '@/lib/security/mail-crypto';
 
-function verifyInternalServiceSecret(req: NextRequest): boolean {
-  const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!configuredSecret) return false;
-
-  const authHeader = req.headers.get('authorization') || '';
-  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!bearerToken) return false;
-
-  try {
-    const a = Buffer.from(configuredSecret, 'utf8');
-    const b = Buffer.from(bearerToken, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
+  return verifyMailInternalSecret(req);
 }
 
 /**
@@ -37,7 +25,7 @@ function verifyInternalServiceSecret(req: NextRequest): boolean {
  * with primaryEmail guaranteed at index 0.
  */
 export async function POST(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json(
       { ok: false, error: 'Unauthorized: Invalid internal service token.' },
       { status: 401 }
@@ -45,14 +33,15 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const rawBody = await req.json();
+    const json = await readBoundedJson(req, 8 * 1024);
+    if (!json.ok) return json.response;
     const parsed = z
       .object({
-        email: z.string().trim().email().transform((v) => v.toLowerCase()),
+        email: z.string().trim().max(254).email().transform((v) => v.toLowerCase()),
         password: z.string().min(1).max(1024),
         webmail: z.boolean().optional(),
       })
-      .safeParse(rawBody);
+      .safeParse(json.data);
 
     if (!parsed.success) {
       return NextResponse.json(

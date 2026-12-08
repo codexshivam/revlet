@@ -5,6 +5,7 @@ import dynamic from "next/dynamic"
 import { useRouter } from "next/navigation"
 import { DashboardShell } from "@/components/layout/dashboard-shell"
 import { PageHeader } from "@/components/layout/page-header"
+import { FeatureErrorBoundary } from "@/components/ui/feature-error-boundary"
 import { MfaEnrollmentCard } from "@/components/security/mfa-enrollment-card"
 
 const StepUpMfaDialog = dynamic(
@@ -594,14 +595,14 @@ export default function SettingsPage() {
             </div>
 
             {pendingEmailChange && (
-              <div className="flex items-center justify-between gap-2 p-3 bg-yellow-100 dark:bg-yellow-900/30 rounded-lg border border-yellow-200 dark:border-yellow-800 text-xs text-yellow-900 dark:text-yellow-100">
+              <div className="flex items-center justify-between gap-2 p-3 bg-status-pending-surface rounded-lg border border-status-pending/40 text-xs text-status-pending">
                 <span>
                   Pending verification for <span className="font-mono font-medium">{pendingEmailChange}</span>.
                 </span>
                 <button
                   type="button"
                   onClick={() => setPendingEmailChange(null)}
-                  className="text-yellow-800 dark:text-yellow-200 hover:underline font-medium shrink-0"
+                  className="text-status-pending hover:underline font-medium shrink-0"
                 >
                   Dismiss
                 </button>
@@ -705,7 +706,7 @@ export default function SettingsPage() {
         </Card>
 
         {/* 4. Active Session */}
-        <MfaEnrollmentCard />
+        <FeatureErrorBoundary label="Multi-factor authentication"><MfaEnrollmentCard /></FeatureErrorBoundary>
         </>
         )}
 

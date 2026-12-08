@@ -1,3 +1,5 @@
+import { log } from '@/lib/observability/logger';
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { NextRequest, NextResponse } from 'next/server';
@@ -9,22 +11,8 @@ import {
 import { logMailAuditEvent } from '@/lib/mail-internal';
 import { sendRevletAccountEmail } from '@/lib/revlet-alerts';
 
-function verifyInternalServiceSecret(req: NextRequest): boolean {
-  const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!configuredSecret) return false;
-
-  const authHeader = req.headers.get('authorization') || '';
-  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!bearerToken) return false;
-
-  try {
-    const a = Buffer.from(configuredSecret, 'utf8');
-    const b = Buffer.from(bearerToken, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
+  return verifyMailInternalSecret(req);
 }
 
 /**
@@ -36,7 +24,7 @@ function verifyInternalServiceSecret(req: NextRequest): boolean {
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json(
       { ok: false, error: 'Unauthorized: Invalid internal service token.' },
       { status: 401 }
@@ -175,7 +163,7 @@ export async function POST(req: NextRequest) {
         securityNote:
           'If you did not make this password change, contact your organization administrator or hello@revlet.me immediately to secure your account.',
       }).catch((mailErr) => {
-        console.warn('Failed to send password updated notification email:', mailErr);
+        log('warn', 'Failed to send password updated notification email:', { action: 'password', error: mailErr });
       });
     }
 

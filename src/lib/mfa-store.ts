@@ -1,3 +1,4 @@
+import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import { encryptToken, decryptToken, type EncryptedPayload } from '@/lib/security/encryption';
@@ -16,6 +17,8 @@ export interface PrivateMfaState {
   secondaryOtpSentAt?: number | null;
   lastPasswordAlertAt?: number;
   lastTotpStep?: number;
+  mfaFailedAttempts?: number;
+  mfaLockedUntil?: number | null;
   mfaSessionVersion?: number;
 }
 
@@ -54,6 +57,7 @@ export function getPrivateMfaRef(uid: string) {
  * server-only storage and removes them from the client-readable profile doc.
  */
 export async function readPrivateMfaState(uid: string): Promise<PrivateMfaState> {
+  await loadRuntimeSecret('TOKEN_ENCRYPTION_SECRET');
   const userRef = adminDb.collection('users').doc(uid);
   const privRef = getPrivateMfaRef(uid);
   const [privSnap, userSnap] = await Promise.all([privRef.get(), userRef.get()]);

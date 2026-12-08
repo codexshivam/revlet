@@ -1,3 +1,5 @@
+import { prepareCryptoSecrets } from '@/lib/security/secret-loader';
+import { AppError } from '@/lib/security/api-error';
 import { adminAuth, adminDb, isFirebaseAdminConfigured } from '@/firebase/admin';
 import { decryptToken } from '@/lib/security/encryption';
 import { verifyStepUpToken } from '@/lib/mfa';
@@ -6,7 +8,7 @@ import { getCached } from '@/lib/cache/upstash';
 export function assertStepUpMfa(uid: string, stepUpToken?: string | null): void {
   const verified = verifyStepUpToken(stepUpToken, uid);
   if (!verified) {
-    throw new Error('MFA_STEP_UP_REQUIRED: Please complete Step-Up MFA verification to continue.');
+    throw new AppError('MFA_STEP_UP_REQUIRED', 403, 'MFA_STEP_UP_REQUIRED: Please complete Step-Up MFA verification to continue.');
   }
 }
 
@@ -42,7 +44,7 @@ export async function verifyUserOrgAccess(
   options?: { allowPendingDeletion?: boolean }
 ): Promise<VerifiedUserOrg> {
   if (!idToken || !orgId) {
-    throw new Error("Unauthorized: Missing credentials.");
+    throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Missing credentials.");
   }
 
   // Pre-flight check: ensure Firebase Admin has credentials configured
@@ -57,7 +59,7 @@ export async function verifyUserOrgAccess(
     decodedToken = await adminAuth.verifyIdToken(idToken, true);
   } catch (err: any) {
     console.error("[Auth Helper] Token verification failed:", err?.message);
-    throw new Error(`Authentication failed: ${err?.message || "Invalid or expired session token."}`);
+    throw new AppError('AUTHENTICATION_FAILED', 401, 'Authentication failed. Sign in again.', { cause: err });
   }
 
   const orgRef = adminDb.collection('organizations').doc(orgId);
@@ -73,17 +75,17 @@ export async function verifyUserOrgAccess(
     );
   } catch (err: any) {
     console.error("[Auth Helper] Firestore organization lookup failed:", err?.message);
-    throw new Error(`Database access failed: ${err?.message || "Unable to read organization data."}`);
+    throw new AppError('DATABASE_UNAVAILABLE', 503, 'Organization data is temporarily unavailable.', { cause: err });
   }
 
   if (!orgData) {
-    throw new Error("Organization not found.");
+    throw new AppError("ORG_NOT_FOUND", 404, "Organization not found.");
   }
   if (orgData?.status === 'Pending Deletion' && !options?.allowPendingDeletion) {
-    throw new Error("This organization is currently being deleted and cannot be modified.");
+    throw new AppError("ORG_DELETING", 409, "This organization is currently being deleted and cannot be modified.");
   }
   const userEmail = decodedToken.email?.toLowerCase().trim();
-  const isSuperAdmin = (decodedToken as any).admin === true;
+  const isSuperAdmin = decodedToken.admin === true;
   const isOwner = isSuperAdmin || orgData?.ownerId === decodedToken.uid;
 
   let isMember = isOwner;
@@ -91,7 +93,7 @@ export async function verifyUserOrgAccess(
 
   if (!isOwner) {
     if (!userEmail || decodedToken.email_verified !== true) {
-      throw new Error("Unauthorized: Email verification is required to access shared organizations.");
+      throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Email verification is required to access shared organizations.");
     }
 
     // Authoritative UID-keyed membership record: organizations/{orgId}/members/{uid}
@@ -100,7 +102,7 @@ export async function verifyUserOrgAccess(
     if (memberDocSnap.exists) {
       const mData = memberDocSnap.data() || {};
       if (mData.status === 'Suspended' || mData.status === 'Inactive') {
-        throw new Error("Unauthorized: Your access to this organization has been suspended.");
+        throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Your access to this organization has been suspended.");
       }
       if (mData.status === 'Active') {
         isMember = true;
@@ -110,12 +112,14 @@ export async function verifyUserOrgAccess(
   }
 
   if (!isOwner && !isMember) {
-    throw new Error("Unauthorized: Access denied to this organization.");
+    throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Access denied to this organization.");
   }
 
   if (requiredPermissions && !hasOrgPermission(permissions, requiredPermissions)) {
-    throw new Error("Unauthorized: Insufficient organization permissions for this action.");
+    throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Insufficient organization permissions for this action.");
   }
+
+  await prepareCryptoSecrets();
 
   let cfToken: string | undefined = undefined;
   let secretData: any = null;
@@ -159,13 +163,13 @@ export async function verifyUserOrgAccess(
 
   if (expectedZoneId !== undefined) {
     if (!expectedZoneId || !orgData?.cloudflareZoneId || orgData.cloudflareZoneId !== expectedZoneId) {
-      throw new Error("Unauthorized: Target zone does not match organization.");
+      throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Target zone does not match organization.");
     }
     if (!resolvedDnsMode) {
-      throw new Error("Unauthorized: Organization does not have a verified server-managed DNS binding.");
+      throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Organization does not have a verified server-managed DNS binding.");
     }
     if (resolvedDnsMode === 'byot' && secretData?.zoneId && secretData.zoneId !== expectedZoneId) {
-      throw new Error("Unauthorized: Stored BYOT credential is not bound to this zone.");
+      throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Stored BYOT credential is not bound to this zone.");
     }
     // Lazily backfill dnsMode on legacy organizations so future checks are direct
     if (!orgData?.dnsMode && resolvedDnsMode) {
@@ -177,7 +181,7 @@ export async function verifyUserOrgAccess(
   // BYOT orgs MUST NEVER fall back to the platform Cloudflare token.
   if (resolvedDnsMode === 'byot') {
     if (!cfToken && shouldLoadDnsCredentials) {
-      throw new Error("Cloudflare BYOT credential is unavailable for this organization. Please reconnect your token.");
+      throw new AppError("DNS_TOKEN_UNAVAILABLE", 409, "Cloudflare BYOT credential is unavailable for this organization. Please reconnect your token.");
     }
   } else if (!cfToken && shouldLoadDnsCredentials && process.env.CLOUDFLARE_DNS_TOKEN) {
     cfToken = process.env.CLOUDFLARE_DNS_TOKEN.trim();

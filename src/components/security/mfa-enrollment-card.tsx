@@ -64,6 +64,24 @@ export function MfaEnrollmentCard() {
   const [totpVerifyCode, setTotpVerifyCode] = useState("")
   const [secretCopied, setSecretCopied] = useState(false)
 
+  const [passkeySupport, setPasskeySupport] = useState<{
+    platform: boolean | null
+    conditional: boolean
+  } | null>(null)
+  useEffect(() => {
+    const credential = window.PublicKeyCredential
+    if (!window.isSecureContext || !credential || !navigator.credentials?.create) return
+    let active = true
+    setPasskeySupport({ platform: null, conditional: false })
+    void Promise.all([
+      credential.isUserVerifyingPlatformAuthenticatorAvailable?.().catch(() => false) ?? false,
+      credential.isConditionalMediationAvailable?.().catch(() => false) ?? false,
+    ]).then(([platform, conditional]) => {
+      if (active) setPasskeySupport({ platform, conditional })
+    })
+    return () => { active = false }
+  }, [])
+
   // Passkeys
   const [passkeys, setPasskeys] = useState<Array<{ id: string; label: string; createdAt: string }>>([])
   const [passkeyLabel, setPasskeyLabel] = useState("")
@@ -101,7 +119,7 @@ export function MfaEnrollmentCard() {
     loadStatus()
   }, [loadStatus])
 
-  const callMfa = async (payload: Record<string, unknown>) => {
+  const callMfa = useCallback(async (payload: Record<string, unknown>) => {
     if (!user) throw new Error("Not signed in")
     const token = await user.getIdToken()
     const res = await fetch("/api/auth/mfa", {
@@ -121,7 +139,7 @@ export function MfaEnrollmentCard() {
       throw new Error(sanitizeMfaMessage(data.error, "Verification request failed."))
     }
     return data
-  }
+  }, [user])
 
   const [stepUpOpen, setStepUpOpen] = useState(false)
   const [pendingAction, setPendingAction] = useState<
@@ -380,7 +398,7 @@ export function MfaEnrollmentCard() {
           <div className="flex items-center gap-2 shrink-0">
             <span
               className={`h-2 w-2 rounded-full ${
-                enrolledCount > 0 ? "bg-emerald-600" : "bg-amber-500"
+                enrolledCount > 0 ? "bg-status-success" : "bg-status-pending"
               }`}
             />
             <span className="text-xs font-medium text-foreground">
@@ -429,7 +447,7 @@ export function MfaEnrollmentCard() {
                       >
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
-                            totpEnabled ? "bg-emerald-600" : "bg-input"
+                            totpEnabled ? "bg-status-success" : "bg-input"
                           }`}
                         />
                         {totpEnabled ? "Configured" : "Not configured"}
@@ -580,7 +598,13 @@ export function MfaEnrollmentCard() {
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      Sign in with Touch ID, Face ID, Windows Hello, or a hardware security key
+                      {!passkeySupport
+                        ? "Passkey setup is unavailable in this browser."
+                        : passkeySupport.platform === false
+                          ? "Use a hardware security key or a passkey from another device."
+                          : passkeySupport.conditional
+                            ? "Use your device, a hardware security key, or browser passkey autofill."
+                            : "Use your device or a hardware security key."}
                     </p>
                   </div>
                 </div>
@@ -593,7 +617,7 @@ export function MfaEnrollmentCard() {
                       setPasskeyLabel("")
                       setShowAddPasskey(true)
                     }}
-                    disabled={busy}
+                    disabled={busy || !passkeySupport}
                     className="h-control-sm border-border shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5 mr-1.5" />
@@ -695,7 +719,7 @@ export function MfaEnrollmentCard() {
                       >
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
-                            secondaryVerified ? "bg-emerald-600" : "bg-input"
+                            secondaryVerified ? "bg-status-success" : "bg-input"
                           }`}
                         />
                         {secondaryVerified ? "Verified" : "Unverified"}

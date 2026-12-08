@@ -1,3 +1,4 @@
+import { log } from '@/lib/observability/logger';
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
@@ -39,17 +40,6 @@ function generateIdempotencyKey(messageDigest: string | null | undefined, messag
   return crypto.createHash('sha256').update(input).digest('hex').slice(0, 32);
 }
 
-// Structured logger
-function logStructured(level: 'info' | 'warn' | 'error', message: string, meta: Record<string, any>) {
-  console.log(JSON.stringify({
-    level,
-    message,
-    timestamp: new Date().toISOString(),
-    service: 'rspamd-webhook',
-    ...meta
-  }));
-}
-
 export async function POST(req: NextRequest) {
   const traceId = crypto.randomUUID().slice(0, 8);
 
@@ -86,7 +76,7 @@ export async function POST(req: NextRequest) {
         }
       }
     } else {
-      logStructured('warn', 'Unsupported content type', { traceId, contentType });
+      log('warn', 'Unsupported content type', { requestId: traceId, action: 'mail.rspamd' });
       return NextResponse.json({ ok: false, error: 'Unsupported content type' }, { status: 415 });
     }
 
@@ -225,10 +215,7 @@ export async function POST(req: NextRequest) {
       quarantineIds: quarantineIds.map(entry => entry.id),
     });
   } catch (error: any) {
-    logStructured('error', 'Rspamd webhook error', {
-      traceId,
-      error: error.message,
-    });
+    log('error', 'Rspamd webhook error', { requestId: traceId, action: 'mail.rspamd', error });
     return NextResponse.json({ ok: false, error: 'Internal server error' }, { status: 500 });
   }
 }

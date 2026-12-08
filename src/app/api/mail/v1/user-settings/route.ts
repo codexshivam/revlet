@@ -1,3 +1,5 @@
+import { log } from '@/lib/observability/logger';
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { z } from 'zod';
 import sanitizeHtml from 'sanitize-html';
 import crypto from 'crypto';
@@ -77,22 +79,8 @@ function sanitizeSnippets(snippets: unknown[]) {
   });
 }
 
-function verifyInternalServiceSecret(req: NextRequest): boolean {
-  const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!configuredSecret) return false;
-
-  const authHeader = req.headers.get('authorization') || '';
-  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!bearerToken) return false;
-
-  try {
-    const a = Buffer.from(configuredSecret, 'utf8');
-    const b = Buffer.from(bearerToken, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
+  return verifyMailInternalSecret(req);
 }
 
 async function resolveOrgAndVerifyUser(orgIdInput: string, emailInput: string) {
@@ -182,7 +170,7 @@ function getEmailDocId(email: string): string {
 }
 
 export async function GET(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -246,14 +234,14 @@ export async function GET(req: NextRequest) {
       updatedAt: data.updatedAt || null,
     });
   } catch (err) {
-    console.error('[mail/v1/user-settings GET]', err);
+    log('error', '[mail/v1/user-settings GET]', { action: 'user-settings', error: err });
     return NextResponse.json({ ok: false, error: 'Internal server error' }, { status: 500 });
   }
 }
 
 // Serialize the mail-server side effects as well as the Firestore settings update.
 export async function POST(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) return NextResponse.json({ ok: false }, { status: 401 });
+  if (!await verifyInternalServiceSecret(req)) return NextResponse.json({ ok: false }, { status: 401 });
   const body = await req.json();
   if (typeof body.orgId !== 'string' || typeof body.email !== 'string' ||
       typeof body.writer !== 'string' || !/^[a-f0-9-]{36}$/.test(body.writer) ||
@@ -291,7 +279,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -462,7 +450,7 @@ export async function PUT(req: NextRequest) {
       identityOverrides: saved.identityOverrides || {},
     });
   } catch (err) {
-    console.error('[mail/v1/user-settings PUT]', err);
+    log('error', '[mail/v1/user-settings PUT]', { action: 'user-settings', error: err });
     return NextResponse.json({ ok: false, error: 'Internal server error' }, { status: 500 });
   }
 }

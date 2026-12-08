@@ -44,13 +44,28 @@ function buildCsp(nonce: string, isProd: boolean): string {
     'https://js.stripe.com',
   ].join(' ');
 
+  const firebaseConnections = [
+    'https://identitytoolkit.googleapis.com',
+    'https://securetoken.googleapis.com',
+    'https://firestore.googleapis.com',
+    'https://firebasestorage.googleapis.com',
+    'https://firebaseinstallations.googleapis.com',
+    'https://firebase.googleapis.com',
+    'https://firebaseremoteconfig.googleapis.com',
+    'https://firebaseappcheck.googleapis.com',
+    'https://content-firebaseappcheck.googleapis.com',
+    'https://firebaselogging.googleapis.com',
+    'https://firebaselogging-pa.googleapis.com',
+    'https://www.googleapis.com',
+  ].join(' ');
+
   const cspDirectives = [
     "default-src 'self'",
     `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob: https://placehold.co https://images.unsplash.com https://picsum.photos https://*.googleusercontent.com https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://*.revenuecat.com https://sdk.revenuecat-static.com https://*.paddle.com",
-    "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net https://challenges.cloudflare.com https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://api.revenuecat.com https://*.revenuecat.com https://*.revenue.cat https://sdk.revenuecat-static.com https://*.paddle.com https://api.stripe.com",
+    `connect-src 'self' ${firebaseConnections} https://challenges.cloudflare.com https://www.googletagmanager.com https://google-analytics.com https://*.google-analytics.com https://analytics.google.com https://*.analytics.google.com https://api.revenuecat.com https://*.revenuecat.com https://*.revenue.cat https://sdk.revenuecat-static.com https://*.paddle.com https://api.stripe.com`,
     "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://challenges.cloudflare.com https://*.revenuecat.com https://pay.rev.cat https://*.paddle.com https://js.stripe.com https://checkout.stripe.com",
     "frame-ancestors 'self'",
     "base-uri 'self'",

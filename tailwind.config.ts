@@ -56,6 +56,11 @@ export default {
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',
+        status: {
+          success: 'hsl(var(--color-status-success) / <alpha-value>)',
+          pending: 'hsl(var(--color-status-pending) / <alpha-value>)',
+          'pending-surface': 'hsl(var(--color-status-warning-bg) / <alpha-value>)',
+        },
         chart: {
           '1': 'hsl(var(--chart-1))',
           '2': 'hsl(var(--chart-2))',

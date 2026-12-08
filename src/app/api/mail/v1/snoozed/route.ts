@@ -1,23 +1,15 @@
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
+import { createHash, randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
 
 const collection = () => adminDb.collection('mailSnoozes');
 
-function authorized(req: NextRequest) {
-  const secret = process.env.REVLET_MAIL_INTERNAL_SECRET?.trim();
-  const header = req.headers.get('authorization');
-  if (!secret || !header?.startsWith('Bearer ')) return false;
-  const expected = Buffer.from(secret);
-  const actual = Buffer.from(header.slice(7));
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
-}
-
 const denied = () => NextResponse.json({ ok: false }, { status: 401 });
 const invalid = () => NextResponse.json({ ok: false }, { status: 400 });
 
 export async function POST(req: NextRequest) {
-  if (!authorized(req)) return denied();
+  if (!await verifyMailInternalSecret(req)) return denied();
   const body = await req.json().catch(() => null);
   if (!body || typeof body.accountId !== 'string' || body.accountId.length > 256 || !body.accountId
     || !Array.isArray(body.emailIds) || !body.emailIds.length || body.emailIds.length > 250
@@ -37,7 +29,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  if (!authorized(req)) return denied();
+  if (!await verifyMailInternalSecret(req)) return denied();
   const now = Date.now();
   const due = await collection().where('checkAt', '<=', now).orderBy('checkAt').limit(24).get();
   const claimed = (
@@ -66,7 +58,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  if (!authorized(req)) return denied();
+  if (!await verifyMailInternalSecret(req)) return denied();
   const body = await req.json().catch(() => null);
   if (!body || typeof body.id !== 'string' || !/^[a-f0-9]{64}$/.test(body.id)
     || typeof body.complete !== 'boolean') return invalid();

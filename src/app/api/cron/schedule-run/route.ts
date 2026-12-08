@@ -1,3 +1,4 @@
+import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminDb } from '@/firebase/admin';
@@ -9,9 +10,8 @@ import { reconcileSpamAndTrashMail } from '@/lib/mail-spam-trash-retention';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-function isAuthorizedCronRequest(request: NextRequest): boolean {
-  const expected = (process.env.CRON_SECRET || '').trim();
-  if (!expected) return false;
+async function isAuthorizedCronRequest(request: NextRequest): Promise<boolean> {
+  const { current, previous } = await loadRuntimeSecret('CRON_SECRET');
 
   const authHeader = request.headers.get('authorization');
   const token = authHeader?.startsWith('Bearer ')
@@ -20,10 +20,12 @@ function isAuthorizedCronRequest(request: NextRequest): boolean {
 
   if (!token) return false;
 
-  const a = Buffer.from(expected, 'utf8');
-  const b = Buffer.from(token, 'utf8');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+  const actual = Buffer.from(token, 'utf8');
+  return [current, previous].some(value => {
+    if (!value) return false;
+    const expected = Buffer.from(value, 'utf8');
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  });
 }
 
 /**
@@ -34,7 +36,7 @@ function isAuthorizedCronRequest(request: NextRequest): boolean {
  * 3. Webmail ephemeral state purge (forwards to mail.revlet.me/api/cron/ephemeral-purge)
  */
 async function executeScheduledRun(request: NextRequest) {
-  if (!isAuthorizedCronRequest(request)) {
+  if (!await isAuthorizedCronRequest(request)) {
     return NextResponse.json({ error: 'Unauthorized scheduler invocation' }, { status: 401 });
   }
 
@@ -153,7 +155,7 @@ async function executeScheduledRun(request: NextRequest) {
   }
 
   const webmailUrl = (process.env.NEXT_PUBLIC_WEBMAIL_URL || 'https://mail.revlet.me').replace(/\/$/, '');
-  const cronSecret = (process.env.CRON_SECRET || '').trim();
+  const cronSecret = (await loadRuntimeSecret('CRON_SECRET')).current || '';
 
   // 4. Dispatch due Scheduled Send messages via RevletMail (runs independently of any open browser)
   try {

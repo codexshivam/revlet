@@ -1,3 +1,5 @@
+import { loadRuntimeSecret } from '@/lib/security/secret-loader';
+import { log } from '@/lib/observability/logger';
 import { readSesSubmissionMarker } from '@/lib/ses-submission';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
@@ -234,7 +236,7 @@ export async function POST(req: NextRequest) {
     const submissionHeader = Array.isArray(sesEvent.mail?.headers)
       ? sesEvent.mail.headers.find((header: { name?: string }) => header.name?.toLowerCase() === 'x-revlet-submission')?.value
       : undefined;
-    const secret = process.env.REVLET_MAIL_INTERNAL_SECRET?.trim() || '';
+    const secret = (await loadRuntimeSecret('REVLET_MAIL_INTERNAL_SECRET')).current || '';
     const marker = readSesSubmissionMarker(submissionHeader, secret);
     let orgRef: FirebaseFirestore.DocumentReference | null = marker
       ? adminDb.collection('organizations').doc(marker.orgId) : null;
@@ -474,7 +476,7 @@ export async function POST(req: NextRequest) {
     const { orgData: _orgData, wasAlreadyPaused: _wasAlreadyPaused, ...publicResult } = result;
     return NextResponse.json({ ok: true, ...publicResult });
   } catch (err: any) {
-    console.error('[sns-bounce] Processing error:', err);
+    log('error', '[sns-bounce] Processing error:', { action: 'sns-bounce', error: err });
     return NextResponse.json(
       { ok: false, error: 'Failed to process SNS bounce webhook' },
       { status: 500 }

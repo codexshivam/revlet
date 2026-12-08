@@ -1,3 +1,5 @@
+import { handleApiError } from '@/lib/security/api-error';
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
@@ -24,22 +26,8 @@ function getCachedSenderAuth(key: string): boolean | null {
   return null;
 }
 
-function verifyInternalServiceSecret(req: NextRequest): boolean {
-  const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!configuredSecret) return false;
-
-  const authHeader = req.headers.get('authorization') || '';
-  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!bearerToken) return false;
-
-  try {
-    const a = Buffer.from(configuredSecret, 'utf8');
-    const b = Buffer.from(bearerToken, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
+  return verifyMailInternalSecret(req);
 }
 
 /**
@@ -52,7 +40,7 @@ function verifyInternalServiceSecret(req: NextRequest): boolean {
  *   4. Rejects with `451 4.7.1 Organization outbound email quota reached.` when exceeded
  */
 export async function POST(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json(
       { ok: false, error: 'Unauthorized: Invalid internal service token.' },
       { status: 401 }
@@ -233,7 +221,7 @@ export async function POST(req: NextRequest) {
             smtpMessage: prev.smtpMessage || null,
             recipientStatus: Array.isArray(prev.recipientStatus) ? prev.recipientStatus : null,
             failedRecipients: Array.isArray(prev.failedRecipients) ? prev.failedRecipients : null,
-            error: prev.error || null,
+            error: prev.error ? 'Mail submission did not complete.' : null,
           },
           dailySent: d.mailDailySent ?? 0,
           monthlySent: d.mailMonthlySent ?? 0,
@@ -391,15 +379,12 @@ export async function POST(req: NextRequest) {
       { status: txResult.allowed ? 200 : 429 }
     );
   } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || 'Quota verification failed.' },
-      { status: 500 }
-    );
+    return handleApiError(err, { action: 'mail/v1/quota', fallbackMessage: 'Quota verification failed.', fallbackStatus: 500 });
   }
 }
 
 export async function GET(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
   const query = req.nextUrl.searchParams;
@@ -429,7 +414,7 @@ export async function GET(req: NextRequest) {
  * return the recorded result instead of sending duplicate emails.
  */
 export async function PATCH(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
   try {
@@ -522,7 +507,7 @@ export async function PATCH(req: NextRequest) {
         ...(typeof body.smtpMessage === 'string' ? { smtpMessage: body.smtpMessage.slice(0, 500) } : {}),
         ...(!hasProviderEvents && Array.isArray(body.recipientStatus) ? { recipientStatus: body.recipientStatus } : {}),
         ...(!hasProviderEvents && Array.isArray(body.failedRecipients) ? { failedRecipients: body.failedRecipients } : {}),
-        ...(typeof body.error === 'string' ? { error: body.error.slice(0, 500) } : {}),
+        ...(typeof body.error === 'string' ? { error: 'Mail submission did not complete.' } : {}),
         updatedAt: new Date(nowMs).toISOString(),
         expireAt: Timestamp.fromMillis(nowMs + 7 * 24 * 60 * 60 * 1000),
       },
@@ -532,9 +517,6 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({ ok: true });
   } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to record submission outcome.' },
-      { status: 500 }
-    );
+    return handleApiError(err, { action: 'mail/v1/quota', fallbackMessage: 'Failed to record submission outcome.', fallbackStatus: 500 });
   }
 }

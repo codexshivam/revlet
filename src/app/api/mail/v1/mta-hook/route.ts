@@ -1,3 +1,4 @@
+import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { createSesSubmissionMarker, MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
 import sanitizeHtml from 'sanitize-html';
 import { createHash } from 'node:crypto';
@@ -109,7 +110,7 @@ export async function POST(req: Request) {
       modifications.push({ type: 'replaceContents', value: mime.subarray(split + 4).toString() });
     }
     if (Buffer.byteLength(JSON.stringify(modifications)) > smtpHookLimit - 1024) return reject(552,'5.3.4','Modified message exceeds hook size limit');
-    const secret = process.env.REVLET_MAIL_INTERNAL_SECRET?.trim();
+    const secret = (await loadRuntimeSecret('REVLET_MAIL_INTERNAL_SECRET')).current;
     if (!secret || !context.queue?.id) return unavailable();
     const submissionId = 'smtp_' + createHash('sha256').update(JSON.stringify([org.id, primary, parsed.messageId || null, [...recipients].sort(), raw])).digest('hex');
     const quota = await reserveQuota(new NextRequest('https://localhost/api/mail/v1/quota', { method: 'POST',

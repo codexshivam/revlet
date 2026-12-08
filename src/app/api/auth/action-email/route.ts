@@ -1,3 +1,6 @@
+import { loadRuntimeSecret } from '@/lib/security/secret-loader';
+import { z } from 'zod';
+import { readBoundedJson } from '@/lib/security/request-json';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -47,8 +50,19 @@ function rewriteFirebaseActionLink(
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const type = typeof body.type === 'string' ? body.type : '';
+    const json = await readBoundedJson(req, 16 * 1024);
+    if (!json.ok) return json.response;
+    const parsed = z.object({
+      type: z.enum(['password_reset', 'password_updated', 'welcome', 'verify_email', 'change_email']),
+      email: z.string().max(254).optional(),
+      newEmail: z.string().max(254).optional(),
+      displayName: z.string().max(256).optional(),
+      turnstileToken: z.string().max(2048).nullish(),
+      stepUpToken: z.string().max(4096).optional(),
+    }).safeParse(json.data);
+    if (!parsed.success) return NextResponse.json({ ok: false, error: 'Invalid email action request.' }, { status: 400 });
+    const body = parsed.data;
+    const { type } = body;
     const baseUrl = resolveActionBaseUrl(req);
 
     // 1. Password Reset Email (Public, initiated from /login — Turnstile + per-email cooldown + non-enumerating)
@@ -89,13 +103,14 @@ export async function POST(req: NextRequest) {
       // Per-email 60-second cooldown to prevent inbox bombing / SES exhaustion
       const emailHash = crypto.createHash('sha256').update(email).digest('hex').slice(0, 32);
       const rateRef = adminDb.collection('system').doc('authRateLimits').collection('passwordReset').doc(emailHash);
-      const nowMs = Date.now();
-      const rateSnap = await rateRef.get();
-      const lastSentAt = Number(rateSnap.data()?.lastSentAt) || 0;
-      if (nowMs - lastSentAt < 60_000) {
-        // Return generic 200 to avoid leaking whether an email exists
-        return NextResponse.json({ ok: true, sent: true });
-      }
+      const reserved = await adminDb.runTransaction(async (tx) => {
+        const snap = await tx.get(rateRef);
+        const now = Date.now();
+        if (now - (Number(snap.get('lastSentAt')) || 0) < 60_000) return false;
+        tx.set(rateRef, { lastSentAt: now, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        return true;
+      });
+      if (!reserved) return NextResponse.json({ ok: true, sent: true });
 
       try {
         const rawLink = await adminAuth.generatePasswordResetLink(email, {
@@ -121,14 +136,10 @@ export async function POST(req: NextRequest) {
             { label: 'Portal', value: 'app.revlet.me' },
           ],
         });
-        if (sendResult.sent) {
-          await rateRef.set({ lastSentAt: nowMs, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-        }
+        if (!sendResult.sent) console.warn("[action-email] Password reset delivery failed.");
       } catch (resetErr: any) {
         const errCode = resetErr?.errorInfo?.code || resetErr?.code || '';
-        if (errCode === 'auth/user-not-found') {
-          await rateRef.set({ lastSentAt: nowMs, updatedAt: FieldValue.serverTimestamp() }, { merge: true }).catch(() => {});
-        } else {
+        if (errCode !== 'auth/user-not-found') {
           console.error('[action-email] password_reset dispatch error:', errCode || resetErr?.message);
         }
       }
@@ -390,6 +401,7 @@ export async function POST(req: NextRequest) {
       // Enforce fresh MFA step-up proof for MFA-enrolled accounts
       const counts = await getEnrolledFactorCounts(decoded.uid);
       if (counts.totalFactors > 0) {
+        await loadRuntimeSecret('MFA_SIGNING_SECRET');
         const stepUpToken = typeof body.stepUpToken === 'string' ? body.stepUpToken : '';
         if (!verifyStepUpToken(stepUpToken, decoded.uid)) {
           return NextResponse.json(

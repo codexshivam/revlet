@@ -76,7 +76,7 @@ test('production without TOKEN_ENCRYPTION_SECRET throws', (t) => {
     setEnv('NODE_ENV', ORIG_NODE_ENV);
     setEnv('TOKEN_ENCRYPTION_SECRET', ORIG_TOKEN_SECRET);
   });
-  assert.throws(() => encryptToken('token'), /must be set in production/);
+  assert.throws(() => encryptToken('token'), /TOKEN_ENCRYPTION_SECRET.*must be set/);
 });
 
 test('masked preview hides token', async (t) => {
@@ -91,4 +91,18 @@ test('masked preview hides token', async (t) => {
   const long = encryptToken('abcdefghijklmnopqrstuvwxyz');
   assert.ok(long.masked.startsWith('abc••••••'));
   assert.ok(long.masked.endsWith('wxyz'));
+});
+
+
+test('development refuses to encrypt with an unrelated credential', (t) => {
+  const originalCloudflare = process.env.CLOUDFLARE_DNS_TOKEN;
+  setEnv('NODE_ENV', 'development');
+  delEnv('TOKEN_ENCRYPTION_SECRET');
+  setEnv('CLOUDFLARE_DNS_TOKEN', TEST_SECRET);
+  t.after(() => {
+    setEnv('NODE_ENV', ORIG_NODE_ENV);
+    setEnv('TOKEN_ENCRYPTION_SECRET', ORIG_TOKEN_SECRET);
+    setEnv('CLOUDFLARE_DNS_TOKEN', originalCloudflare);
+  });
+  assert.throws(() => encryptToken('token'), /TOKEN_ENCRYPTION_SECRET.*must be set/);
 });

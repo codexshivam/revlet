@@ -1,3 +1,5 @@
+import { loadRuntimeSecret } from '@/lib/security/secret-loader';
+import { handleApiError } from '@/lib/security/api-error';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -9,10 +11,10 @@ export const maxDuration = 60;
 
 const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
-function verifyInternalServiceSecret(req: NextRequest): boolean {
+async function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
+  const [mail, cron] = await Promise.all([loadRuntimeSecret('REVLET_MAIL_INTERNAL_SECRET'), loadRuntimeSecret('CRON_SECRET')]);
   const allowedSecrets = [
-    (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim(),
-    (process.env.CRON_SECRET || '').trim(),
+    mail.current || '', mail.previous || '', cron.current || '', cron.previous || '',
     (process.env.MAIL_INTERNAL_API_SECRET || '').trim(),
   ].filter(Boolean);
   if (allowedSecrets.length === 0) return false;
@@ -43,7 +45,7 @@ function verifyInternalServiceSecret(req: NextRequest): boolean {
  *   - Body: { orgId?: string, domain?: string, fromEmail?: string }
  */
 export async function POST(req: NextRequest) {
-  const isInternalSecret = verifyInternalServiceSecret(req);
+  const isInternalSecret = await verifyInternalServiceSecret(req);
   const authHeader = req.headers.get('authorization') || '';
   const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
 
@@ -265,16 +267,13 @@ export async function POST(req: NextRequest) {
       monthlySent: txResult.monthlySent,
     });
   } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to reset quota.' },
-      { status: 500 }
-    );
+    return handleApiError(err, { action: 'mail/v1/quota/reset', fallbackMessage: 'Failed to reset quota.', fallbackStatus: 500 });
   }
 }
 
 export async function GET(req: NextRequest) {
   // Only allow system-wide cron rollovers via internal secret; never allow user-initiated mutations via GET.
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Method Not Allowed' }, { status: 405 });
   }
   return POST(req);

@@ -1,78 +1,19 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useUser } from "@/firebase"
 import { toast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Switch } from "@/components/ui/switch"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { FeatureErrorBoundary } from "@/components/ui/feature-error-boundary"
+import { QuarantineSection } from "./email-governance/quarantine-section"
+import { AuditSection } from "./email-governance/audit-section"
 import { StepUpMfaDialog } from "@/components/security/step-up-mfa-dialog"
-import {
-  getGovernanceOverview,
-  createLegalHold,
-  releaseLegalHold,
-  exportEDiscoveryBundle,
-  saveDlpRule,
-  deleteDlpRule,
-  saveTransportRule,
-  deleteTransportRule,
-  resolveQuarantineItem,
-  createSharedMailbox,
-  updateSharedMailboxDelegates,
-  deleteSharedMailbox,
-  exportSiemAuditLogs,
-  type LegalHoldRecord,
-  type DlpRuleRecord,
-  type TransportRuleRecord,
-  type QuarantineItemRecord,
-  type SharedMailboxRecord,
-  type SharedMailboxDelegate,
-  type AuditLogRecord,
-} from "@/app/actions/email-governance"
-import {
-  Download,
-  Plus,
-  Trash2,
-  CheckCircle2,
-  Search,
-} from "lucide-react"
-
-const sharedAccessLabels: Record<SharedMailboxDelegate["accessLevel"], string> = {
-  FULL_ACCESS: "Read and send",
-  SEND_AS: "Send only",
-  READ_ONLY: "Read only",
-}
+import { getGovernanceOverview, resolveQuarantineItem, exportSiemAuditLogs, type LegalHoldRecord, type DlpRuleRecord, type TransportRuleRecord, type QuarantineItemRecord, type SharedMailboxRecord, type AuditLogRecord } from "@/app/actions/email-governance"
+import { SharedMailboxSection } from "./email-governance/shared-section"
+import { MailProtectionSection } from "./email-governance/protection-section"
+import { DiscoverySection } from "./email-governance/discovery-section"
 
 interface EmailGovernancePanelProps {
   orgId: string
@@ -80,7 +21,15 @@ interface EmailGovernancePanelProps {
   mode?: "shared" | "quarantine" | "dlp" | "ediscovery" | "audit"
 }
 
-export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePanelProps) {
+export function EmailGovernancePanel(props: EmailGovernancePanelProps) {
+  return (
+    <FeatureErrorBoundary key={`${props.orgId}:${props.mode || ""}`} label="Email governance">
+      <EmailGovernanceContent {...props} />
+    </FeatureErrorBoundary>
+  )
+}
+
+function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelProps) {
   const { user } = useUser()
   const [requestedSection, setActiveSection] = useState<"shared" | "quarantine" | "dlp" | "ediscovery" | "audit">(
     mode || "quarantine"
@@ -110,76 +59,11 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
   const [mfaActionLabel, setMfaActionLabel] = useState("")
   const [pendingAction, setPendingAction] = useState<((token: string) => Promise<void>) | null>(null)
 
-  // Shared Mailbox modal & search state
-  const [isAddSharedOpen, setIsAddSharedOpen] = useState(false)
-  const [sharedSearchQuery, setSharedSearchQuery] = useState("")
-  const [smDisplayName, setSmDisplayName] = useState("")
-  const [smLocalPart, setSmLocalPart] = useState("")
-  const [smDelegateEmail, setSmDelegateEmail] = useState("")
-  const [smDelegateAccess, setSmDelegateAccess] = useState<"FULL_ACCESS" | "SEND_AS" | "READ_ONLY">("FULL_ACCESS")
-  const [deletingSharedMailbox, setDeletingSharedMailbox] = useState<SharedMailboxRecord | null>(null)
-  const [editingSharedMailbox, setEditingSharedMailbox] = useState<SharedMailboxRecord | null>(null)
-  const [editingDelegates, setEditingDelegates] = useState<SharedMailboxDelegate[]>([])
-  const [newDelegateEmail, setNewDelegateEmail] = useState("")
-  const [newDelegateAccess, setNewDelegateAccess] = useState<"FULL_ACCESS" | "SEND_AS" | "READ_ONLY">("FULL_ACCESS")
-  const [showNewDelegateSuggestions, setShowNewDelegateSuggestions] = useState(false)
-  const [showSmDelegateSuggestions, setShowSmDelegateSuggestions] = useState(false)
-
-  const activeDomainUserSet = useMemo(() => new Set(domainUsers.map((user) => user.email.toLowerCase())), [domainUsers])
-  const getDelegateValidationError = (rawEmail: string, selfEmail?: string) => {
-    const clean = rawEmail.trim().toLowerCase()
-    if (!clean) return null
-    if (!clean.includes("@")) return "Enter a valid email address."
-    if (domain && !clean.endsWith(`@${domain.toLowerCase()}`)) {
-      return `Must belong to @${domain}.`
-    }
-    if (selfEmail && clean === selfEmail.toLowerCase()) {
-      return "Shared mailbox cannot be its own delegate."
-    }
-    if (domainUsers.length > 0 && !activeDomainUserSet.has(clean)) {
-      return `No active user found with this email in @${domain || "your domain"}.`
-    }
-    return null
-  }
-  const filterDomainUserSuggestions = (query: string, excludedEmails: string[] = []) => {
-    const q = query.trim().toLowerCase()
-    const excluded = new Set(excludedEmails.map((e) => e.toLowerCase()))
-    return domainUsers
-      .filter((u) => !excluded.has(u.email.toLowerCase()))
-      .filter(
-        (u) =>
-          !q ||
-          u.email.toLowerCase().includes(q) ||
-          u.displayName.toLowerCase().includes(q)
-      )
-      .slice(0, 6)
-  }
-
-  // Legal Hold form
-  const [holdMatter, setHoldMatter] = useState("")
-  const [holdCustodians, setHoldCustodians] = useState("")
-  const [holdAll, setHoldAll] = useState(false)
-  const [holdReason, setHoldReason] = useState("")
-  const [eDiscoveryQuery, setEDiscoveryQuery] = useState("")
-
-  // DLP Rule form
-  const [dlpName, setDlpName] = useState("")
-  const [dlpType, setDlpType] = useState<DlpRuleRecord["patternType"]>("ssn")
-  const [dlpPattern, setDlpPattern] = useState("")
-  const [dlpAction, setDlpAction] = useState<DlpRuleRecord["action"]>("quarantine")
-
-  // Transport Rule form
-  const [trName, setTrName] = useState("")
-  const [trType, setTrType] = useState<TransportRuleRecord["ruleType"]>("append_disclaimer")
-  const [trConfig, setTrConfig] = useState("")
-
-  // Audit filter
-  const [auditFilter, setAuditFilter] = useState("")
   const [busy, setBusy] = useState(false)
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (showLoading = true) => {
     if (!user || !orgId) return
-    setLoading(true)
+    if (showLoading) setLoading(true)
     setLoadError(null)
     try {
       const idToken = await user.getIdToken()
@@ -226,7 +110,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
             if (!retry.success) {
               toast({ variant: "destructive", title: "Action Failed", description: retry.error })
             } else {
-              await loadData()
+              await loadData(false)
             }
           } catch (retryErr: any) {
             toast({
@@ -245,7 +129,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
         toast({ variant: "destructive", title: "Action Failed", description: res.error })
         return
       }
-      await loadData()
+      await loadData(false)
     } catch (err: any) {
       toast({
         variant: "destructive",
@@ -266,16 +150,6 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
     a.click()
     URL.revokeObjectURL(url)
   }
-
-  const filteredSharedMailboxes = sharedMailboxes.filter((sm) => {
-    const q = sharedSearchQuery.trim().toLowerCase()
-    if (!q) return true
-    return (
-      sm.displayName.toLowerCase().includes(q) ||
-      sm.email.toLowerCase().includes(q) ||
-      sm.delegates.some((d) => d.email.toLowerCase().includes(q))
-    )
-  })
 
   if (loadError) {
     return (
@@ -333,14 +207,6 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
     ? "shared"
     : visibleSections.find((section) => section.id === requestedSection)?.id || visibleSections[0]?.id
 
-  const openCreateInbox = () => {
-    setSmDisplayName("")
-    setSmLocalPart("")
-    setSmDelegateEmail("")
-    setSmDelegateAccess("FULL_ACCESS")
-    setIsAddSharedOpen(true)
-  }
-
   return (
     <div className="space-y-4">
       {mode !== "shared" && (
@@ -360,748 +226,31 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
         </div>
       )}
 
-      {activeSection === "shared" && (
-        <>
-          <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
-            <div className="p-4 border-b border-border/80 bg-background/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <h2 className="text-base font-semibold text-foreground">
-                  Shared inboxes
-                  <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums">
-                    {sharedMailboxes.length}
-                  </span>
-                </h2>
-                <p className="text-sm text-muted-foreground">
-                  Give people access to one team inbox, such as support@ or billing@.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative w-full sm:w-56">
-                  <Search
-                    className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
-                    strokeWidth={1.5}
-                  />
-                  <Input
-                    value={sharedSearchQuery}
-                    onChange={(e) => setSharedSearchQuery(e.target.value)}
-                    aria-label="Search shared inboxes"
-                    placeholder="Search shared inboxes"
-                    className="min-h-control-lg pl-9 border-border bg-card rounded-lg"
-                  />
-                </div>
-                <Button onClick={openCreateInbox} className="min-h-control-lg w-full sm:w-auto"
-                >
-                  <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
-                  Add shared inbox
-                </Button>
-              </div>
-            </div>
-
-            {filteredSharedMailboxes.length === 0 ? (
-              <div className="py-16 px-4 text-center space-y-2">
-                <p className="text-sm font-medium text-foreground">
-                  {sharedMailboxes.length === 0 ? "No shared inboxes yet" : "No matching shared inboxes"}
-                </p>
-                <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                  {sharedMailboxes.length === 0
-                    ? "Create an inbox your team can read and reply from together."
-                    : "Try a different name, address, or team member."}
-                </p>
-                {sharedMailboxes.length === 0 && (
-                  <div className="pt-2">
-                    <Button
-                      size="sm"
-                      onClick={openCreateInbox}
-                      className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
-                    >
-                      <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
-                      Add shared inbox
-                    </Button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <ul className="divide-y divide-border">
-                {filteredSharedMailboxes.map((mailbox) => (
-                  <li key={mailbox.id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center sm:px-5">
-                    <div className="min-w-0">
-                      <p className="break-words text-sm font-medium text-foreground">{mailbox.displayName}</p>
-                      <p className="break-all text-sm text-muted-foreground">{mailbox.email}</p>
-                    </div>
-                    <div className="min-w-0 text-sm text-muted-foreground">
-                      <p>{mailbox.delegates.length ? `${mailbox.delegates.length} ${mailbox.delegates.length === 1 ? "person has" : "people have"} access` : "No one has access yet"}</p>
-                      {mailbox.delegates.length === 1 && <p className="break-all text-xs">{mailbox.delegates[0].email} · {sharedAccessLabels[mailbox.delegates[0].accessLevel]}</p>}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        className="min-h-control-lg"
-                        onClick={() => {
-                          setEditingSharedMailbox(mailbox)
-                          setEditingDelegates([...mailbox.delegates])
-                          setNewDelegateEmail("")
-                          setNewDelegateAccess("FULL_ACCESS")
-                        }}
-                      >
-                        Manage access
-                      </Button>
-                      <Button variant="ghost" size="icon" className="size-11 text-destructive" aria-label={`Delete ${mailbox.email}`} onClick={() => setDeletingSharedMailbox(mailbox)}>
-                        <Trash2 className="size-4" aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <AlertDialog open={Boolean(deletingSharedMailbox)} onOpenChange={(open) => { if (!open) setDeletingSharedMailbox(null) }}>
-            <AlertDialogContent className="max-w-md">
-              <AlertDialogHeader>
-                <AlertDialogTitle>Delete shared inbox?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  People will lose access to <span className="break-all font-medium">{deletingSharedMailbox?.email}</span>. Delete this inbox only if your team no longer needs it.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel className="min-h-control-lg">Cancel</AlertDialogCancel>
-                <AlertDialogAction
-                  className="min-h-control-lg bg-destructive text-white hover:bg-destructive/90"
-                  disabled={busy}
-                  onClick={() => {
-                    const mailbox = deletingSharedMailbox
-                    if (!mailbox || !user) return
-                    void runWithStepUp(`Delete shared inbox ${mailbox.email}`, async (token) => {
-                      const idToken = await user.getIdToken()
-                      return deleteSharedMailbox(idToken, orgId, mailbox.id, token)
-                    })
-                  }}
-                >
-                  Delete inbox
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-
-          <Dialog open={isAddSharedOpen} onOpenChange={setIsAddSharedOpen}>
-            <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] overflow-y-auto rounded-xl bg-card sm:max-w-md">
-              <DialogHeader>
-                <DialogTitle className="text-base font-semibold text-foreground">
-                  Add shared inbox
-                </DialogTitle>
-                <DialogDescription className="text-xs text-muted-foreground">
-                  Choose an address and give the first person permission to use the inbox.
-                </DialogDescription>
-              </DialogHeader>
-
-              <div className="space-y-3 py-2">
-                <div>
-                  <Label htmlFor="shared-inbox-name" className="text-sm">Inbox name</Label>
-                  <Input
-                    id="shared-inbox-name"
-                    value={smDisplayName}
-                    onChange={(e) => setSmDisplayName(e.target.value)}
-                    placeholder="Support Desk"
-                    className="mt-1 min-h-control-lg"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="shared-inbox-address" className="text-sm">Email address</Label>
-                  <div className="mt-1 flex flex-col gap-1.5 sm:flex-row sm:items-center">
-                    <Input
-                      id="shared-inbox-address"
-                      value={smLocalPart}
-                      onChange={(e) => setSmLocalPart(e.target.value)}
-                      placeholder="support"
-                      className="min-h-control-lg"
-                    />
-                    <span className="text-xs font-mono text-muted-foreground break-all">
-                      @{domain || "example.com"}
-                    </span>
-                  </div>
-                </div>
-                <div className="relative">
-                  <Label htmlFor="shared-inbox-person" className="text-sm">First person with access</Label>
-                  <Input
-                    id="shared-inbox-person"
-                    value={smDelegateEmail}
-                    onFocus={() => setShowSmDelegateSuggestions(true)}
-                    onBlur={() => setTimeout(() => setShowSmDelegateSuggestions(false), 150)}
-                    onChange={(e) => {
-                      setSmDelegateEmail(e.target.value)
-                      setShowSmDelegateSuggestions(true)
-                    }}
-                    placeholder={`Search user in @${domain || "domain.com"}...`}
-                    className="mt-1 min-h-control-lg"
-                  />
-                  {showSmDelegateSuggestions && (() => {
-                    const smEmail = smLocalPart.trim() && domain ? `${smLocalPart.trim().toLowerCase()}@${domain.toLowerCase()}` : ""
-                    const suggestions = filterDomainUserSuggestions(smDelegateEmail, smEmail ? [smEmail] : [])
-                    if (suggestions.length === 0) return null
-                    return (
-                      <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-card border border-border rounded-lg shadow-lg max-h-44 overflow-y-auto divide-y divide-border">
-                        {suggestions.map((u) => (
-                          <button
-                            key={u.email}
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault()
-                              setSmDelegateEmail(u.email)
-                              setShowSmDelegateSuggestions(false)
-                            }}
-                            className="w-full px-3 py-2 text-left hover:bg-background flex items-center justify-between gap-2"
-                          >
-                            <span className="text-xs font-medium text-foreground truncate">{u.displayName}</span>
-                            <span className="text-[11px] font-mono text-muted-foreground truncate">{u.email}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )
-                  })()}
-                  {smDelegateEmail.trim() && getDelegateValidationError(smDelegateEmail) && (
-                    <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">
-                      {getDelegateValidationError(smDelegateEmail)}
-                    </p>
-                  )}
-                </div>
-                <div>
-                  <Label htmlFor="shared-inbox-access" className="text-sm">What can they do?</Label>
-                  <Select value={smDelegateAccess} onValueChange={(v) => setSmDelegateAccess(v as SharedMailboxDelegate["accessLevel"])}>
-                    <SelectTrigger id="shared-inbox-access" className="mt-1 min-h-control-lg">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="FULL_ACCESS">Read and send</SelectItem>
-                      <SelectItem value="SEND_AS">Send only</SelectItem>
-                      <SelectItem value="READ_ONLY">Read only</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <DialogFooter className="gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setIsAddSharedOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={
-                    busy ||
-                    !user ||
-                    !smDisplayName.trim() ||
-                    !smLocalPart.trim() ||
-                    Boolean(smDelegateEmail.trim() && getDelegateValidationError(smDelegateEmail))
-                  }
-                  onClick={() => {
-                    if (!user) return
-                    void runWithStepUp("Create shared inbox", async (tok) => {
-                      const idToken = await user.getIdToken()
-                      const res = await createSharedMailbox(
-                        idToken,
-                        orgId,
-                        {
-                          displayName: smDisplayName,
-                          localPart: smLocalPart,
-                          delegates: smDelegateEmail.trim()
-                            ? [{ email: smDelegateEmail.trim(), accessLevel: smDelegateAccess }]
-                            : [],
-                        },
-                        tok
-                      )
-                      if (res.success) {
-                        setSmDisplayName("")
-                        setSmLocalPart("")
-                        setSmDelegateEmail("")
-                        setIsAddSharedOpen(false)
-                        toast({ title: "Shared Mailbox Created" })
-                      }
-                      return res
-                    })
-                  }}
-                  className="bg-primary hover:bg-primary/95 !text-primary-foreground"
-                >
-                  Create shared inbox
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-
-          <Dialog
-            open={Boolean(editingSharedMailbox)}
-            onOpenChange={(open) => {
-              if (!open) {
-                setEditingSharedMailbox(null)
-                setNewDelegateEmail("")
-                setShowNewDelegateSuggestions(false)
-              }
-            }}
-          >
-            <DialogContent className="sm:max-w-lg">
-              <DialogHeader>
-                <DialogTitle className="text-base">Manage shared inbox access</DialogTitle>
-                <DialogDescription className="text-xs">
-                  Add or remove team delegates for{" "}
-                  <span className="font-mono font-medium text-foreground">
-                    {editingSharedMailbox?.email}
-                  </span>
-                  .
-                </DialogDescription>
-              </DialogHeader>
-
-              <div className="space-y-4 py-2">
-                <div className="space-y-2">
-                  <Label className="text-xs font-medium">Add delegate</Label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <div className="relative flex-1">
-                      <Input
-                        value={newDelegateEmail}
-                        onFocus={() => setShowNewDelegateSuggestions(true)}
-                        onBlur={() => setTimeout(() => setShowNewDelegateSuggestions(false), 150)}
-                        onChange={(e) => {
-                          setNewDelegateEmail(e.target.value)
-                          setShowNewDelegateSuggestions(true)
-                        }}
-                        placeholder={`teammate@${domain || "example.com"}`}
-                        className="h-control"
-                      />
-                      {showNewDelegateSuggestions &&
-                        filterDomainUserSuggestions(
-                          newDelegateEmail,
-                          [
-                            ...(editingSharedMailbox ? [editingSharedMailbox.email] : []),
-                            ...editingDelegates.map((d) => d.email),
-                          ]
-                        ).length > 0 && (
-                          <div className="absolute z-20 mt-1 w-full rounded-md border border-border bg-card shadow-md py-1 max-h-40 overflow-auto">
-                            {filterDomainUserSuggestions(
-                              newDelegateEmail,
-                              [
-                                ...(editingSharedMailbox ? [editingSharedMailbox.email] : []),
-                                ...editingDelegates.map((d) => d.email),
-                              ]
-                            ).map((u) => (
-                              <button
-                                key={u.email}
-                                type="button"
-                                onMouseDown={(e) => {
-                                  e.preventDefault()
-                                  setNewDelegateEmail(u.email)
-                                  setShowNewDelegateSuggestions(false)
-                                }}
-                                className="w-full text-left px-3 py-1.5 text-xs hover:bg-background flex items-center justify-between gap-2"
-                              >
-                                <span className="font-medium text-foreground truncate">{u.displayName}</span>
-                                <span className="font-mono text-[11px] text-muted-foreground truncate">{u.email}</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                    </div>
-                    <Select
-                      value={newDelegateAccess}
-                      onValueChange={(v) => setNewDelegateAccess(v as SharedMailboxDelegate["accessLevel"])}
-                    >
-                      <SelectTrigger className="h-control w-full sm:w-36">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="FULL_ACCESS">Full access</SelectItem>
-                        <SelectItem value="SEND_AS">Send as</SelectItem>
-                        <SelectItem value="READ_ONLY">Read only</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-control shrink-0"
-                      disabled={
-                        !newDelegateEmail.trim() ||
-                        Boolean(
-                          getDelegateValidationError(
-                            newDelegateEmail,
-                            editingSharedMailbox?.email
-                          )
-                        )
-                      }
-                      onClick={() => {
-                        const clean = newDelegateEmail.trim().toLowerCase()
-                        if (!clean) return
-                        setEditingDelegates((prev) => {
-                          const filtered = prev.filter((d) => d.email.toLowerCase() !== clean)
-                          return [...filtered, { email: clean, accessLevel: newDelegateAccess }]
-                        })
-                        setNewDelegateEmail("")
-                      }}
-                    >
-                      Add
-                    </Button>
-                  </div>
-                  {newDelegateEmail.trim() &&
-                    getDelegateValidationError(newDelegateEmail, editingSharedMailbox?.email) && (
-                      <p className="text-[11px] text-red-600 dark:text-red-400">
-                        {getDelegateValidationError(newDelegateEmail, editingSharedMailbox?.email)}
-                      </p>
-                    )}
-                </div>
-
-                <div className="space-y-2">
-                  <Label className="text-xs font-medium">
-                    Current delegates ({editingDelegates.length})
-                  </Label>
-                  {editingDelegates.length === 0 ? (
-                    <p className="text-xs text-muted-foreground rounded-md border border-dashed p-3 text-center">
-                      No delegates assigned. Inbound mail will not route to any team member until you add at least one delegate.
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
-                      {editingDelegates.map((del) => (
-                        <div
-                          key={del.email}
-                          className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-xs"
-                        >
-                          <span className="font-mono text-foreground truncate">{del.email}</span>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <Select
-                              value={del.accessLevel}
-                              onValueChange={(v) =>
-                                setEditingDelegates((prev) =>
-                                  prev.map((item) =>
-                                    item.email === del.email
-                                      ? { ...item, accessLevel: v as SharedMailboxDelegate["accessLevel"] }
-                                      : item
-                                  )
-                                )
-                              }
-                            >
-                              <SelectTrigger className="h-7 w-28 text-[11px]">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="FULL_ACCESS">Full access</SelectItem>
-                                <SelectItem value="SEND_AS">Send as</SelectItem>
-                                <SelectItem value="READ_ONLY">Read only</SelectItem>
-                              </SelectContent>
-                            </Select>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-2 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300"
-                              onClick={() =>
-                                setEditingDelegates((prev) =>
-                                  prev.filter((item) => item.email !== del.email)
-                                )
-                              }
-                            >
-                              Remove
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setEditingSharedMailbox(null)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={busy || !user || !editingSharedMailbox}
-                  onClick={() => {
-                    if (!user || !editingSharedMailbox) return
-                    const targetMailbox = editingSharedMailbox
-                    void runWithStepUp(
-                      `Update shared inbox delegates (${targetMailbox.email})`,
-                      async (tok) => {
-                        const idToken = await user.getIdToken()
-                        const res = await updateSharedMailboxDelegates(
-                          idToken,
-                          orgId,
-                          targetMailbox.id,
-                          editingDelegates,
-                          tok
-                        )
-                        if (res.success) {
-                          setEditingSharedMailbox(null)
-                          toast({ title: "Shared inbox access updated" })
-                        }
-                        return res
-                      }
-                    )
-                  }}
-                  className="bg-primary hover:bg-primary/95 !text-primary-foreground"
-                >
-                  Save delegates
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        </>
+      {mode === "shared" && (
+        <FeatureErrorBoundary label="Shared inboxes">
+          <SharedMailboxSection visible user={user} orgId={orgId} domain={domain} sharedMailboxes={sharedMailboxes}
+            domainUsers={domainUsers} busy={busy} runWithStepUp={runWithStepUp} />
+        </FeatureErrorBoundary>
       )}
 
       {activeSection === "quarantine" && (
-        <Card className="border-border/80 shadow-none">
-          <CardHeader>
-            <CardTitle className="font-medium text-foreground">
-              Held messages ({quarantineItems.filter((q) => q.status === "quarantined").length} pending)
-            </CardTitle>
-            <CardDescription>
-              Review messages held because they may contain unsafe content or sensitive information. Verify your identity to release or delete a message.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2.5">
-            {quarantineItems.length === 0 ? (
-              <p className="text-xs text-muted-foreground py-8 text-center">Quarantine queue is empty.</p>
-            ) : (
-              quarantineItems.map((item) => (
-                <div key={item.id} className="p-3 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Badge variant={item.status === "quarantined" ? "destructive" : "secondary"} className="text-[10px]">
-                        {item.reason} ({item.score})
-                      </Badge>
-                      <span className="text-xs font-semibold truncate">{item.subject}</span>
-                      <Badge variant="outline" className="text-[10px]">{item.status}</Badge>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      From: <span className="font-mono">{item.sender}</span> → {item.recipients.join(", ")} · Rule: {item.matchedRule}
-                    </p>
-                  </div>
-                  {(item.status === "quarantined" || item.status === "release_failed") && (
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() =>
-                          runWithStepUp("Release quarantined message", async (tok) => {
-                            const idToken = await user!.getIdToken()
-                            return resolveQuarantineItem(idToken, orgId, item.id, "released", tok)
-                          })
-                        }
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600 dark:text-emerald-400" />
-                        {item.status === "release_failed" ? "Retry release" : "Release"}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        onClick={() =>
-                          runWithStepUp("Permanently delete quarantined message", async (tok) => {
-                            const idToken = await user!.getIdToken()
-                            return resolveQuarantineItem(idToken, orgId, item.id, "deleted", tok)
-                          })
-                        }
-                      >
-                        Delete
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
+        <FeatureErrorBoundary label="Quarantine">
+          <QuarantineSection quarantineItems={quarantineItems} busy={busy} onResolve={(id, resolution) => {
+            const label = resolution === "released" ? "Release quarantined message" : "Permanently delete quarantined message"
+            void runWithStepUp(label, async (token) => {
+              const idToken = await user!.getIdToken()
+              return resolveQuarantineItem(idToken, orgId, id, resolution, token)
+            })
+          }} />
+        </FeatureErrorBoundary>
       )}
 
-      {activeSection === "dlp" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {capabilities?.canSecurityAdmin && planTier !== "pro" && (
-          <Card className="border-border/80 shadow-none">
-            <CardHeader>
-              <CardTitle className="font-medium text-foreground">
-                Protect sensitive information (DLP)
-              </CardTitle>
-              <CardDescription>
-                Data Loss Prevention &amp; compliance scanning is disabled on the Free plan.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="text-xs text-muted-foreground">
-              Upgrade to the <strong>Paid plan ($29/mo · ₹2,700/mo)</strong> in the Billing tab to enable DLP rules, Legal Holds, and SIEM audit logging.
-            </CardContent>
-          </Card>
-          )}
-          {capabilities?.canSecurityAdmin && planTier === "pro" && (
-          <Card className="border-border/80 shadow-none">
-            <CardHeader>
-              <CardTitle className="font-medium text-foreground">
-                Protect sensitive information
-              </CardTitle>
-              <CardDescription>
-                Check outgoing email for sensitive information such as card numbers or API keys.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <Input value={dlpName} onChange={(e) => setDlpName(e.target.value)} placeholder="Rule name" className="h-control sm:h-control-sm" />
-                <Select value={dlpType} onValueChange={(v) => setDlpType(v as any)}>
-                  <SelectTrigger className="h-control-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="ssn">US SSN Pattern</SelectItem>
-                    <SelectItem value="credit_card">Credit Card (PAN)</SelectItem>
-                    <SelectItem value="api_key">API / Secret Key</SelectItem>
-                    <SelectItem value="keyword">Keyword Match</SelectItem>
-                    <SelectItem value="regex">Custom Regex</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <Input
-                  value={dlpPattern}
-                  onChange={(e) => setDlpPattern(e.target.value)}
-                  placeholder="Keyword or regex (if custom)"
-                  className="h-control sm:h-control-sm"
-                />
-                <Select value={dlpAction} onValueChange={(v) => setDlpAction(v as any)}>
-                  <SelectTrigger className="h-control-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="quarantine">Quarantine & Alert</SelectItem>
-                    <SelectItem value="block">Block Delivery</SelectItem>
-                    <SelectItem value="warn_audit">Allow + Log Audit</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <Button
-                size="sm"
-                onClick={() =>
-                  runWithStepUp("Create DLP rule", async (tok) => {
-                    const idToken = await user!.getIdToken()
-                    const res = await saveDlpRule(idToken, orgId, {
-                      name: dlpName,
-                      patternType: dlpType,
-                      patternValue: dlpPattern,
-                      action: dlpAction,
-                    }, tok)
-                    if (res.success) {
-                      setDlpName("")
-                      setDlpPattern("")
-                      toast({ title: "DLP Rule Saved" })
-                    }
-                    return res
-                  })
-                }
-              >
-                Add protection rule
-              </Button>
-              <div className="space-y-2 pt-2 border-t">
-                {dlpRules.map((r) => (
-                  <div key={r.id} className="p-2.5 rounded border flex items-center justify-between text-xs">
-                    <div>
-                      <span className="font-semibold">{r.name}</span>{" "}
-                      <Badge variant="outline" className="text-[10px]">{r.patternType} → {r.action}</Badge>
-                    </div>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-7 w-7 text-destructive"
-                      onClick={() =>
-                        runWithStepUp("Delete DLP rule", async (tok) => {
-                          const idToken = await user!.getIdToken()
-                          return deleteDlpRule(idToken, orgId, r.id, tok)
-                        })
-                      }
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-          )}
-
-          <Card className="border-border/80 shadow-none">
-            <CardHeader>
-              <CardTitle className="font-medium text-foreground">
-                Rules for handling email
-              </CardTitle>
-              <CardDescription>
-                Add disclaimers, block attachment types, or control how external messages are handled.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <Input value={trName} onChange={(e) => setTrName(e.target.value)} placeholder="Rule name" className="h-control sm:h-control-sm" />
-                <Select value={trType} onValueChange={(v) => setTrType(v as any)}>
-                  <SelectTrigger className="h-control-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="append_disclaimer">Append Legal Disclaimer</SelectItem>
-                    <SelectItem value="block_attachment_ext">Block Attachment Extensions</SelectItem>
-                    <SelectItem value="sandbox_urls">Harden External Links (noopener/noreferrer)</SelectItem>
-                    <SelectItem value="moderate_external">Moderate External Mail</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <Input
-                value={trConfig}
-                onChange={(e) => setTrConfig(e.target.value)}
-                placeholder="Disclaimer text or comma-separated extensions (.exe,.bat)"
-                className="h-control-sm"
-              />
-              <Button
-                size="sm"
-                onClick={() =>
-                  runWithStepUp("Create Transport rule", async (tok) => {
-                    const idToken = await user!.getIdToken()
-                    const res = await saveTransportRule(idToken, orgId, {
-                      name: trName,
-                      ruleType: trType,
-                      configValue: trConfig,
-                    }, tok)
-                    if (res.success) {
-                      setTrName("")
-                      setTrConfig("")
-                      toast({ title: "Transport Rule Saved" })
-                    }
-                    return res
-                  })
-                }
-              >
-                Add mail rule
-              </Button>
-              <div className="space-y-2 pt-2 border-t">
-                {transportRules.map((r) => (
-                  <div key={r.id} className="p-2.5 rounded border flex items-center justify-between text-xs">
-                    <div className="min-w-0">
-                      <span className="font-semibold">{r.name}</span>{" "}
-                      <Badge variant="outline" className="text-[10px]">{r.ruleType}</Badge>
-                      {r.configValue && <p className="text-[11px] text-muted-foreground truncate">{r.configValue}</p>}
-                    </div>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-7 w-7 text-destructive shrink-0"
-                      onClick={() =>
-                        runWithStepUp("Delete Transport rule", async (tok) => {
-                          const idToken = await user!.getIdToken()
-                          return deleteTransportRule(idToken, orgId, r.id, tok)
-                        })
-                      }
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
+      {mode !== "shared" && (
+        <FeatureErrorBoundary label="Mail protection rules">
+          <MailProtectionSection visible={activeSection === "dlp"} user={user} orgId={orgId}
+            canSecurityAdmin={Boolean(capabilities?.canSecurityAdmin)} planTier={planTier} dlpRules={dlpRules}
+            transportRules={transportRules} busy={busy} runWithStepUp={runWithStepUp} />
+        </FeatureErrorBoundary>
       )}
 
       {activeSection === "ediscovery" && planTier !== "pro" && (
@@ -1120,146 +269,11 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
         </Card>
       )}
 
-      {activeSection === "ediscovery" && planTier === "pro" && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <Card className="lg:col-span-1 border-border/80 shadow-none">
-            <CardHeader>
-              <CardTitle className="font-medium text-foreground">
-                Place Litigation / Legal Hold
-              </CardTitle>
-              <CardDescription>
-                Freezes matching mailboxes from the 21-day purge engine and organization deletion.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div>
-                <Label className="text-xs">Matter / Case Name</Label>
-                <Input value={holdMatter} onChange={(e) => setHoldMatter(e.target.value)} placeholder="Case #2026-041" className="h-control-sm mt-1" />
-              </div>
-              <div className="flex items-center justify-between">
-                <Label className="text-xs">Hold All Org Mailboxes</Label>
-                <Switch checked={holdAll} onCheckedChange={setHoldAll} />
-              </div>
-              {!holdAll && (
-                <div>
-                  <Label className="text-xs">Email addresses to preserve (separated by commas)</Label>
-                  <Input
-                    value={holdCustodians}
-                    onChange={(e) => setHoldCustodians(e.target.value)}
-                    placeholder="alice@example.com, bob@example.com"
-                    className="h-control-sm mt-1"
-                  />
-                </div>
-              )}
-              <div>
-                <Label className="text-xs">Reason</Label>
-                <Input value={holdReason} onChange={(e) => setHoldReason(e.target.value)} placeholder="Pending legal discovery" className="h-control-sm mt-1" />
-              </div>
-              <Button
-                size="sm"
-                className="w-full"
-                onClick={() =>
-                  runWithStepUp("Place Legal Hold", async (tok) => {
-                    const idToken = await user!.getIdToken()
-                    const res = await createLegalHold(idToken, orgId, {
-                      matterName: holdMatter,
-                      holdAllMailboxes: holdAll,
-                      custodianEmails: holdCustodians.split(",").map((s) => s.trim()).filter(Boolean),
-                      reason: holdReason,
-                    }, tok)
-                    if (res.success) {
-                      setHoldMatter("")
-                      setHoldCustodians("")
-                      setHoldReason("")
-                      toast({ title: res.deviceSyncPending ? "Legal hold saved. Device suspension is pending." : "Legal Hold Activated" })
-                    }
-                    return res
-                  })
-                }
-              >
-                Activate Legal Hold
-              </Button>
-            </CardContent>
-          </Card>
-
-          <Card className="lg:col-span-2 border-border/80 shadow-none">
-            <CardHeader>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <CardTitle className="font-medium text-foreground">
-                    Active Legal Holds & Governance Metadata Export
-                  </CardTitle>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">
-                    Exports hold records, audit events (up to 500), and quarantined evidence (up to 200). Live mailbox contents are not included.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={eDiscoveryQuery}
-                    onChange={(e) => setEDiscoveryQuery(e.target.value)}
-                    placeholder="Filter eDiscovery query..."
-                    className="h-control-sm w-48"
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-control-sm shrink-0"
-                    onClick={() =>
-                      runWithStepUp("Export eDiscovery evidence bundle", async (tok) => {
-                        const idToken = await user!.getIdToken()
-                        const res = await exportEDiscoveryBundle(idToken, orgId, eDiscoveryQuery, tok)
-                        if (res.success && res.data) {
-                          downloadFile(`ediscovery-${orgId}-${Date.now()}.json`, JSON.stringify(res.data, null, 2))
-                          toast({ title: "eDiscovery Bundle Exported" })
-                        }
-                        return res
-                      })
-                    }
-                  >
-                    <Download className="w-3.5 h-3.5 mr-1.5" /> Export Bundle
-                  </Button>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-2.5">
-              {legalHolds.length === 0 ? (
-                <p className="text-xs text-muted-foreground py-6 text-center">No legal holds configured.</p>
-              ) : (
-                legalHolds.map((h) => (
-                  <div key={h.id} className="p-3 rounded-lg border flex items-center justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold">{h.matterName}</span>
-                        <Badge variant={h.status === "active" ? "destructive" : "secondary"} className="text-[10px]">
-                          {h.status.toUpperCase()}
-                        </Badge>
-                      </div>
-                      <p className="text-[11px] text-muted-foreground">
-                        {h.holdAllMailboxes ? "All organization mailboxes frozen" : `Protected addresses: ${h.custodianEmails.join(", ")}`} · {h.reason}
-                      </p>
-                    </div>
-                    {h.status === "active" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          runWithStepUp(`Release Legal Hold (${h.matterName})`, async (tok) => {
-                            const idToken = await user!.getIdToken()
-                            const result = await releaseLegalHold(idToken, orgId, h.id, tok)
-                            if (result.deviceSyncPending) toast({ title: "Hold released. Device access is synchronizing." })
-                            return result
-                          })
-                        }
-                      >
-                        Release Hold
-                      </Button>
-                    )}
-                  </div>
-                ))
-              )}
-            </CardContent>
-          </Card>
-        </div>
+      {mode !== "shared" && planTier === "pro" && (
+        <FeatureErrorBoundary label="Legal holds and discovery">
+          <DiscoverySection visible={activeSection === "ediscovery"} user={user} orgId={orgId}
+            legalHolds={legalHolds} downloadFile={downloadFile} busy={busy} runWithStepUp={runWithStepUp} />
+        </FeatureErrorBoundary>
       )}
 
       {activeSection === "audit" && planTier !== "pro" && (
@@ -1279,83 +293,19 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
       )}
 
       {activeSection === "audit" && planTier === "pro" && (
-        <Card className="border-border/80 shadow-none">
-          <CardHeader className="p-5 pb-4 border-b border-border">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="space-y-1 min-w-0">
-                <CardTitle className="font-medium text-foreground">
-                  Security activity log
-                </CardTitle>
-                <CardDescription className="text-muted-foreground">
-                  Review recorded sign-ins, policy changes, held messages, and email administration activity.
-                </CardDescription>
-              </div>
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
-                <div className="relative w-full sm:w-56">
-                  <Search
-                    className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
-                    strokeWidth={1.5}
-                  />
-                  <Input
-                    value={auditFilter}
-                    onChange={(e) => setAuditFilter(e.target.value)}
-                    placeholder="Filter actor or action..."
-                    className="h-control-sm pl-8 border-border bg-card rounded-lg"
-                  />
-                </div>
-                <div className="inline-flex items-center rounded-lg border border-border bg-background/60 p-0.5 shrink-0">
-                  {(["json", "ndjson", "csv", "cef"] as const).map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      className="inline-flex items-center gap-1 px-2.5 h-7 rounded-md text-[11px] font-medium uppercase text-foreground hover:bg-card hover:text-foreground hover:shadow-xs transition-all"
-                      onClick={() =>
-                        runWithStepUp(`Export SIEM Audit Logs (${fmt.toUpperCase()})`, async (tok) => {
-                          const idToken = await user!.getIdToken()
-                          const res = await exportSiemAuditLogs(idToken, orgId, fmt, tok)
-                          if (res.success && typeof res.content === "string") {
-                            downloadFile(`siem-audit-${orgId}.${fmt === "cef" ? "log" : fmt}`, res.content, "text/plain")
-                            toast({ title: `Exported ${res.count} events (${fmt.toUpperCase()})` })
-                          }
-                          return res
-                        })
-                      }
-                    >
-                      <Download className="w-3 h-3 text-muted-foreground" />
-                      <span>{fmt}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="p-5 space-y-1.5 max-h-[460px] overflow-y-auto">
-            {auditLogs.length === 0 ? (
-              <p className="text-xs text-muted-foreground py-8 text-center">No audit events recorded yet.</p>
-            ) : (
-              auditLogs
-                .filter(
-                  (l) =>
-                    !auditFilter.trim() ||
-                    `${l.action} ${l.actorEmail || ""} ${l.target}`.toLowerCase().includes(auditFilter.toLowerCase())
-                )
-                .map((log) => (
-                  <div key={log.id} className="p-2.5 rounded border bg-muted/20 flex items-center justify-between gap-3 text-xs">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="font-mono text-[10px]">{log.action}</Badge>
-                        <span className="font-medium truncate">{log.actorEmail || log.actorUid}</span>
-                        <span className="text-muted-foreground font-mono truncate">→ {log.target}</span>
-                      </div>
-                    </div>
-                    <span className="text-[11px] font-mono text-muted-foreground shrink-0">
-                      {new Date(log.createdAt).toLocaleString()}
-                    </span>
-                  </div>
-                ))
-            )}
-          </CardContent>
-        </Card>
+        <FeatureErrorBoundary label="Security activity log">
+          <AuditSection auditLogs={auditLogs} busy={busy} onExport={(format) => {
+            void runWithStepUp(`Export SIEM Audit Logs (${format.toUpperCase()})`, async (token) => {
+              const idToken = await user!.getIdToken()
+              const result = await exportSiemAuditLogs(idToken, orgId, format, token)
+              if (result.success && typeof result.content === "string") {
+                downloadFile(`siem-audit-${orgId}.${format === "cef" ? "log" : format}`, result.content, "text/plain")
+                toast({ title: `Exported ${result.count} events (${format.toUpperCase()})` })
+              }
+              return result
+            })
+          }} />
+        </FeatureErrorBoundary>
       )}
 
       <StepUpMfaDialog

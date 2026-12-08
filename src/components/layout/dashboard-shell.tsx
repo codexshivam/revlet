@@ -1,5 +1,6 @@
 "use client"
 
+import { FeatureErrorBoundary } from "@/components/ui/feature-error-boundary"
 import * as React from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
@@ -342,7 +343,9 @@ function DashboardShellInner({
                     </div>
                   </div>
                 ) : (
-                  children
+                  <FeatureErrorBoundary key={pathname} label="Workspace page">
+                    {children}
+                  </FeatureErrorBoundary>
                 )}
               </div>
             </div>

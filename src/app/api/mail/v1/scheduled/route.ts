@@ -1,3 +1,5 @@
+import { handleApiError } from '@/lib/security/api-error';
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
@@ -7,26 +9,12 @@ import { adminDb } from '@/firebase/admin';
 const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 const MAX_DISPATCH_ATTEMPTS = 5;
 
-function verifyInternalServiceSecret(req: NextRequest): boolean {
-  const configuredSecret = (process.env.REVLET_MAIL_INTERNAL_SECRET || '').trim();
-  if (!configuredSecret) return false;
-
-  const authHeader = req.headers.get('authorization') || '';
-  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!bearerToken) return false;
-
-  try {
-    const a = Buffer.from(configuredSecret, 'utf8');
-    const b = Buffer.from(bearerToken, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
+  return verifyMailInternalSecret(req);
 }
 
 export async function GET(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -100,15 +88,12 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({ ok: true, scheduled: items });
   } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to query scheduled messages.' },
-      { status: 500 }
-    );
+    return handleApiError(err, { action: 'mail/v1/scheduled', fallbackMessage: 'Failed to query scheduled messages.', fallbackStatus: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -200,15 +185,12 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ ok: true, scheduled: { id: txOutcome.saved?.id || id } });
   } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to persist scheduled message.' },
-      { status: 500 }
-    );
+    return handleApiError(err, { action: 'mail/v1/scheduled', fallbackMessage: 'Failed to persist scheduled message.', fallbackStatus: 500 });
   }
 }
 
 export async function PATCH(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -244,7 +226,7 @@ export async function PATCH(req: NextRequest) {
           sendAt: nextStatus === 'scheduled'
             ? new Date(Date.now() + Math.min(15, 2 ** Math.min(Number(d.attempts || 1), 4)) * 60_000).toISOString()
             : d.requestedSendAt || d.sendAt,
-          error: typeof body.error === 'string' ? body.error.slice(0, 1000) : FieldValue.delete(),
+          error: typeof body.error === 'string' ? 'Scheduled delivery did not complete.' : FieldValue.delete(),
           deliveryState: typeof body.deliveryState === 'string' ? body.deliveryState : FieldValue.delete(),
           ...(nextStatus === 'sent' ? {
             sentAt: nowIso,
@@ -302,15 +284,12 @@ export async function PATCH(req: NextRequest) {
     }
     return NextResponse.json({ ok: true });
   } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to update scheduled message.' },
-      { status: 500 }
-    );
+    return handleApiError(err, { action: 'mail/v1/scheduled', fallbackMessage: 'Failed to update scheduled message.', fallbackStatus: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
-  if (!verifyInternalServiceSecret(req)) {
+  if (!await verifyInternalServiceSecret(req)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -351,9 +330,6 @@ export async function DELETE(req: NextRequest) {
     }
     return NextResponse.json({ ok: true });
   } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || 'Failed to cancel scheduled message.' },
-      { status: 500 }
-    );
+    return handleApiError(err, { action: 'mail/v1/scheduled', fallbackMessage: 'Failed to cancel scheduled message.', fallbackStatus: 500 });
   }
 }

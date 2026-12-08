@@ -180,7 +180,7 @@ export function OrgSelector({
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <Building2
                         className={cn(
-                          "h-3.5 w-3.5 shrink-0 transition-colors group-hover:!text-primary-foreground group-data-[selected=true]:!text-primary-foreground",
+                          "h-3.5 w-3.5 shrink-0 transition-colors",
                           isSelected ? "text-foreground" : "text-muted-foreground"
                         )}
                       />

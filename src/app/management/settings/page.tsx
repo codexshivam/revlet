@@ -718,7 +718,7 @@ export default function SettingsPage() {
               Data &amp; Privacy
             </CardTitle>
             <CardDescription className="text-muted-foreground">
-              Download a machine-readable copy of your personal account data or permanently erase your account. Delete any organizations you own from Account Home first. Read our <a href="https://revlet.me/privacy/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Privacy Policy</a>, <a href="https://revlet.me/terms/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Terms</a> and <a href="https://revlet.me/cookies/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Cookie Policy</a>, or write to <a href="mailto:revlet@shivm.co" className="underline hover:text-primary">revlet@shivm.co</a> for other data requests.
+              Download a machine-readable copy of your personal account data or permanently erase your account. Delete any organizations you own from Account Home first. Read our <a href="https://revlet.me/privacy/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Privacy Policy</a>, <a href="https://revlet.me/terms/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Terms</a> and <a href="https://revlet.me/cookies/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Cookie Policy</a>, or write to <a href="mailto:hello@revlet.me" className="underline hover:text-primary">hello@revlet.me</a> for other data requests.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -836,16 +836,6 @@ export default function SettingsPage() {
         </div>
         )}
         </div>
-        <nav aria-label="Workspace settings" className="flex flex-wrap gap-2 border-t border-border pt-4">
-          <Button variant="ghost" onClick={() => router.push("/management/team")}>
-            <Users aria-hidden="true" />
-            Team Management
-          </Button>
-          <Button variant="ghost" onClick={() => router.push("/services/email")}>
-            <Mail aria-hidden="true" />
-            Email &amp; DNS
-          </Button>
-        </nav>
       </div>
 
       {/* Confirmation Dialog for Sign Out */}

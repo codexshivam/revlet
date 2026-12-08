@@ -26,7 +26,7 @@ export function TopHeader() {
             <Button
               variant="ghost"
               size="icon"
-              className="lg:hidden h-9 w-9 text-slate-500 hover:bg-slate-100 rounded-lg shrink-0"
+              className="lg:hidden h-10 w-10 text-slate-500 hover:bg-slate-100 rounded-lg shrink-0"
               aria-label="Open navigation menu"
             >
               <Menu className="w-4 h-4" />
@@ -60,7 +60,7 @@ export function TopHeader() {
           size="icon"
           onClick={() => window.dispatchEvent(new CustomEvent("revlet:open-command-palette"))}
           aria-label="Open quick navigation command palette"
-          className="md:hidden h-9 w-9 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg shrink-0"
+          className="md:hidden h-10 w-10 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg shrink-0"
         >
           <Search className="w-4 h-4" aria-hidden="true" />
         </Button>
@@ -70,7 +70,7 @@ export function TopHeader() {
           size="sm"
           onClick={() => window.dispatchEvent(new CustomEvent("revlet:open-command-palette"))}
           aria-label="Open quick navigation command palette"
-          className="group hidden md:inline-flex h-8 px-2.5 text-xs font-normal gap-2 text-slate-500 border-slate-200 bg-slate-50/70 hover:bg-slate-100 hover:text-slate-900 rounded-lg transition-all duration-150"
+          className="group hidden md:inline-flex h-8 px-3 text-xs font-normal gap-2 text-slate-500 border-slate-200 bg-slate-50/70 hover:bg-slate-100 hover:text-slate-900 rounded-lg transition-all duration-150"
         >
           <Search className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-700 group-hover:scale-110 transition-all duration-150" aria-hidden="true" />
           <span>Quick jump</span>
@@ -82,7 +82,7 @@ export function TopHeader() {
           asChild
           variant="ghost"
           size="sm"
-          className="group h-9 sm:h-8 px-2.5 text-xs font-medium gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-all duration-150"
+          className="group h-8 px-3 text-xs font-medium gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-all duration-150"
         >
           <Link href="/support" aria-label="Help & Support">
             <LifeBuoy className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-700 group-hover:rotate-12 transition-all duration-200" aria-hidden="true" />

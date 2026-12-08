@@ -271,7 +271,7 @@ export function StepUpMfaDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <ShieldCheck className="w-5 h-5 text-zinc-900" />
+            <ShieldCheck className="w-5 h-5 text-foreground" />
             Verification Required
           </DialogTitle>
           <DialogDescription className="text-xs">{actionLabel}</DialogDescription>
@@ -313,7 +313,7 @@ export function StepUpMfaDialog({
                   <Link
                     href="/management/settings"
                     onClick={() => onOpenChange(false)}
-                    className="text-zinc-900 font-medium underline inline-block hover:text-zinc-700"
+                    className="text-foreground font-medium underline inline-block hover:text-foreground"
                   >
                     Enroll in Account Settings →
                   </Link>
@@ -351,7 +351,7 @@ export function StepUpMfaDialog({
                   <Link
                     href="/management/settings"
                     onClick={() => onOpenChange(false)}
-                    className="text-zinc-900 font-medium underline inline-block hover:text-zinc-700"
+                    className="text-foreground font-medium underline inline-block hover:text-foreground"
                   >
                     Register a Passkey in Account Settings →
                   </Link>
@@ -371,7 +371,7 @@ export function StepUpMfaDialog({
                   <Link
                     href="/management/settings"
                     onClick={() => onOpenChange(false)}
-                    className="text-zinc-900 font-medium underline inline-block hover:text-zinc-700"
+                    className="text-foreground font-medium underline inline-block hover:text-foreground"
                   >
                     Configure Secondary Email in Account Settings →
                   </Link>

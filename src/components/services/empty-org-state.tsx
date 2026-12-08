@@ -15,14 +15,14 @@ export function EmptyOrgState({
   description,
 }: EmptyOrgStateProps) {
   return (
-    <Card className="bg-white border-slate-200 border-dashed shadow-none rounded-xl py-12">
+    <Card className="bg-card border-border border-dashed shadow-none rounded-xl py-12">
       <CardContent className="flex flex-col items-center text-center gap-4 max-w-md mx-auto">
-        <div className="p-3 bg-slate-50 rounded-full border border-slate-100 text-slate-400">
+        <div className="p-3 bg-background rounded-full border border-border text-muted-foreground">
           {icon}
         </div>
         <div className="space-y-1">
-          <h3 className="text-base font-semibold text-slate-900">{title}</h3>
-          <p className="text-xs text-slate-500">{description}</p>
+          <h3 className="text-base font-semibold text-foreground">{title}</h3>
+          <p className="text-xs text-muted-foreground">{description}</p>
         </div>
         <Link href="/account/home">
           <Button className="h-9 px-4 text-xs font-medium rounded-lg shadow-none">

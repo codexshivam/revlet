@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useState, useEffect } from "react"
 import { DashboardShell } from "@/components/layout/dashboard-shell"
+import { PageHeader } from "@/components/layout/page-header"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -39,20 +40,20 @@ function getStatusBadge(status?: string) {
   if (norm === "resolved" || norm === "closed") {
     return {
       dot: "bg-emerald-500",
-      pill: "bg-emerald-50 text-emerald-700 border-emerald-200/60",
+      pill: "bg-emerald-50 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800",
       label: status || "Resolved",
     }
   }
   if (norm === "in progress") {
     return {
       dot: "bg-blue-500",
-      pill: "bg-blue-50 text-blue-700 border-blue-200/60",
+      pill: "bg-blue-50 text-blue-700 dark:text-blue-300 border-blue-200/60 dark:border-blue-800",
       label: "In Progress",
     }
   }
   return {
     dot: "bg-amber-500",
-    pill: "bg-amber-50 text-amber-700 border-amber-200/60",
+    pill: "bg-amber-50 text-amber-700 dark:text-amber-300 border-amber-200/60 dark:border-amber-800",
     label: status || "Open",
   }
 }
@@ -230,48 +231,41 @@ export default function SupportPage() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen min-h-[100dvh] bg-slate-50 flex items-center justify-center p-4">
-        <Loader2 className="w-6 h-6 animate-spin text-slate-400" />
+      <div className="min-h-screen min-h-[100dvh] bg-background flex items-center justify-center p-4">
+        <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
       </div>
     )
   }
 
   return (
     <DashboardShell>
-      <div className="space-y-8 animate-in fade-in duration-300">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-slate-200 pb-5">
-          <div className="space-y-1">
-            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">
-              Support
-            </h1>
-          </div>
-          <div className="flex items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 px-3 py-1.5 rounded-lg shrink-0">
-            <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="text-slate-500">Mail us on</span>
-            <a
-              href="mailto:hello@revlet.me"
-              className="font-medium text-slate-900 hover:text-primary transition-colors"
-            >
-              hello@revlet.me
-            </a>
-          </div>
-        </div>
+      <div className="min-w-0 w-full space-y-6">
+        <PageHeader
+          title="Support"
+          actions={
+            <Button asChild variant="outline">
+              <a href="mailto:hello@revlet.me">
+                <Mail aria-hidden="true" />
+                hello@revlet.me
+              </a>
+            </Button>
+          }
+        />
 
         {/* Ticket Submission Card */}
-        <Card className="bg-white border-slate-200 shadow-none rounded-xl">
-          <CardHeader className="border-b border-slate-100 px-6 py-5">
-            <CardTitle className="text-base font-semibold text-slate-900">
+        <Card className="bg-card border-border shadow-none rounded-xl">
+          <CardHeader className="border-b border-border px-6 py-5">
+            <CardTitle className="font-semibold text-foreground">
               Open a support ticket
             </CardTitle>
-            <CardDescription className="text-xs text-slate-500">
+            <CardDescription className="text-muted-foreground">
               Describe your issue in detail. Our team typically responds within 24 hours.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-6 space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-2">
-                <Label htmlFor="subject" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="subject" className="text-xs font-medium text-foreground">
                   Ticket Subject
                 </Label>
                 <Input
@@ -279,16 +273,16 @@ export default function SupportPage() {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="e.g. DNS propagation delay"
-                  className="h-10 text-base sm:text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg"
+                  className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg"
                 />
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="category" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="category" className="text-xs font-medium text-foreground">
                   Category
                 </Label>
                 <Select value={category} onValueChange={(v) => setCategory(v)}>
-                  <SelectTrigger id="category" className="h-10 text-base sm:text-sm font-normal border-slate-200 bg-white rounded-lg">
+                  <SelectTrigger id="category" className="h-control font-normal border-border bg-card rounded-lg">
                     <SelectValue placeholder="Select a category" />
                   </SelectTrigger>
                   <SelectContent className="rounded-lg">
@@ -313,7 +307,7 @@ export default function SupportPage() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="message" className="text-xs font-medium text-slate-700">
+              <Label htmlFor="message" className="text-xs font-medium text-foreground">
                 Detailed Description
               </Label>
               <Textarea
@@ -321,17 +315,16 @@ export default function SupportPage() {
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="Include affected domain names, relevant record types, and steps to reproduce..."
-                className="min-h-[140px] text-base sm:text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg p-3 resize-y"
+                className="min-h-[140px] border-border focus-visible:ring-primary/20 bg-card rounded-lg p-3 resize-y"
               />
             </div>
 
-            <div className="flex justify-end pt-4 border-t border-slate-100">
+            <div className="flex justify-end pt-4 border-t border-border">
               <Button
                 onClick={handleSubmitTicket}
-                disabled={isSubmitting}
-                className="h-9 px-5 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
+                loading={isSubmitting}
+                className="h-control px-5 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
               >
-                {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {isSubmitting ? "Submitting..." : "Submit Ticket"}
               </Button>
             </div>
@@ -339,19 +332,19 @@ export default function SupportPage() {
         </Card>
 
         {/* Tickets History Card */}
-        <Card className="bg-white border-slate-200 shadow-none rounded-xl">
-          <CardHeader className="border-b border-slate-100 px-6 py-4 flex flex-row items-center justify-between gap-4">
+        <Card className="bg-card border-border shadow-none rounded-xl">
+          <CardHeader className="border-b border-border px-6 py-4 flex flex-row items-center justify-between gap-4">
             <div className="space-y-0.5">
-              <CardTitle className="text-base font-semibold text-slate-900">
+              <CardTitle className="font-semibold text-foreground">
                 Support Tickets
               </CardTitle>
-              <CardDescription className="text-xs text-slate-500">
+              <CardDescription className="text-muted-foreground">
                 History and status of your submitted inquiries.
               </CardDescription>
             </div>
             <Badge
               variant="outline"
-              className="text-xs font-normal tabular-nums text-slate-600 bg-slate-50 border-slate-200 px-2 py-0.5 rounded"
+              className="text-xs font-normal tabular-nums text-muted-foreground bg-background border-border px-2 py-0.5 rounded"
             >
               {tickets.length} {tickets.length === 1 ? "ticket" : "tickets"}
             </Badge>
@@ -359,12 +352,12 @@ export default function SupportPage() {
           <CardContent className="p-0 min-h-[180px]">
             {isLoadingTickets ? (
               <div className="flex flex-col items-center justify-center py-16 gap-3">
-                <Loader2 className="w-5 h-5 animate-spin text-slate-400" />
-                <p className="text-xs text-slate-500">Loading support history...</p>
+                <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+                <p className="text-xs text-muted-foreground">Loading support history...</p>
               </div>
             ) : tickets.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-center px-4">
-                <p className="text-sm font-medium text-slate-700">No Support Tickets Found</p>
+                <p className="text-sm font-medium text-foreground">No Support Tickets Found</p>
               </div>
             ) : (
               <>
@@ -372,20 +365,20 @@ export default function SupportPage() {
                 <div className="hidden md:block">
                   <Table>
                     <TableHeader>
-                      <TableRow className="border-b border-slate-100 bg-slate-50/50 hover:bg-slate-50/50">
-                        <TableHead className="text-xs font-medium py-3 pl-6 text-slate-500 w-[160px]">
+                      <TableRow className="border-b border-border bg-background/50 hover:bg-background/50">
+                        <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground w-[160px]">
                           Ticket ID
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-slate-500">
+                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                           Subject
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-slate-500 w-[180px]">
+                        <TableHead className="text-xs font-medium py-3 text-muted-foreground w-[180px]">
                           Category
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-slate-500 w-[130px]">
+                        <TableHead className="text-xs font-medium py-3 text-muted-foreground w-[130px]">
                           Date Opened
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-slate-500 w-[140px]">
+                        <TableHead className="text-xs font-medium py-3 text-muted-foreground w-[140px]">
                           Status
                         </TableHead>
                         <TableHead className="w-[40px] pr-6" />
@@ -416,8 +409,8 @@ export default function SupportPage() {
                               tabIndex={0}
                               aria-expanded={isExpanded}
                               className={cn(
-                                "cursor-pointer transition-colors border-b border-slate-100 last:border-0 hover:bg-slate-50/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                                isExpanded && "bg-slate-50/60"
+                                "cursor-pointer transition-colors border-b border-border last:border-0 hover:bg-background/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                                isExpanded && "bg-background/60"
                               )}
                               onClick={() => setExpandedTicketId(isExpanded ? null : t.id)}
                               onKeyDown={(e) => {
@@ -427,7 +420,7 @@ export default function SupportPage() {
                                 }
                               }}
                             >
-                              <TableCell className="py-3.5 pl-6 font-mono text-xs text-slate-600">
+                              <TableCell className="py-3.5 pl-6 font-mono text-xs text-muted-foreground">
                                 <div
                                   className="flex items-center gap-1.5"
                                   onClick={(e) => e.stopPropagation()}
@@ -437,25 +430,25 @@ export default function SupportPage() {
                                     variant="ghost"
                                     size="icon"
                                     aria-label="Copy full ticket ID"
-                                    className="h-6 w-6 text-slate-400 hover:text-slate-900 transition-colors"
+                                    className="h-6 w-6 text-muted-foreground hover:text-foreground transition-colors"
                                     onClick={() => handleCopyId(t.id)}
                                     title="Copy full ticket ID"
                                   >
                                     {copiedId === t.id ? (
-                                      <Check className="w-3 h-3 text-emerald-600" />
+                                      <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                                     ) : (
                                       <Copy className="w-3 h-3" />
                                     )}
                                   </Button>
                                 </div>
                               </TableCell>
-                              <TableCell className="text-xs font-medium text-slate-900 max-w-[280px]">
+                              <TableCell className="text-xs font-medium text-foreground max-w-[280px]">
                                 <span className="truncate block">{t.subject}</span>
                               </TableCell>
-                              <TableCell className="text-xs text-slate-600">
+                              <TableCell className="text-xs text-muted-foreground">
                                 {t.category}
                               </TableCell>
-                              <TableCell className="text-xs text-slate-500 tabular-nums">
+                              <TableCell className="text-xs text-muted-foreground tabular-nums">
                                 {formattedDate}
                               </TableCell>
                               <TableCell>
@@ -474,20 +467,20 @@ export default function SupportPage() {
                               <TableCell className="pr-6 text-right">
                                 <ChevronRight
                                   className={cn(
-                                    "w-4 h-4 text-slate-400 transition-transform duration-150 inline-block",
-                                    isExpanded && "rotate-90 text-slate-700"
+                                    "w-4 h-4 text-muted-foreground transition-transform duration-150 inline-block",
+                                    isExpanded && "rotate-90 text-foreground"
                                   )}
                                 />
                               </TableCell>
                             </TableRow>
                             {isExpanded && (
-                              <TableRow className="border-b border-slate-100 bg-slate-50/40 hover:bg-slate-50/40">
+                              <TableRow className="border-b border-border bg-background/40 hover:bg-background/40">
                                 <TableCell colSpan={6} className="px-6 py-4">
-                                  <div className="p-4 bg-white border border-slate-200 rounded-lg space-y-1.5">
-                                    <p className="text-xs font-medium text-slate-500">
+                                  <div className="p-4 bg-card border border-border rounded-lg space-y-1.5">
+                                    <p className="text-xs font-medium text-muted-foreground">
                                       Ticket description
                                     </p>
-                                    <p className="whitespace-pre-wrap text-xs text-slate-700 leading-relaxed">
+                                    <p className="whitespace-pre-wrap text-xs text-foreground leading-relaxed">
                                       {t.description}
                                     </p>
                                   </div>
@@ -502,7 +495,7 @@ export default function SupportPage() {
                 </div>
 
                 {/* Mobile Card List View */}
-                <div className="block md:hidden divide-y divide-slate-100">
+                <div className="block md:hidden divide-y divide-border">
                   {tickets.map((t) => {
                     const isExpanded = expandedTicketId === t.id
                     const statusConfig = getStatusBadge(t.status)
@@ -528,7 +521,7 @@ export default function SupportPage() {
                         aria-expanded={isExpanded}
                         className={cn(
                           "p-4 transition-colors cursor-pointer space-y-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                          isExpanded ? "bg-slate-50/60" : "hover:bg-slate-50/40"
+                          isExpanded ? "bg-background/60" : "hover:bg-background/40"
                         )}
                         onClick={() => setExpandedTicketId(isExpanded ? null : t.id)}
                         onKeyDown={(e) => {
@@ -539,7 +532,7 @@ export default function SupportPage() {
                         }}
                       >
                         <div className="flex items-start justify-between gap-3">
-                          <h4 className="text-sm font-medium text-slate-900 leading-snug">
+                          <h4 className="text-sm font-medium text-foreground leading-snug">
                             {t.subject}
                           </h4>
                           <span
@@ -555,14 +548,14 @@ export default function SupportPage() {
                           </span>
                         </div>
 
-                        <div className="flex items-center justify-between text-xs text-slate-500">
+                        <div className="flex items-center justify-between text-xs text-muted-foreground">
                           <span>{t.category}</span>
                           <span className="tabular-nums">{formattedDate}</span>
                         </div>
 
-                        <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
+                        <div className="flex items-center justify-between pt-2 border-t border-border text-xs">
                           <div
-                            className="flex items-center gap-1 font-mono text-slate-600"
+                            className="flex items-center gap-1 font-mono text-muted-foreground"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <span>#{t.id.slice(0, 8)}</span>
@@ -570,33 +563,33 @@ export default function SupportPage() {
                               variant="ghost"
                               size="icon"
                               aria-label="Copy full ticket ID"
-                              className="h-6 w-6 text-slate-400 hover:text-slate-900"
+                              className="h-6 w-6 text-muted-foreground hover:text-foreground"
                               onClick={() => handleCopyId(t.id)}
                             >
                               {copiedId === t.id ? (
-                                <Check className="w-3 h-3 text-emerald-600" />
+                                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                               ) : (
                                 <Copy className="w-3 h-3" />
                               )}
                             </Button>
                           </div>
-                          <span className="text-slate-500 flex items-center gap-1">
+                          <span className="text-muted-foreground flex items-center gap-1">
                             {isExpanded ? "Hide details" : "View details"}
                             <ChevronRight
                               className={cn(
-                                "w-3.5 h-3.5 text-slate-400 transition-transform duration-150",
-                                isExpanded && "rotate-90 text-slate-700"
+                                "w-3.5 h-3.5 text-muted-foreground transition-transform duration-150",
+                                isExpanded && "rotate-90 text-foreground"
                               )}
                             />
                           </span>
                         </div>
 
                         {isExpanded && (
-                          <div className="p-3 bg-white border border-slate-200 rounded-lg space-y-1 mt-2">
-                            <p className="text-xs font-medium text-slate-500">
+                          <div className="p-3 bg-card border border-border rounded-lg space-y-1 mt-2">
+                            <p className="text-xs font-medium text-muted-foreground">
                               Ticket description
                             </p>
-                            <p className="whitespace-pre-wrap text-xs text-slate-700 leading-relaxed">
+                            <p className="whitespace-pre-wrap text-xs text-foreground leading-relaxed">
                               {t.description}
                             </p>
                           </div>

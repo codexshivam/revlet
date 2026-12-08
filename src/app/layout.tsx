@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
-import { Inter, Space_Grotesk } from 'next/font/google';
+import { Inter } from 'next/font/google';
 import './globals.css';
 import { FirebaseClientProvider } from '@/firebase/client-provider';
 import { Toaster } from '@/components/ui/toaster';
@@ -19,16 +19,11 @@ import {
 } from '@/lib/seo';
 import { TelemetryConsentInitializer } from '@/components/privacy/telemetry-consent-initializer';
 import { ThemeProvider } from '@/components/theme/theme-provider';
+import { themeBootstrapScript } from '@/components/theme/theme-preference';
 
 const inter = Inter({
   subsets: ['latin'],
   variable: '--font-inter',
-  display: 'swap',
-});
-
-const spaceGrotesk = Space_Grotesk({
-  subsets: ['latin'],
-  variable: '--font-space-grotesk',
   display: 'swap',
 });
 
@@ -278,8 +273,10 @@ export default async function RootLayout({
   const cspNonce = headersList.get('x-csp-nonce') || undefined;
 
   return (
-    <html lang="en" className={`${inter.variable} ${spaceGrotesk.variable}`} suppressHydrationWarning>
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
       <head>
+        {/* Browsers hide the nonce attribute from hydration reads. */}
+        <script nonce={cspNonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeBootstrapScript }} />
         <JsonLd data={siteSchema} nonce={cspNonce} />
       </head>
       <body className="font-body antialiased">

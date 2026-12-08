@@ -121,10 +121,10 @@ function StatusBadge({ status }: { status: TeamMember["status"] }) {
       ? "bg-emerald-600"
       : status === "Pending"
       ? "bg-amber-500"
-      : "bg-slate-400"
+      : "bg-input"
 
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-mono text-slate-700">
+    <span className="inline-flex items-center gap-1.5 text-xs font-mono text-foreground">
       <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
       {status}
     </span>
@@ -570,7 +570,7 @@ export default function TeamManagementPage() {
         {/* Organizations */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <Label className="text-xs font-medium text-slate-700">
+            <Label className="text-xs font-medium text-foreground">
               Organizations ({selectedOrgIds.length} selected)
             </Label>
             {orgs.length > 1 && (
@@ -583,23 +583,23 @@ export default function TeamManagementPage() {
               </button>
             )}
           </div>
-          <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100 bg-white">
+          <div className="max-h-36 overflow-y-auto rounded-lg border border-border divide-y divide-border bg-card">
             {orgs.map((org) => {
               const checked = selectedOrgIds.includes(org.id)
               return (
                 <label
                   key={org.id}
                   htmlFor={`${idPrefix}-org-${org.id}`}
-                  className="flex items-center gap-2.5 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
+                  className="flex items-center gap-2.5 px-3 py-2 text-xs hover:bg-background cursor-pointer"
                 >
                   <Checkbox
                     id={`${idPrefix}-org-${org.id}`}
                     checked={checked}
                     onCheckedChange={() => toggleOrg(org.id)}
                   />
-                  <span className="font-medium text-slate-800 truncate">{org.name}</span>
+                  <span className="font-medium text-foreground truncate">{org.name}</span>
                   {org.domain && (
-                    <span className="font-mono text-[11px] text-slate-400 ml-auto shrink-0">
+                    <span className="font-mono text-[11px] text-muted-foreground ml-auto shrink-0">
                       {org.domain}
                     </span>
                   )}
@@ -612,7 +612,7 @@ export default function TeamManagementPage() {
         {/* Per-Organization Permission Level Settings */}
         {selectedOrgIds.length > 0 && (
           <div className="space-y-3">
-            <Label className="text-xs font-medium text-slate-700">
+            <Label className="text-xs font-medium text-foreground">
               Permission Level per Organization
             </Label>
             <div className="space-y-3">
@@ -650,30 +650,30 @@ export default function TeamManagementPage() {
                 return (
                   <div
                     key={oid}
-                    className="rounded-lg border border-slate-200 bg-slate-50/40 p-3.5 space-y-3"
+                    className="rounded-lg border border-border bg-background/40 p-3.5 space-y-3"
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="text-xs font-semibold text-slate-900 truncate">
+                        <Building2 className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                        <span className="text-xs font-semibold text-foreground truncate">
                           {org?.name || "Organization"}
                         </span>
                         {org?.domain && (
-                          <span className="text-[11px] font-mono text-slate-400 truncate">
+                          <span className="text-[11px] font-mono text-muted-foreground truncate">
                             {org.domain}
                           </span>
                         )}
                       </div>
 
-                      <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shrink-0 self-start sm:self-auto">
+                      <div className="inline-flex rounded-lg border border-border bg-card p-0.5 shrink-0 self-start sm:self-auto">
                         <button
                           type="button"
                           onClick={() => setOrgMode("admin")}
                           className={cn(
                             "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors flex items-center gap-1",
                             cfg.mode === "admin"
-                              ? "bg-primary text-white"
-                              : "text-slate-600 hover:text-slate-900"
+                              ? "bg-primary text-primary-foreground"
+                              : "text-muted-foreground hover:text-foreground"
                           )}
                         >
                           <ShieldCheck className="w-3 h-3" />
@@ -685,8 +685,8 @@ export default function TeamManagementPage() {
                           className={cn(
                             "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors flex items-center gap-1",
                             cfg.mode === "services"
-                              ? "bg-slate-900 text-white"
-                              : "text-slate-600 hover:text-slate-900"
+                              ? "bg-primary text-primary-foreground"
+                              : "text-muted-foreground hover:text-foreground"
                           )}
                         >
                           <SlidersHorizontal className="w-3 h-3" />
@@ -696,13 +696,13 @@ export default function TeamManagementPage() {
                     </div>
 
                     {cfg.mode === "admin" ? (
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-muted-foreground">
                         Full access to all services and team management for this organization (cannot delete organization).
                       </p>
                     ) : (
                       <div className="space-y-2.5 pt-1">
                         <div className="flex flex-wrap items-center gap-1.5 pb-1">
-                          <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mr-1">
+                          <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mr-1">
                             Role Presets:
                           </span>
                           {RBAC_ROLE_PRESETS.filter((r) => r.id !== "ORG_ADMIN" && r.id !== "CUSTOM").map((preset) => (
@@ -719,7 +719,7 @@ export default function TeamManagementPage() {
                                 }))
                               }
                               title={preset.description}
-                              className="px-2 py-0.5 rounded border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-medium text-slate-700 transition-colors"
+                              className="px-2 py-0.5 rounded border border-border bg-card hover:bg-muted text-[11px] font-medium text-foreground transition-colors"
                             >
                               {preset.label}
                             </button>
@@ -731,7 +731,7 @@ export default function TeamManagementPage() {
                           )
                           return (
                             <div key={group} className="space-y-1.5">
-                              <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+                              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
                                 {group}
                               </p>
                               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -744,8 +744,8 @@ export default function TeamManagementPage() {
                                       className={cn(
                                         "flex items-start gap-2 rounded-md border px-2.5 py-2 text-xs cursor-pointer transition-colors",
                                         checked
-                                          ? "border-primary/40 bg-white"
-                                          : "border-slate-200 bg-white hover:border-slate-300"
+                                          ? "border-primary/40 bg-card"
+                                          : "border-border bg-card hover:border-input"
                                       )}
                                     >
                                       <Checkbox
@@ -755,10 +755,10 @@ export default function TeamManagementPage() {
                                         onCheckedChange={() => toggleOrgPerm(opt.id)}
                                       />
                                       <div className="space-y-0.5">
-                                        <span className="text-slate-800 font-medium block">
+                                        <span className="text-foreground font-medium block">
                                           {opt.label}
                                         </span>
-                                        <span className="text-[10px] text-slate-400 leading-tight block">
+                                        <span className="text-[10px] text-muted-foreground leading-tight block">
                                           {opt.description}
                                         </span>
                                       </div>
@@ -783,7 +783,7 @@ export default function TeamManagementPage() {
 
   return (
     <DashboardShell>
-      <div className="space-y-6 max-w-6xl mx-auto">
+      <div className="min-w-0 w-full space-y-6">
         {/* Header */}
         <PageHeader
           title="Team Management"
@@ -794,24 +794,24 @@ export default function TeamManagementPage() {
                 <DialogTrigger asChild>
                   <Button
                     onClick={handleOpenInvite}
-                    className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs shrink-0"
+                    className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg shrink-0"
                   >
                     <UserPlus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
                     Invite member
                   </Button>
                 </DialogTrigger>
-                <DialogContent className="sm:max-w-2xl rounded-xl border border-slate-200 p-0 overflow-hidden bg-white flex flex-col max-h-[90dvh]">
-                  <DialogHeader className="p-5 sm:p-6 pb-3 shrink-0 border-b border-slate-100">
-                    <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+                <DialogContent className="sm:max-w-2xl rounded-xl border border-border p-0 overflow-hidden bg-card flex flex-col max-h-[90dvh]">
+                  <DialogHeader className="p-5 sm:p-6 pb-3 shrink-0 border-b border-border">
+                    <DialogTitle className="font-headline font-semibold text-base text-foreground">
                       Invite Team Member
                     </DialogTitle>
-                    <DialogDescription className="text-slate-500 text-xs">
+                    <DialogDescription className="text-muted-foreground text-xs">
                       Assign organizations and configure Admin or service-level permissions per organization.
                     </DialogDescription>
                   </DialogHeader>
                   <div className="p-5 sm:p-6 space-y-5 flex-1 min-h-0 overflow-y-auto">
                     <div className="space-y-1.5">
-                      <Label htmlFor="member-email" className="text-xs font-medium text-slate-700">
+                      <Label htmlFor="member-email" className="text-xs font-medium text-foreground">
                         Email Address
                       </Label>
                       <Input
@@ -820,7 +820,7 @@ export default function TeamManagementPage() {
                         placeholder="member@example.com"
                         value={inviteEmail}
                         onChange={(e) => setInviteEmail(e.target.value)}
-                        className="h-9 text-xs border-slate-200 bg-white rounded-lg"
+                        className="h-control border-border bg-card rounded-lg"
                       />
                     </div>
                     {renderAccessForm(
@@ -831,14 +831,14 @@ export default function TeamManagementPage() {
                       "invite"
                     )}
                     {inviteOrgIds.length > 0 && (
-                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs space-y-1">
-                        <p className="font-semibold text-slate-800">Effective access summary</p>
-                        <p className="text-slate-600 leading-relaxed">
-                          <span className="font-mono text-slate-900">
+                      <div className="rounded-lg border border-border bg-background px-3.5 py-2.5 text-xs space-y-1">
+                        <p className="font-semibold text-foreground">Effective access summary</p>
+                        <p className="text-muted-foreground leading-relaxed">
+                          <span className="font-mono text-foreground">
                             {inviteEmail.trim() || "invitee@company.com"}
                           </span>{" "}
                           will be invited as{" "}
-                          <span className="font-medium text-slate-900">Pending acceptance</span> to{" "}
+                          <span className="font-medium text-foreground">Pending acceptance</span> to{" "}
                           {inviteOrgIds
                             .map((oid) => {
                               const o = orgMap.get(oid)
@@ -854,11 +854,11 @@ export default function TeamManagementPage() {
                       </div>
                     )}
                   </div>
-                  <DialogFooter className="bg-slate-50 p-4 border-t border-slate-100 flex flex-row justify-end gap-2 shrink-0">
+                  <DialogFooter className="bg-background p-4 border-t border-border flex flex-row justify-end gap-2 shrink-0">
                     <Button
                       variant="outline"
                       onClick={() => setIsInviteOpen(false)}
-                      className="rounded-lg text-xs font-medium h-9 px-4"
+                      className="rounded-lg font-medium h-control px-4"
                     >
                       Cancel
                     </Button>
@@ -869,7 +869,7 @@ export default function TeamManagementPage() {
                         !inviteEmail.trim() ||
                         !isAccessMapValid(inviteOrgIds, inviteOrgAccess)
                       }
-                      className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
+                      className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
                     >
                       {isSubmitting ? (
                         <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -884,7 +884,7 @@ export default function TeamManagementPage() {
           }
         />
 
-        <Card className="bg-white border border-slate-200/80 shadow-none overflow-hidden rounded-xl">
+        <Card className="bg-card border border-border/80 shadow-none overflow-hidden rounded-xl">
           <CardContent className="p-0">
             {teamLoadError ? (
               <div role="alert" className="space-y-3 p-5 text-sm">
@@ -895,14 +895,14 @@ export default function TeamManagementPage() {
               <TableSkeleton rows={4} cols={5} />
             ) : members.length === 0 ? (
               <div className="py-20 text-center space-y-3 px-4 max-w-sm mx-auto">
-                <div className="w-12 h-12 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center mx-auto text-slate-400">
+                <div className="w-12 h-12 rounded-xl bg-background border border-border/80 flex items-center justify-center mx-auto text-muted-foreground">
                   <Users className="w-5 h-5" strokeWidth={1.5} />
                 </div>
                 <div className="space-y-1">
-                  <h3 className="text-sm font-headline font-semibold text-slate-900">
+                  <h3 className="text-sm font-headline font-semibold text-foreground">
                     No team members invited
                   </h3>
-                  <p className="text-xs text-slate-500 leading-relaxed">
+                  <p className="text-xs text-muted-foreground leading-relaxed">
                     {orgs.length > 0
                       ? "Invite team members to collaborate across your organizations."
                       : "Register your own organization in Account Home to invite team members."}
@@ -915,20 +915,20 @@ export default function TeamManagementPage() {
                 <div className="hidden md:block">
                   <Table>
                     <TableHeader>
-                      <TableRow className="bg-slate-50/50 hover:bg-slate-50/50 border-b border-slate-200/80">
-                        <TableHead className="text-xs font-medium py-3 pl-6 text-slate-500">
+                      <TableRow className="bg-background/50 hover:bg-background/50 border-b border-border/80">
+                        <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
                           Team member
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-slate-500">
+                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                           Organizations
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-slate-500">
+                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                           Access
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-slate-500">
+                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                           Status
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
+                        <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
                           Actions
                         </TableHead>
                       </TableRow>
@@ -944,10 +944,10 @@ export default function TeamManagementPage() {
                         return (
                           <TableRow
                             key={member.id}
-                            className="border-b border-slate-100 last:border-0 hover:bg-slate-50/60 transition-colors"
+                            className="border-b border-border last:border-0 hover:bg-background/60 transition-colors"
                           >
                             <TableCell className="pl-6 py-3.5 align-top">
-                              <span className="text-xs font-mono text-slate-800">
+                              <span className="text-xs font-mono text-foreground">
                                 {member.email}
                               </span>
                             </TableCell>
@@ -955,14 +955,14 @@ export default function TeamManagementPage() {
                             <TableCell className="py-3.5 align-top">
                               <div className="flex flex-wrap gap-1.5">
                                 {assignedIds.length === 0 ? (
-                                  <span className="text-xs text-slate-400">None assigned</span>
+                                  <span className="text-xs text-muted-foreground">None assigned</span>
                                 ) : (
                                   assignedIds.map((oid) => (
                                     <span
                                       key={oid}
-                                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md"
+                                      className="inline-flex items-center gap-1 text-[11px] font-medium text-foreground bg-muted px-2 py-0.5 rounded-md"
                                     >
-                                      <Building2 className="w-3 h-3 text-slate-400" strokeWidth={1.5} />
+                                      <Building2 className="w-3 h-3 text-muted-foreground" strokeWidth={1.5} />
                                       {orgMap.get(oid)?.name || "Organization"}
                                     </span>
                                   ))
@@ -979,12 +979,12 @@ export default function TeamManagementPage() {
                               ) : (
                                 <div className="flex flex-wrap gap-1">
                                   {servicePerms.length === 0 ? (
-                                    <span className="text-[11px] text-slate-400">No permissions</span>
+                                    <span className="text-[11px] text-muted-foreground">No permissions</span>
                                   ) : (
                                     servicePerms.map((p) => (
                                       <span
                                         key={p}
-                                        className="text-[11px] font-mono text-slate-600 bg-slate-50 border border-slate-200/80 px-1.5 py-0.5 rounded"
+                                        className="text-[11px] font-mono text-muted-foreground bg-background border border-border/80 px-1.5 py-0.5 rounded"
                                       >
                                         {p}
                                       </span>
@@ -1006,7 +1006,7 @@ export default function TeamManagementPage() {
                                     size="icon"
                                     disabled={busyMemberId === member.id}
                                     onClick={() => void handleResendInvite(member)}
-                                    className="h-8 w-8 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+                                    className="h-control-sm w-8 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors"
                                     title="Resend invitation"
                                     aria-label={`Resend invitation to ${member.email}`}
                                   >
@@ -1038,7 +1038,7 @@ export default function TeamManagementPage() {
                                   variant="ghost"
                                   size="icon"
                                   onClick={() => handleOpenEdit(member)}
-                                  className="h-8 w-8 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+                                  className="h-control-sm w-8 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors"
                                   title="Edit organizations and access"
                                   aria-label={`Edit access for ${member.email}`}
                                 >
@@ -1048,7 +1048,7 @@ export default function TeamManagementPage() {
                                   variant="ghost"
                                   size="icon"
                                   onClick={() => setMemberToDelete(member)}
-                                  className="h-8 w-8 text-slate-400 hover:text-destructive hover:bg-rose-50 rounded-lg transition-colors"
+                                  className="h-control-sm w-8 text-muted-foreground hover:text-destructive hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
                                   title="Revoke access"
                                   aria-label={`Revoke access for ${member.email}`}
                                 >
@@ -1064,7 +1064,7 @@ export default function TeamManagementPage() {
                 </div>
 
                 {/* Mobile View */}
-                <div className="block md:hidden divide-y divide-slate-100">
+                <div className="block md:hidden divide-y divide-border">
                   {members.map((member) => {
                     const assignedIds = getMemberOrgIds(member)
                     const admin = isMemberAdmin(member)
@@ -1075,7 +1075,7 @@ export default function TeamManagementPage() {
                     return (
                       <div key={member.id} className="p-4 space-y-3">
                         <div className="flex items-start justify-between gap-3">
-                          <span className="text-xs font-mono text-slate-800 truncate">
+                          <span className="text-xs font-mono text-foreground truncate">
                             {member.email}
                           </span>
                           <StatusBadge status={member.status} />
@@ -1085,9 +1085,9 @@ export default function TeamManagementPage() {
                           {assignedIds.map((oid) => (
                             <span
                               key={oid}
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-foreground bg-muted px-2 py-0.5 rounded-md"
                             >
-                              <Building2 className="w-3 h-3 text-slate-400" strokeWidth={1.5} />
+                              <Building2 className="w-3 h-3 text-muted-foreground" strokeWidth={1.5} />
                               {orgMap.get(oid)?.name || "Organization"}
                             </span>
                           ))}
@@ -1104,7 +1104,7 @@ export default function TeamManagementPage() {
                               {servicePerms.map((p) => (
                                 <span
                                   key={p}
-                                  className="text-[10px] font-mono text-slate-600 bg-slate-50 border border-slate-200/80 px-1.5 py-0.5 rounded"
+                                  className="text-[10px] font-mono text-muted-foreground bg-background border border-border/80 px-1.5 py-0.5 rounded"
                                 >
                                   {p}
                                 </span>
@@ -1121,7 +1121,7 @@ export default function TeamManagementPage() {
                               disabled={busyMemberId === member.id}
                               aria-label={`Resend invitation to ${member.email}`}
                               onClick={() => void handleResendInvite(member)}
-                              className="h-8 w-8 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
+                              className="h-control-sm w-8 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg"
                             >
                               {busyMemberId === member.id ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
@@ -1147,7 +1147,7 @@ export default function TeamManagementPage() {
                             size="icon"
                             aria-label={`Edit access for ${member.email}`}
                             onClick={() => handleOpenEdit(member)}
-                            className="h-8 w-8 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
+                            className="h-control-sm w-8 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg"
                           >
                             <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
                           </Button>
@@ -1156,7 +1156,7 @@ export default function TeamManagementPage() {
                             size="icon"
                             aria-label={`Revoke access for ${member.email}`}
                             onClick={() => setMemberToDelete(member)}
-                            className="h-8 w-8 text-slate-400 hover:text-destructive hover:bg-rose-50 rounded-lg"
+                            className="h-control-sm w-8 text-muted-foreground hover:text-destructive hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
                           >
                             <Trash2 className="w-4 h-4" strokeWidth={1.5} />
                           </Button>
@@ -1172,14 +1172,14 @@ export default function TeamManagementPage() {
 
         {/* Edit access dialog */}
         <Dialog open={!!memberToEdit} onOpenChange={(open) => !open && setMemberToEdit(null)}>
-          <DialogContent className="sm:max-w-2xl rounded-xl border border-slate-200 p-0 overflow-hidden bg-white flex flex-col max-h-[90dvh]">
-            <DialogHeader className="p-5 sm:p-6 pb-3 shrink-0 border-b border-slate-100">
-              <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+          <DialogContent className="sm:max-w-2xl rounded-xl border border-border p-0 overflow-hidden bg-card flex flex-col max-h-[90dvh]">
+            <DialogHeader className="p-5 sm:p-6 pb-3 shrink-0 border-b border-border">
+              <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Edit Member Access
               </DialogTitle>
-              <DialogDescription className="text-slate-500 text-xs">
+              <DialogDescription className="text-muted-foreground text-xs">
                 Update organization allocations and per-organization permissions for{" "}
-                <span className="font-mono text-slate-800">{memberToEdit?.email}</span>.
+                <span className="font-mono text-foreground">{memberToEdit?.email}</span>.
               </DialogDescription>
             </DialogHeader>
             <div className="p-5 sm:p-6 flex-1 min-h-0 overflow-y-auto">
@@ -1191,18 +1191,18 @@ export default function TeamManagementPage() {
                 "edit"
               )}
             </div>
-            <DialogFooter className="bg-slate-50 p-4 border-t border-slate-100 flex flex-row justify-end gap-2 shrink-0">
+            <DialogFooter className="bg-background p-4 border-t border-border flex flex-row justify-end gap-2 shrink-0">
               <Button
                 variant="outline"
                 onClick={() => setMemberToEdit(null)}
-                className="rounded-lg text-xs font-medium h-9 px-4"
+                className="rounded-lg font-medium h-control px-4"
               >
                 Cancel
               </Button>
               <Button
                 onClick={() => void handleSaveEdit()}
                 disabled={isSubmitting || !isAccessMapValid(editOrgIds, editOrgAccess)}
-                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
+                className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
               >
                 {isSubmitting ? (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -1219,25 +1219,25 @@ export default function TeamManagementPage() {
           open={!!memberToDelete}
           onOpenChange={(open) => !open && setMemberToDelete(null)}
         >
-          <AlertDialogContent className="bg-white border border-slate-200 rounded-xl p-6 max-w-md">
+          <AlertDialogContent className="bg-card border border-border rounded-xl p-6 max-w-md">
             <AlertDialogHeader className="space-y-2 text-left">
-              <AlertDialogTitle className="font-headline font-semibold text-base text-slate-900">
+              <AlertDialogTitle className="font-headline font-semibold text-base text-foreground">
                 Revoke team member access
               </AlertDialogTitle>
-              <AlertDialogDescription className="text-slate-500 text-xs leading-relaxed">
+              <AlertDialogDescription className="text-muted-foreground text-xs leading-relaxed">
                 Revoke administrative access for{" "}
-                <span className="font-mono text-slate-800">{memberToDelete?.email}</span> across all
+                <span className="font-mono text-foreground">{memberToDelete?.email}</span> across all
                 assigned organizations? They will immediately lose access.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="gap-2 pt-4">
-              <AlertDialogCancel className="h-9 px-4 text-xs font-medium rounded-lg">
+              <AlertDialogCancel className="h-control px-4 font-medium rounded-lg">
                 Cancel
               </AlertDialogCancel>
               <AlertDialogAction
                 disabled={Boolean(memberToDelete && busyMemberId === memberToDelete.id)}
                 onClick={() => memberToDelete && void handleDeleteMember(memberToDelete)}
-                className="h-9 px-4 text-xs font-medium bg-destructive hover:bg-destructive/90 text-white rounded-lg"
+                className="h-control px-4 font-medium bg-destructive hover:bg-destructive/90 text-white rounded-lg"
               >
                 Revoke access
               </AlertDialogAction>

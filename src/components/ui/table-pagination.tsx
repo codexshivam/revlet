@@ -39,17 +39,17 @@ export function TablePagination({
   const endItem = Math.min(totalItems, safePage * pageSize)
 
   return (
-    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 bg-slate-50/40">
-      <div className="text-[12px] text-slate-500 font-medium">
-        Showing <span className="font-semibold text-slate-800">{startItem}</span>–
-        <span className="font-semibold text-slate-800">{endItem}</span> of{" "}
-        <span className="font-semibold text-slate-800">{totalItems}</span> {itemLabel}
+    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-border bg-background/40">
+      <div className="text-[12px] text-muted-foreground font-medium">
+        Showing <span className="font-semibold text-foreground">{startItem}</span>–
+        <span className="font-semibold text-foreground">{endItem}</span> of{" "}
+        <span className="font-semibold text-foreground">{totalItems}</span> {itemLabel}
       </div>
 
       <div className="flex items-center gap-3 flex-wrap justify-center">
         {onPageSizeChange && (
           <div className="flex items-center gap-1.5">
-            <span className="text-[11px] text-slate-500 font-medium">Rows</span>
+            <span className="text-[11px] text-muted-foreground font-medium">Rows</span>
             <Select
               value={String(pageSize)}
               onValueChange={(val) => {
@@ -57,7 +57,7 @@ export function TablePagination({
                 onPageChange(1)
               }}
             >
-              <SelectTrigger className="h-7 w-[66px] text-xs bg-white border-slate-200">
+              <SelectTrigger className="h-7 w-[66px] text-xs bg-card border-border">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -78,12 +78,12 @@ export function TablePagination({
             size="sm"
             onClick={() => onPageChange(safePage - 1)}
             disabled={safePage <= 1}
-            className="h-7 px-2 text-xs border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            className="h-7 px-2 text-xs border-border bg-card text-foreground hover:bg-background"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
             <span className="hidden sm:inline ml-0.5">Prev</span>
           </Button>
-          <span className="text-xs font-medium text-slate-600 px-1.5 tabular-nums">
+          <span className="text-xs font-medium text-muted-foreground px-1.5 tabular-nums">
             Page {safePage} of {totalPages}
           </span>
           <Button
@@ -92,7 +92,7 @@ export function TablePagination({
             size="sm"
             onClick={() => onPageChange(safePage + 1)}
             disabled={safePage >= totalPages}
-            className="h-7 px-2 text-xs border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            className="h-7 px-2 text-xs border-border bg-card text-foreground hover:bg-background"
           >
             <span className="hidden sm:inline mr-0.5">Next</span>
             <ChevronRight className="w-3.5 h-3.5" />

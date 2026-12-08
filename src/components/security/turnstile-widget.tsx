@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { useTheme } from "@/components/theme/theme-provider";
 
 declare global {
   interface Window {
@@ -68,6 +69,7 @@ interface TurnstileWidgetProps {
 }
 
 export function TurnstileWidget({ action, resetKey = 0, onToken }: TurnstileWidgetProps) {
+  const { ready, resolvedTheme } = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
   const onTokenRef = useRef(onToken);
@@ -77,9 +79,10 @@ export function TurnstileWidget({ action, resetKey = 0, onToken }: TurnstileWidg
   const sitekey = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "").trim();
 
   useEffect(() => {
-    if (!sitekey) return;
+    if (!sitekey || !ready) return;
     let cancelled = false;
     setLoadFailed(false);
+    onTokenRef.current(null);
 
     loadTurnstileScript().then((loaded) => {
       if (cancelled) return;
@@ -97,7 +100,7 @@ export function TurnstileWidget({ action, resetKey = 0, onToken }: TurnstileWidg
       widgetIdRef.current = window.turnstile.render(containerRef.current, {
         sitekey,
         action,
-        theme: "light",
+        theme: resolvedTheme,
         size: "flexible",
         callback: (token) => onTokenRef.current(token),
         "expired-callback": () => onTokenRef.current(null),
@@ -114,7 +117,7 @@ export function TurnstileWidget({ action, resetKey = 0, onToken }: TurnstileWidg
         widgetIdRef.current = null;
       }
     };
-  }, [sitekey, action]);
+  }, [sitekey, action, ready, resolvedTheme]);
 
   useEffect(() => {
     if (resetKey > 0 && widgetIdRef.current && window.turnstile) {
@@ -127,7 +130,7 @@ export function TurnstileWidget({ action, resetKey = 0, onToken }: TurnstileWidg
 
   if (!sitekey) {
     return (
-      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+      <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
         Security verification is not configured for this environment.
       </div>
     );
@@ -135,7 +138,7 @@ export function TurnstileWidget({ action, resetKey = 0, onToken }: TurnstileWidg
 
   if (loadFailed) {
     return (
-      <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+      <div className="rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
         Could not load security verification. Disable content blockers or refresh the page to continue.
       </div>
     );

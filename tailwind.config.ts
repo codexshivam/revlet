@@ -12,9 +12,15 @@ export default {
       fontFamily: {
         sans: ['var(--font-inter)', 'Inter', 'sans-serif'],
         body: ['var(--font-inter)', 'Inter', 'sans-serif'],
-        headline: ['var(--font-space-grotesk)', 'var(--font-inter)', 'Inter', 'sans-serif'],
+        headline: ['var(--font-inter)', 'Inter', 'sans-serif'],
         mono: ['var(--font-inter)', 'Inter', 'sans-serif'],
         code: ['var(--font-inter)', 'Inter', 'sans-serif'],
+      },
+      spacing: {
+        'control-sm': '2rem',
+        control: '2.5rem',
+        'control-lg': '3rem',
+        'workspace-header': '3.5rem',
       },
       colors: {
         background: 'hsl(var(--background))',
@@ -75,6 +81,8 @@ export default {
         lg: '0.5rem',
         xl: '0.75rem',
         full: '9999px',
+        control: 'var(--radius)',
+        panel: 'calc(var(--radius) + 0.25rem)',
       },
       keyframes: {
         'accordion-down': {

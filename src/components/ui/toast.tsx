@@ -29,7 +29,7 @@ const toastVariants = cva(
   {
     variants: {
       variant: {
-        default: "border-slate-800 bg-slate-900 text-slate-50",
+        default: "border-border bg-popover text-popover-foreground",
         destructive:
           "destructive group border-red-800 bg-red-700 text-white",
       },
@@ -78,7 +78,7 @@ const ToastClose = React.forwardRef<
     ref={ref}
     aria-label="Close notification"
     className={cn(
-      "absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-all duration-150 hover:text-white hover:bg-white/10 active:scale-95 focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-slate-500 group-[.destructive]:text-red-200 group-[.destructive]:hover:text-white group-[.destructive]:hover:bg-white/10",
+      "absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-all duration-150 hover:text-foreground hover:bg-muted active:scale-95 focus:opacity-100 focus:outline-none focus:ring-1 focus:ring-ring group-[.destructive]:text-red-200 group-[.destructive]:hover:text-white group-[.destructive]:hover:bg-white/10",
       className
     )}
     toast-close=""
@@ -95,7 +95,7 @@ const ToastTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Title
     ref={ref}
-    className={cn("text-sm font-semibold leading-snug text-white", className)}
+    className={cn("text-sm font-semibold leading-snug", className)}
     {...props}
   />
 ))
@@ -107,7 +107,7 @@ const ToastDescription = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <ToastPrimitives.Description
     ref={ref}
-    className={cn("text-xs text-slate-300 group-[.destructive]:text-red-100 leading-snug", className)}
+    className={cn("text-xs text-muted-foreground group-[.destructive]:text-red-100 leading-snug", className)}
     {...props}
   />
 ))

@@ -456,8 +456,8 @@ export default function AccountHomePage() {
     return (
       <DashboardShell>
         <div className="flex flex-col items-center justify-center h-96 gap-3">
-          <Loader2 className="w-6 h-6 animate-spin text-slate-400" strokeWidth={1.5} />
-          <p className="text-xs text-slate-500">Initializing session</p>
+          <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" strokeWidth={1.5} />
+          <p className="text-xs text-muted-foreground">Initializing session</p>
         </div>
       </DashboardShell>
     )
@@ -465,7 +465,7 @@ export default function AccountHomePage() {
 
   return (
     <DashboardShell>
-      <div className="space-y-6 animate-in fade-in duration-300">
+      <div className="min-w-0 w-full space-y-6">
         {/* Header */}
         <PageHeader
           title={localDisplayName}
@@ -477,18 +477,18 @@ export default function AccountHomePage() {
                     variant="outline"
                     size="icon"
                     aria-label="Account actions"
-                    className="h-9 w-9 bg-white border-slate-200 hover:bg-slate-50 rounded-lg"
+                    className="h-control w-9 bg-card border-border hover:bg-background rounded-lg"
                   >
-                    <MoreVertical className="w-4 h-4 text-slate-600" strokeWidth={1.5} />
+                    <MoreVertical className="w-4 h-4 text-muted-foreground" strokeWidth={1.5} />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
                   align="end"
-                  className="w-52 bg-white border border-slate-200 shadow-md rounded-xl p-1"
+                  className="w-52 bg-card border border-border shadow-md rounded-xl p-1"
                 >
                   <DropdownMenuItem
                     onSelect={() => setIsEditNameOpen(true)}
-                    className="group gap-2 py-2 text-xs cursor-pointer rounded-lg focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-400 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                    className="group gap-2 py-2 text-xs cursor-pointer rounded-lg focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
                   >
                     <Edit2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                     <span>Update Account Name</span>
@@ -496,7 +496,7 @@ export default function AccountHomePage() {
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onClick={() => setIsSignOutOpen(true)}
-                    className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white cursor-pointer rounded-lg"
+                    className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground cursor-pointer rounded-lg"
                   >
                     <LogOut className="w-3.5 h-3.5" strokeWidth={1.5} />
                     <span>Sign Out</span>
@@ -506,7 +506,7 @@ export default function AccountHomePage() {
 
               <Button
                 onClick={handleOpenCreate}
-                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs transition-colors shadow-none"
+                className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg transition-colors shadow-none"
               >
                 <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
                 Register Organization
@@ -519,20 +519,20 @@ export default function AccountHomePage() {
         <SetupChecklist />
 
         {/* Organizations container */}
-        <Card className="bg-white border border-slate-200/80 shadow-none overflow-hidden rounded-xl">
+        <Card className="bg-card border border-border/80 shadow-none overflow-hidden rounded-xl">
           <CardContent className="p-0">
             {isLoadingOrgs ? (
               <TableSkeleton />
             ) : orgs.length === 0 ? (
               <div className="py-20 text-center space-y-3 px-4 max-w-sm mx-auto">
-                <div className="w-12 h-12 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center mx-auto text-slate-400">
+                <div className="w-12 h-12 rounded-xl bg-background border border-border/80 flex items-center justify-center mx-auto text-muted-foreground">
                   <Building2 className="w-5 h-5" strokeWidth={1.5} />
                 </div>
                 <div className="space-y-1">
-                  <h3 className="text-sm font-headline font-semibold text-slate-900">
+                  <h3 className="text-sm font-headline font-semibold text-foreground">
                     No Organizations Registered
                   </h3>
-                  <p className="text-xs text-slate-500 leading-relaxed">
+                  <p className="text-xs text-muted-foreground leading-relaxed">
                     Register your organization to manage domain routing, email accounts, and workspaces.
                   </p>
                 </div>
@@ -540,7 +540,7 @@ export default function AccountHomePage() {
                   <Button
                     size="sm"
                     onClick={handleOpenCreate}
-                    className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
+                    className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
                   >
                     <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
                     Register Organization
@@ -553,17 +553,17 @@ export default function AccountHomePage() {
                 <div className="hidden md:block">
                   <Table>
                     <TableHeader>
-                      <TableRow className="bg-slate-50/50 hover:bg-slate-50/50 border-b border-slate-200/80">
-                        <TableHead className="text-xs font-medium py-3 pl-6 text-slate-500">
+                      <TableRow className="bg-background/50 hover:bg-background/50 border-b border-border/80">
+                        <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
                           Organization
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-slate-500">
+                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                           Managed Domain
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-slate-500">
+                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                           Activated Services
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
+                        <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
                           Actions
                         </TableHead>
                       </TableRow>
@@ -572,23 +572,23 @@ export default function AccountHomePage() {
                       {orgs.map((org) => (
                         <TableRow
                           key={org.id}
-                          className="group border-b border-slate-100 last:border-0 hover:bg-slate-50/60 transition-colors"
+                          className="group border-b border-border last:border-0 hover:bg-background/60 transition-colors"
                         >
                           <TableCell className="pl-6 py-4">
                             <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-lg border border-slate-200/80 bg-slate-50 flex items-center justify-center text-slate-500 group-hover:text-black transition-colors shrink-0">
-                                <Building2 className="w-4 h-4 group-hover:text-black transition-colors" strokeWidth={1.5} />
+                              <div className="w-8 h-8 rounded-lg border border-border/80 bg-background flex items-center justify-center text-muted-foreground group-hover:text-foreground transition-colors shrink-0">
+                                <Building2 className="w-4 h-4 group-hover:text-foreground transition-colors" strokeWidth={1.5} />
                               </div>
                               <div className="flex flex-col">
-                                <span className="text-xs font-medium text-slate-900">
+                                <span className="text-xs font-medium text-foreground">
                                   {org.name}
                                 </span>
                                 <div className="flex items-center gap-2 pt-0.5">
-                                  <span className="font-mono text-[11px] text-slate-400">
+                                  <span className="font-mono text-[11px] text-muted-foreground">
                                     {org.code}
                                   </span>
                                   {org.ownerId !== user?.uid && (
-                                    <span className="text-[11px] text-slate-500">
+                                    <span className="text-[11px] text-muted-foreground">
                                       Managed by {org.ownerName || org.contactName || "Organization Owner"}
                                     </span>
                                   )}
@@ -599,8 +599,8 @@ export default function AccountHomePage() {
 
                           <TableCell className="py-4">
                             <div className="flex items-center gap-2">
-                              <Globe className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} />
-                              <span className="text-xs font-mono text-slate-700">
+                              <Globe className="w-3.5 h-3.5 text-muted-foreground" strokeWidth={1.5} />
+                              <span className="text-xs font-mono text-foreground">
                                 {org.domain}
                               </span>
                             </div>
@@ -616,14 +616,14 @@ export default function AccountHomePage() {
                                   {services.map((svc) => (
                                     <span
                                       key={svc}
-                                      className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200/80"
+                                      className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-muted text-foreground border border-border/80"
                                     >
                                       {svc}
                                     </span>
                                   ))}
                                 </div>
                               ) : (
-                                <span className="text-xs font-mono text-slate-400">—</span>
+                                <span className="text-xs font-mono text-muted-foreground">—</span>
                               )
                             })()}
                           </TableCell>
@@ -633,21 +633,21 @@ export default function AccountHomePage() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                className="h-8 px-3 text-xs font-medium border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg transition-colors"
+                                className="h-control-sm px-3 font-medium border-border hover:bg-background text-foreground rounded-lg transition-colors"
                                 onClick={() => handleOpenEdit(org)}
                               >
                                 Manage
                               </Button>
                             ) : (
                               <div className="inline-flex items-center gap-2">
-                                <span className="text-xs font-mono text-slate-400">
+                                <span className="text-xs font-mono text-muted-foreground">
                                   Member
                                 </span>
                                 <Button
                                   size="sm"
                                   variant="ghost"
                                   disabled={leavingOrgId === org.id}
-                                  className="h-7 px-2 text-xs text-slate-500 hover:text-destructive hover:bg-rose-50 rounded-md"
+                                  className="h-7 px-2 text-muted-foreground hover:text-destructive hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-md"
                                   onClick={() => void handleLeaveOrg(org)}
                                 >
                                   {leavingOrgId === org.id ? (
@@ -666,19 +666,19 @@ export default function AccountHomePage() {
                 </div>
 
                 {/* Mobile view */}
-                <div className="block md:hidden divide-y divide-slate-100">
+                <div className="block md:hidden divide-y divide-border">
                   {orgs.map((org) => (
                     <div key={org.id} className="p-4 space-y-3">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-lg border border-slate-200/80 bg-slate-50 flex items-center justify-center text-slate-500 shrink-0">
+                          <div className="w-8 h-8 rounded-lg border border-border/80 bg-background flex items-center justify-center text-muted-foreground shrink-0">
                             <Building2 className="w-4 h-4" strokeWidth={1.5} />
                           </div>
                           <div>
-                            <div className="text-xs font-medium text-slate-900">{org.name}</div>
-                            <span className="font-mono text-[11px] text-slate-400">{org.code}</span>
+                            <div className="text-xs font-medium text-foreground">{org.name}</div>
+                            <span className="font-mono text-[11px] text-muted-foreground">{org.code}</span>
                             {org.ownerId !== user?.uid && (
-                              <div className="text-[11px] text-slate-500 mt-0.5">
+                              <div className="text-[11px] text-muted-foreground mt-0.5">
                                 Managed by {org.ownerName || org.contactName || "Organization Owner"}
                               </div>
                             )}
@@ -690,19 +690,19 @@ export default function AccountHomePage() {
                             variant="ghost"
                             size="icon"
                             aria-label={`Organization settings for ${org.name || org.domain}`}
-                            className="h-8 w-8 text-slate-500 hover:text-slate-900 rounded-lg"
+                            className="h-control-sm w-8 text-muted-foreground hover:text-foreground rounded-lg"
                             onClick={() => handleOpenEdit(org)}
                           >
                             <Settings className="w-4 h-4" strokeWidth={1.5} />
                           </Button>
                         ) : (
                           <div className="inline-flex items-center gap-1.5">
-                            <span className="text-xs font-mono text-slate-400">Member</span>
+                            <span className="text-xs font-mono text-muted-foreground">Member</span>
                             <Button
                               size="sm"
                               variant="ghost"
                               disabled={leavingOrgId === org.id}
-                              className="h-7 px-2 text-xs text-slate-500 hover:text-destructive hover:bg-rose-50 rounded-md"
+                              className="h-7 px-2 text-muted-foreground hover:text-destructive hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-md"
                               onClick={() => void handleLeaveOrg(org)}
                             >
                               {leavingOrgId === org.id ? (
@@ -715,9 +715,9 @@ export default function AccountHomePage() {
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between text-xs font-mono text-slate-600 bg-slate-50 p-2.5 rounded-lg">
+                      <div className="flex items-center justify-between text-xs font-mono text-muted-foreground bg-background p-2.5 rounded-lg">
                         <span className="flex items-center gap-2">
-                          <Globe className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} />
+                          <Globe className="w-3.5 h-3.5 text-muted-foreground" strokeWidth={1.5} />
                           {org.domain}
                         </span>
                       </div>
@@ -728,11 +728,11 @@ export default function AccountHomePage() {
                         if (org.mailServiceActive) services.push("Email Service")
                         if (services.length === 0) return null
                         return (
-                          <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 p-2.5 rounded-lg">
+                          <div className="flex flex-wrap items-center gap-1.5 bg-background p-2.5 rounded-lg">
                             {services.map((svc) => (
                               <span
                                 key={svc}
-                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-white border border-slate-200 text-slate-700"
+                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-card border border-border text-foreground"
                               >
                                 {svc}
                               </span>
@@ -752,15 +752,15 @@ export default function AccountHomePage() {
         <div className="dialogs-portal">
           {/* Edit account name dialog */}
           <Dialog open={isEditNameOpen} onOpenChange={setIsEditNameOpen}>
-            <DialogContent className="max-w-md bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
-              <DialogHeader className="border-b border-slate-100 p-6">
-                <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+            <DialogContent className="max-w-md bg-card p-0 overflow-hidden rounded-xl border border-border">
+              <DialogHeader className="border-b border-border p-6">
+                <DialogTitle className="font-headline font-semibold text-base text-foreground">
                   Update Account Name
                 </DialogTitle>
               </DialogHeader>
               <div className="p-6 space-y-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="acc-name" className="text-xs font-medium text-slate-700">
+                  <Label htmlFor="acc-name" className="text-xs font-medium text-foreground">
                     Display Name
                   </Label>
                   <Input
@@ -768,22 +768,22 @@ export default function AccountHomePage() {
                     value={accountName}
                     onChange={(e) => setAccountName(e.target.value)}
                     placeholder="Alex Morgan"
-                    className="h-9 border-slate-200 bg-white rounded-lg text-xs"
+                    className="h-control border-border bg-card rounded-lg"
                   />
                 </div>
               </div>
-              <DialogFooter className="bg-slate-50 p-4 border-t border-slate-100 flex justify-end gap-2">
+              <DialogFooter className="bg-background p-4 border-t border-border flex justify-end gap-2">
                 <Button
                   variant="outline"
                   onClick={() => setIsEditNameOpen(false)}
-                  className="rounded-lg text-xs font-medium h-9 px-4"
+                  className="rounded-lg font-medium h-control px-4"
                 >
                   Cancel
                 </Button>
                 <Button
                   onClick={handleUpdateAccountName}
                   disabled={isUpdatingAccount || !accountName.trim()}
-                  className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
+                  className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
                 >
                   {isUpdatingAccount ? (
                     <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
@@ -797,9 +797,9 @@ export default function AccountHomePage() {
 
           {/* Register / edit organization dialog */}
           <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-            <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
-              <DialogHeader className="border-b border-slate-100 p-6 shrink-0">
-                <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+            <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col bg-card p-0 overflow-hidden rounded-xl border border-border">
+              <DialogHeader className="border-b border-border p-6 shrink-0">
+                <DialogTitle className="font-headline font-semibold text-base text-foreground">
                   {editingOrg ? "Edit Organization Details" : "Register Organization"}
                 </DialogTitle>
               </DialogHeader>
@@ -808,7 +808,7 @@ export default function AccountHomePage() {
                 <div className="p-6 space-y-6">
                   {/* Organization core */}
                   <div className="space-y-4">
-                    <div className="text-xs font-medium text-slate-700">
+                    <div className="text-xs font-medium text-foreground">
                       Organization Details
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -816,7 +816,7 @@ export default function AccountHomePage() {
                         <Label
                           htmlFor="org-name"
                           className={cn(
-                            "text-xs font-medium text-slate-700",
+                            "text-xs font-medium text-foreground",
                             errors.name && "text-destructive"
                           )}
                         >
@@ -828,7 +828,7 @@ export default function AccountHomePage() {
                           value={formData.name}
                           onChange={(e) => handleInputChange("name", e.target.value)}
                           className={cn(
-                            "h-9 border-slate-200 bg-white rounded-lg text-xs",
+                            "h-9 border-border bg-card rounded-lg text-xs",
                             errors.name && "border-destructive focus-visible:ring-destructive/20"
                           )}
                         />
@@ -841,11 +841,11 @@ export default function AccountHomePage() {
                         <Label
                           htmlFor="org-domain"
                           className={cn(
-                            "text-xs font-medium text-slate-700",
+                            "text-xs font-medium text-foreground",
                             errors.domain && "text-destructive"
                           )}
                         >
-                          Managed Domain * {editingOrg && <span className="text-slate-400 font-normal">(immutable)</span>}
+                          Managed Domain * {editingOrg && <span className="text-muted-foreground font-normal">(immutable)</span>}
                         </Label>
                         <Input
                           id="org-domain"
@@ -854,16 +854,16 @@ export default function AccountHomePage() {
                           onChange={(e) => handleInputChange("domain", e.target.value)}
                           disabled={!!editingOrg}
                           className={cn(
-                            "h-9 font-mono border-slate-200 bg-white rounded-lg text-xs",
+                            "h-9 font-mono border-border bg-card rounded-lg text-xs",
                             errors.domain && "border-destructive focus-visible:ring-destructive/20",
-                            !!editingOrg && "bg-slate-50 text-slate-400 cursor-not-allowed"
+                            !!editingOrg && "bg-background text-muted-foreground cursor-not-allowed"
                           )}
                         />
                         {errors.domain && (
                           <span className="text-[11px] text-destructive block">{errors.domain}</span>
                         )}
                         {!editingOrg && (
-                          <span className="text-[11px] text-amber-700 font-medium block">
+                          <span className="text-[11px] text-amber-700 dark:text-amber-300 font-medium block">
                             This domain name cannot be changed later after registration.
                           </span>
                         )}
@@ -875,7 +875,7 @@ export default function AccountHomePage() {
                         <Label
                           htmlFor="org-email"
                           className={cn(
-                            "text-xs font-medium text-slate-700",
+                            "text-xs font-medium text-foreground",
                             errors.currentEmail && "text-destructive"
                           )}
                         >
@@ -888,7 +888,7 @@ export default function AccountHomePage() {
                           value={formData.currentEmail}
                           onChange={(e) => handleInputChange("currentEmail", e.target.value)}
                           className={cn(
-                            "h-9 border-slate-200 bg-white rounded-lg text-xs",
+                            "h-9 border-border bg-card rounded-lg text-xs",
                             errors.currentEmail && "border-destructive focus-visible:ring-destructive/20"
                           )}
                         />
@@ -898,7 +898,7 @@ export default function AccountHomePage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label htmlFor="org-address" className="text-xs font-medium text-slate-700">
+                        <Label htmlFor="org-address" className="text-xs font-medium text-foreground">
                           Physical Address
                         </Label>
                         <Input
@@ -906,7 +906,7 @@ export default function AccountHomePage() {
                           placeholder="Street, City, Country"
                           value={formData.address}
                           onChange={(e) => handleInputChange("address", e.target.value)}
-                          className="h-9 border-slate-200 bg-white rounded-lg text-xs"
+                          className="h-control border-border bg-card rounded-lg"
                         />
                       </div>
                     </div>
@@ -916,12 +916,12 @@ export default function AccountHomePage() {
 
                   {/* Representative contact */}
                   <div className="space-y-4">
-                    <div className="text-xs font-medium text-slate-700">
+                    <div className="text-xs font-medium text-foreground">
                       Authorized Representative
                     </div>
 
                     <div className="space-y-1.5">
-                      <Label htmlFor="org-desc" className="text-xs font-medium text-slate-700">
+                      <Label htmlFor="org-desc" className="text-xs font-medium text-foreground">
                         Description (Optional)
                       </Label>
                       <Textarea
@@ -929,7 +929,7 @@ export default function AccountHomePage() {
                         placeholder="Brief description of the organization..."
                         value={formData.description}
                         onChange={(e) => handleInputChange("description", e.target.value)}
-                        className="min-h-[72px] border-slate-200 bg-white rounded-lg text-xs"
+                        className="min-h-[72px] border-border bg-card rounded-lg"
                       />
                     </div>
 
@@ -937,7 +937,7 @@ export default function AccountHomePage() {
                       <Label
                         htmlFor="contact-name"
                         className={cn(
-                          "text-xs font-medium text-slate-700",
+                          "text-xs font-medium text-foreground",
                           errors.contactName && "text-destructive"
                         )}
                       >
@@ -949,7 +949,7 @@ export default function AccountHomePage() {
                         value={formData.contactName}
                         onChange={(e) => handleInputChange("contactName", e.target.value)}
                         className={cn(
-                          "h-9 border-slate-200 bg-white rounded-lg text-xs",
+                          "h-9 border-border bg-card rounded-lg text-xs",
                           errors.contactName && "border-destructive focus-visible:ring-destructive/20"
                         )}
                       />
@@ -963,7 +963,7 @@ export default function AccountHomePage() {
                         <Label
                           htmlFor="contact-phone"
                           className={cn(
-                            "text-xs font-medium text-slate-700",
+                            "text-xs font-medium text-foreground",
                             errors.contactPhone && "text-destructive"
                           )}
                         >
@@ -975,7 +975,7 @@ export default function AccountHomePage() {
                           value={formData.contactPhone}
                           onChange={(e) => handleInputChange("contactPhone", e.target.value)}
                           className={cn(
-                            "h-9 border-slate-200 bg-white rounded-lg text-xs",
+                            "h-9 border-border bg-card rounded-lg text-xs",
                             errors.contactPhone && "border-destructive focus-visible:ring-destructive/20"
                           )}
                         />
@@ -988,7 +988,7 @@ export default function AccountHomePage() {
                         <Label
                           htmlFor="contact-email"
                           className={cn(
-                            "text-xs font-medium text-slate-700",
+                            "text-xs font-medium text-foreground",
                             errors.contactEmail && "text-destructive"
                           )}
                         >
@@ -1001,7 +1001,7 @@ export default function AccountHomePage() {
                           value={formData.contactEmail}
                           onChange={(e) => handleInputChange("contactEmail", e.target.value)}
                           className={cn(
-                            "h-9 border-slate-200 bg-white rounded-lg text-xs",
+                            "h-9 border-border bg-card rounded-lg text-xs",
                             errors.contactEmail && "border-destructive focus-visible:ring-destructive/20"
                           )}
                         />
@@ -1016,14 +1016,14 @@ export default function AccountHomePage() {
                   {editingOrg && (
                     <div className="space-y-3 pt-2">
                       <Separator />
-                      <div className="p-4 bg-rose-50/50 border border-rose-200/80 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="p-4 bg-rose-50/50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="space-y-0.5">
-                          <p className="text-xs font-medium text-rose-900">Delete Organization</p>
+                          <p className="text-xs font-medium text-rose-900 dark:text-rose-300">Delete Organization</p>
                         </div>
                         <Button
                           variant="destructive"
                           size="sm"
-                          className="h-8 px-3 text-xs font-medium rounded-lg shrink-0"
+                          className="h-control-sm px-3 font-medium rounded-lg shrink-0"
                           onClick={() => {
                             setIsDialogOpen(false)
                             setIsDeleteDialogOpen(true)
@@ -1038,18 +1038,18 @@ export default function AccountHomePage() {
                 </div>
               </div>
 
-              <DialogFooter className="bg-slate-50 p-4 border-t border-slate-100 flex justify-end gap-2 shrink-0">
+              <DialogFooter className="bg-background p-4 border-t border-border flex justify-end gap-2 shrink-0">
                 <Button
                   variant="outline"
                   onClick={() => setIsDialogOpen(false)}
-                  className="rounded-lg text-xs font-medium h-9 px-4"
+                  className="rounded-lg font-medium h-control px-4"
                 >
                   Cancel
                 </Button>
                 <Button
                   onClick={handleSaveOrg}
                   disabled={isSubmitting}
-                  className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-5 rounded-lg text-xs"
+                  className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-5 rounded-lg"
                 >
                   {isSubmitting ? (
                     <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} />
@@ -1065,26 +1065,26 @@ export default function AccountHomePage() {
 
           {/* Sign out confirmation dialog */}
           <AlertDialog open={isSignOutOpen} onOpenChange={setIsSignOutOpen}>
-            <AlertDialogContent className="bg-white border-slate-200 rounded-xl max-w-md">
+            <AlertDialogContent className="bg-card border-border rounded-xl max-w-md">
               <AlertDialogHeader>
-                <AlertDialogTitle className="font-headline font-semibold text-base text-slate-900">
+                <AlertDialogTitle className="font-headline font-semibold text-base text-foreground">
                   Sign Out
                 </AlertDialogTitle>
-                <AlertDialogDescription className="text-xs text-slate-500 leading-relaxed">
+                <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
                   Are you sure you want to sign out? You will need to log back in to access your organizations and services.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter className="gap-2 pt-2">
                 <AlertDialogCancel
                   disabled={isLoggingOut}
-                  className="h-9 text-xs font-medium rounded-lg"
+                  className="h-control font-medium rounded-lg"
                 >
                   Cancel
                 </AlertDialogCancel>
                 <AlertDialogAction
                   onClick={handleLogout}
                   disabled={isLoggingOut}
-                  className="h-9 text-xs font-medium bg-destructive hover:bg-destructive/90 text-white rounded-lg"
+                  className="h-control font-medium bg-destructive hover:bg-destructive/90 text-white rounded-lg"
                 >
                   {isLoggingOut && (
                     <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -1109,25 +1109,25 @@ export default function AccountHomePage() {
               }
             }}
           >
-            <AlertDialogContent className="max-w-md bg-white border border-slate-200 rounded-xl">
+            <AlertDialogContent className="max-w-md bg-card border border-border rounded-xl">
               <AlertDialogHeader>
-                <AlertDialogTitle className="font-headline font-semibold text-base text-slate-900">
+                <AlertDialogTitle className="font-headline font-semibold text-base text-foreground">
                   Confirm Organization Deletion
                 </AlertDialogTitle>
                 <AlertDialogDescription asChild>
-                  <div className="space-y-3 text-xs text-slate-500 pt-1">
+                  <div className="space-y-3 text-xs text-muted-foreground pt-1">
                     <p className="leading-relaxed">
-                      This will permanently delete <span className="font-medium text-slate-900">&quot;{editingOrg?.name}&quot;</span>. All DNS records, website configurations, and team access will be decommissioned. This action cannot be undone.
+                      This will permanently delete <span className="font-medium text-foreground">&quot;{editingOrg?.name}&quot;</span>. All DNS records, website configurations, and team access will be decommissioned. This action cannot be undone.
                     </p>
                     <div className="space-y-1.5 pt-1">
-                      <Label className="text-xs font-medium text-slate-700">
+                      <Label className="text-xs font-medium text-foreground">
                         Type &quot;{editingOrg?.name}&quot; to confirm:
                       </Label>
                       <Input
                         placeholder={editingOrg?.name || "Organization name"}
                         value={deleteConfirmName}
                         onChange={(e) => setDeleteConfirmName(e.target.value)}
-                        className="h-9 border-slate-200 rounded-lg text-xs"
+                        className="h-control border-border rounded-lg"
                       />
                     </div>
                   </div>
@@ -1142,7 +1142,7 @@ export default function AccountHomePage() {
                       document.body.style.pointerEvents = ""
                     }
                   }}
-                  className="text-xs h-9 font-medium rounded-lg"
+                  className="h-control font-medium rounded-lg"
                 >
                   Cancel
                 </AlertDialogCancel>
@@ -1150,7 +1150,7 @@ export default function AccountHomePage() {
                   variant="destructive"
                   onClick={() => handleDeleteOrg()}
                   disabled={deleteConfirmName.trim() !== editingOrg?.name?.trim() || isSubmitting}
-                  className="text-xs h-9 px-4 font-medium rounded-lg"
+                  className="h-control px-4 font-medium rounded-lg"
                 >
                   {isSubmitting ? (
                     <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />

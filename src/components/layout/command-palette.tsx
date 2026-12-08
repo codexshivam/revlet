@@ -74,24 +74,24 @@ export function CommandPalette() {
 
         <CommandGroup heading="Navigation">
           <CommandItem onSelect={() => navigate(buildOrgRoute("overview"))}>
-            <LayoutDashboard className="mr-2 h-4 w-4 text-zinc-900 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <LayoutDashboard className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Workspace Overview</span>
             <CommandShortcut>Home</CommandShortcut>
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("dns"))}>
-            <Globe className="mr-2 h-4 w-4 text-emerald-600 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <Globe className="mr-2 h-4 w-4 text-emerald-600 dark:text-emerald-400 group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>DNS Management</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("email", "users"))}>
-            <Mail className="mr-2 h-4 w-4 text-zinc-900 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <Mail className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Email Service</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("team"))}>
-            <Users className="mr-2 h-4 w-4 text-slate-600 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <Users className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Team Management</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("settings"))}>
-            <Settings className="mr-2 h-4 w-4 text-slate-600 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <Settings className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Account Settings</span>
           </CommandItem>
         </CommandGroup>
@@ -100,19 +100,19 @@ export function CommandPalette() {
 
         <CommandGroup heading="Email Directory">
           <CommandItem onSelect={() => navigate(buildOrgRoute("email", "users"))}>
-            <Mail className="mr-2 h-4 w-4 text-slate-600 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <Mail className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Email: Users Directory</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("email", "groups"))}>
-            <Users className="mr-2 h-4 w-4 text-slate-600 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <Users className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Email: Groups</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("email", "suspended"))}>
-            <ShieldAlert className="mr-2 h-4 w-4 text-amber-600 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <ShieldAlert className="mr-2 h-4 w-4 text-amber-600 dark:text-amber-400 group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Email: Suspended Accounts</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("email", "settings"))}>
-            <Settings className="mr-2 h-4 w-4 text-slate-600 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <Settings className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Email: Settings &amp; DNS</span>
           </CommandItem>
         </CommandGroup>
@@ -121,11 +121,11 @@ export function CommandPalette() {
 
         <CommandGroup heading="Quick Actions">
           <CommandItem onSelect={() => navigate("/management/team")}>
-            <UserPlus className="mr-2 h-4 w-4 text-zinc-900 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <UserPlus className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Invite Team Member</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate("/support")}>
-            <LifeBuoy className="mr-2 h-4 w-4 text-slate-600 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <LifeBuoy className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Help &amp; Support</span>
           </CommandItem>
           <CommandItem
@@ -134,7 +134,7 @@ export function CommandPalette() {
               window.open("https://mail.revlet.me", "_blank", "noopener,noreferrer")
             }}
           >
-            <ExternalLink className="mr-2 h-4 w-4 text-zinc-900 group-hover:!text-white group-data-[selected='true']:!text-white" />
+            <ExternalLink className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Open RevletMail Webmail</span>
             <CommandShortcut>↗</CommandShortcut>
           </CommandItem>
@@ -159,15 +159,15 @@ export function CommandPalette() {
                       })
                     }}
                   >
-                    <Building2 className="mr-2 h-4 w-4 text-slate-500 group-hover:!text-white group-data-[selected='true']:!text-white" />
+                    <Building2 className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
                     <span className="truncate font-medium">{org.name}</span>
                     {org.domain && (
-                      <span className="ml-2 text-xs text-slate-400 group-hover:text-white/85 group-data-[selected='true']:text-white/85 truncate transition-colors">
+                      <span className="ml-2 text-xs text-muted-foreground group-hover:text-primary-foreground/85 group-data-[selected='true']:text-primary-foreground/85 truncate transition-colors">
                         {org.domain}
                       </span>
                     )}
                     {isActive && (
-                      <Check className="ml-auto h-4 w-4 text-primary group-hover:!text-white group-data-[selected='true']:!text-white" />
+                      <Check className="ml-auto h-4 w-4 text-primary group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
                     )}
                   </CommandItem>
                 )

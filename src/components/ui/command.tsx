@@ -27,7 +27,7 @@ Command.displayName = CommandPrimitive.displayName
 const CommandDialog = ({ children, ...props }: DialogProps) => {
   return (
     <Dialog {...props}>
-      <DialogContent className="overflow-hidden p-0 sm:p-0 shadow-lg border-slate-200">
+      <DialogContent className="overflow-hidden p-0 sm:p-0 shadow-lg border-border">
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         <Command className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group]:not([hidden])~[cmdk-group]]:pt-0 [&_[cmdk-group]]:px-2 [&_[cmdk-input-wrapper]_svg]:h-5 [&_[cmdk-input-wrapper]_svg]:w-5 [&_[cmdk-input]]:h-12 [&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-4 [&_[cmdk-item]_svg]:h-5 [&_[cmdk-item]_svg]:w-5">
           {children}
@@ -117,7 +117,7 @@ const CommandItem = React.forwardRef<
   <CommandPrimitive.Item
     ref={ref}
     className={cn(
-      "group relative flex cursor-pointer select-none items-center rounded-md px-2.5 py-2 text-sm outline-none transition-all duration-150 hover:bg-primary hover:text-white active:scale-[0.99] data-[disabled=true]:pointer-events-none data-[selected='true']:bg-primary data-[selected='true']:text-white data-[disabled=true]:opacity-50 [&_svg]:transition-all [&_svg]:duration-150",
+      "group relative flex cursor-pointer select-none items-center rounded-md px-2.5 py-2 text-sm outline-none transition-all duration-150 hover:bg-primary hover:text-primary-foreground active:scale-[0.99] data-[disabled=true]:pointer-events-none data-[selected='true']:bg-primary data-[selected='true']:text-primary-foreground data-[disabled=true]:opacity-50 [&_svg]:transition-all [&_svg]:duration-150",
       className
     )}
     {...props}
@@ -133,7 +133,7 @@ const CommandShortcut = ({
   return (
     <span
       className={cn(
-        "ml-auto rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-slate-500 transition-colors group-hover:bg-zinc-800 group-hover:text-white group-data-[selected='true']:bg-zinc-800 group-data-[selected='true']:text-white",
+        "ml-auto rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-muted-foreground transition-colors group-hover:bg-zinc-800 group-hover:text-white group-data-[selected='true']:bg-zinc-800 group-data-[selected='true']:text-white",
         className
       )}
       {...props}

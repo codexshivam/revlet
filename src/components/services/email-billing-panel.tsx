@@ -237,35 +237,35 @@ export function EmailBillingPanel({
   return (
     <div className="space-y-6">
       {/* 1. Active Plan & Live Quota Summary */}
-      <div className="rounded-xl border border-slate-200/80 bg-white p-5 space-y-5">
+      <div className="rounded-xl border border-border/80 bg-card p-5 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-headline text-base font-semibold text-zinc-950">
+              <h2 className="font-headline text-base font-semibold text-foreground">
                 Current Plan: {activePlan.name}
               </h2>
-              <span className="inline-flex items-center rounded-md border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-semibold text-zinc-800">
+              <span className="inline-flex items-center rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-semibold text-foreground">
                 {activePlan.slaLabel}
               </span>
-              <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+              <span className="inline-flex items-center rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
                 Managed by RevenueCat
               </span>
             </div>
-            <p className="text-xs text-zinc-600">
-              Email plan and sending usage for <span className="font-semibold text-zinc-900">{orgName}</span>.
+            <p className="text-xs text-muted-foreground">
+              Email plan and sending usage for <span className="font-semibold text-foreground">{orgName}</span>.
               {snapshot?.expirationDate && effectiveTier !== 'free' && (
-                <> Next billing date: <span className="font-medium text-zinc-900">{new Date(snapshot.expirationDate).toLocaleDateString()}</span>.</>
+                <> Next billing date: <span className="font-medium text-foreground">{new Date(snapshot.expirationDate).toLocaleDateString()}</span>.</>
               )}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {snapshot?.managementUrl && (
-              <Button variant="outline" size="sm" asChild className="h-8 text-xs">
+              <Button variant="outline" size="sm" asChild className="h-control-sm">
                 <a href={snapshot.managementUrl} target="_blank" rel="noopener noreferrer">
                   <CreditCard className="mr-1.5 h-3.5 w-3.5" />
                   Manage subscription
-                  <ExternalLink className="ml-1.5 h-3 w-3 text-zinc-400" />
+                  <ExternalLink className="ml-1.5 h-3 w-3 text-muted-foreground" />
                 </a>
               </Button>
             )}
@@ -280,7 +280,7 @@ export function EmailBillingPanel({
                   await syncWithServer(fresh, false);
                 }
               }}
-              className="h-8 text-xs"
+              className="h-control-sm"
             >
               <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', (loading || syncing) && 'animate-spin')} />
               {syncing ? 'Syncing…' : 'Sync plan'}
@@ -290,28 +290,28 @@ export function EmailBillingPanel({
 
         {/* Quota Usage Bars */}
         <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
-          <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2">
+          <div className="rounded-lg border border-border bg-background/70 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-zinc-800">Monthly Email Sends</span>
-              <span className="font-mono font-semibold tabular-nums text-zinc-950">
+              <span className="font-semibold text-foreground">Monthly Email Sends</span>
+              <span className="font-mono font-semibold tabular-nums text-foreground">
                 {monthlySent.toLocaleString()} / {monthlyLimit.toLocaleString()}
               </span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-200">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
               <div
                 className={cn(
                   'h-full rounded-full transition-all duration-300',
-                  effectiveMonthlyOverage > 0 ? 'bg-amber-600' : 'bg-zinc-950'
+                  effectiveMonthlyOverage > 0 ? 'bg-amber-600' : 'bg-primary'
                 )}
                 style={{ width: `${monthlyPct}%` }}
               />
             </div>
             {effectiveTier === 'pro' && effectiveMonthlyOverage > 0 ? (
-              <p className="text-[11px] font-medium text-amber-800">
+              <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
                 Overage This Month: {effectiveMonthlyOverage.toLocaleString()} extra emails (${estimatedOverageUsd} estimated at $0.20 / 1,000).
               </p>
             ) : (
-              <p className="text-[11px] text-zinc-600">
+              <p className="text-[11px] text-muted-foreground">
                 {activePlan.overagePer1kUsd !== null
                   ? `Includes 25,000 sends/month, plus seamless overages at $${activePlan.overagePer1kUsd.toFixed(2)} per 1,000 extra emails.`
                   : 'Upgrade to Paid for 25,000 monthly sends, unlimited aliases, compliance tools, and priority support.'}
@@ -319,28 +319,28 @@ export function EmailBillingPanel({
             )}
           </div>
 
-          <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2">
+          <div className="rounded-lg border border-border bg-background/70 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-zinc-800">Daily Sending Pace</span>
-              <span className="font-mono font-semibold tabular-nums text-zinc-950">
+              <span className="font-semibold text-foreground">Daily Sending Pace</span>
+              <span className="font-mono font-semibold tabular-nums text-foreground">
                 {dailySent.toLocaleString()} / {dailyLimit.toLocaleString()}
               </span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-200">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
               <div
-                className="h-full rounded-full bg-zinc-950 transition-all duration-300"
+                className="h-full rounded-full bg-primary transition-all duration-300"
                 style={{ width: `${dailyPct}%` }}
               />
             </div>
-            <p className="text-[11px] text-zinc-600">
+            <p className="text-[11px] text-muted-foreground">
               Incoming emails are always free and unlimited for every member of your organization.
             </p>
           </div>
         </div>
 
         {!loading && !getRevenueCatPublicApiKey() && (
-          <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-950 dark:text-amber-300">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
             <div>
               Online checkout is currently being finalized. Please check back shortly or contact support to upgrade your plan.
             </div>
@@ -348,8 +348,8 @@ export function EmailBillingPanel({
         )}
 
         {loadError && (
-          <div className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-900">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+          <div className="flex items-start gap-2.5 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-900 dark:text-red-300">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
             <span>{loadError}</span>
           </div>
         )}
@@ -359,10 +359,10 @@ export function EmailBillingPanel({
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-headline text-sm font-bold tracking-tight text-zinc-950">
+            <h3 className="font-headline text-sm font-bold tracking-tight text-foreground">
               Simple, Predictable Plans for Your Whole Team
             </h3>
-            <p className="text-xs text-zinc-600">
+            <p className="text-xs text-muted-foreground">
               Add unlimited team members on every plan. Upgrade only when your team sends more email or needs compliance tools.
             </p>
           </div>
@@ -370,7 +370,7 @@ export function EmailBillingPanel({
           <div
             role="group"
             aria-label="Billing interval"
-            className="inline-flex items-center rounded-lg border border-zinc-200 bg-zinc-100 p-0.5 text-xs"
+            className="inline-flex items-center rounded-lg border border-border bg-muted p-0.5 text-xs"
           >
             <button
               type="button"
@@ -378,8 +378,8 @@ export function EmailBillingPanel({
               className={cn(
                 'rounded-md px-3 py-1.5 font-semibold transition-all',
                 interval === 'monthly'
-                  ? 'bg-white text-zinc-950 shadow-2xs'
-                  : 'text-zinc-600 hover:text-zinc-950'
+                  ? 'bg-card text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
               )}
             >
               Monthly
@@ -390,12 +390,12 @@ export function EmailBillingPanel({
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition-all',
                 interval === 'annual'
-                  ? 'bg-white text-zinc-950 shadow-2xs'
-                  : 'text-zinc-600 hover:text-zinc-950'
+                  ? 'bg-card text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
               )}
             >
               <span>Annual</span>
-              <span className="rounded bg-zinc-950 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+              <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
                 Save 17%
               </span>
             </button>
@@ -413,39 +413,39 @@ export function EmailBillingPanel({
               <div
                 key={tierKey}
                 className={cn(
-                  'flex flex-col rounded-xl border bg-white p-5 transition-shadow',
+                  'flex flex-col rounded-xl border bg-card p-5 transition-shadow',
                   isPaid
-                    ? 'border-zinc-950 shadow-sm ring-1 ring-zinc-950/10'
-                    : 'border-slate-200/90'
+                    ? 'border-zinc-950 shadow-sm ring-1 ring-ring/10'
+                    : 'border-border/90'
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <h4 className="font-headline text-base font-bold text-zinc-950">{plan.name}</h4>
-                    <p className="mt-1 text-xs text-zinc-600 leading-relaxed">{plan.tagline}</p>
+                    <h4 className="font-headline text-base font-bold text-foreground">{plan.name}</h4>
+                    <p className="mt-1 text-xs text-muted-foreground leading-relaxed">{plan.tagline}</p>
                   </div>
                   {isCurrent ? (
-                    <span className="shrink-0 rounded-md border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-800">
+                    <span className="shrink-0 rounded-md border border-border bg-muted px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-foreground">
                       Current
                     </span>
                   ) : plan.badge ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-zinc-950 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary-foreground">
                       <Sparkles className="h-2.5 w-2.5" />
                       {plan.badge}
                     </span>
                   ) : null}
                 </div>
 
-                <div className="mt-4 pb-4 border-b border-zinc-200">
+                <div className="mt-4 pb-4 border-b border-border">
                   <div className="flex items-baseline gap-1.5">
-                    <span className="font-headline text-3xl font-bold tracking-tight text-zinc-950">
+                    <span className="font-headline text-3xl font-bold tracking-tight text-foreground">
                       {isPaid ? formatDisplayPrice(tierKey) : isIndiaLocale ? '₹0' : '$0'}
                     </span>
-                    <span className="text-xs font-medium text-zinc-500">
+                    <span className="text-xs font-medium text-muted-foreground">
                       {!isPaid ? '/ month' : interval === 'annual' ? '/ year' : '/ month'}
                     </span>
                   </div>
-                  <p className="mt-1 text-[11px] font-medium text-zinc-500">
+                  <p className="mt-1 text-[11px] font-medium text-muted-foreground">
                     {!isPaid
                       ? 'Free forever — no credit card required'
                       : interval === 'annual'
@@ -458,15 +458,15 @@ export function EmailBillingPanel({
                   </p>
                 </div>
 
-                <ul className="mt-4 flex-1 space-y-2.5 text-xs text-zinc-700">
+                <ul className="mt-4 flex-1 space-y-2.5 text-xs text-foreground">
                   {plan.features.map((feat) => (
                     <li key={feat} className="flex items-start gap-2">
-                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-950 stroke-[2.5]" />
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground stroke-[2.5]" />
                       <span>{feat}</span>
                     </li>
                   ))}
                   {plan.excludedFeatures?.map((ex) => (
-                    <li key={ex} className="flex items-start gap-2 text-zinc-400">
+                    <li key={ex} className="flex items-start gap-2 text-muted-foreground">
                       <Minus className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span>{ex}</span>
                     </li>
@@ -479,7 +479,7 @@ export function EmailBillingPanel({
                       type="button"
                       variant="outline"
                       disabled
-                      className="w-full h-9 text-xs font-semibold"
+                      className="w-full h-control font-semibold"
                     >
                       {isCurrent ? 'Active Default Plan' : 'Included Base Tier'}
                     </Button>
@@ -488,7 +488,7 @@ export function EmailBillingPanel({
                       type="button"
                       disabled={isCurrent || Boolean(purchasingTier) || !canManage}
                       onClick={() => void handleUpgrade(tierKey)}
-                      className="w-full h-9 text-xs font-semibold bg-zinc-950 text-white hover:bg-zinc-800"
+                      className="w-full h-control font-semibold bg-primary text-primary-foreground hover:bg-primary/90"
                     >
                       {isPurchasing ? (
                         <>
@@ -510,39 +510,39 @@ export function EmailBillingPanel({
       </div>
 
       {/* 3. Plan Feature Comparison */}
-      <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
-        <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5">
+      <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
           <div>
-            <h3 className="font-headline text-sm font-bold text-zinc-950">
+            <h3 className="font-headline text-sm font-bold text-foreground">
               Compare Plans
             </h3>
-            <p className="text-xs text-zinc-600">
+            <p className="text-xs text-muted-foreground">
               Everything included in Free and Paid, with no hidden per-user fees.
             </p>
           </div>
-          <ShieldCheck className="hidden h-5 w-5 text-zinc-400 sm:block" />
+          <ShieldCheck className="hidden h-5 w-5 text-muted-foreground sm:block" />
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+              <tr className="border-b border-border bg-background text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 <th className="px-5 py-2.5">Capability</th>
                 <th className="px-4 py-2.5">Free</th>
-                <th className="px-4 py-2.5 text-zinc-950">Paid ($29/mo · ₹2,700/mo)</th>
+                <th className="px-4 py-2.5 text-foreground">Paid ($29/mo · ₹2,700/mo)</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-200/80">
+            <tbody className="divide-y divide-border/80">
               {MAIL_CAPABILITY_MATRIX.map((row) => (
-                <tr key={row.label} className="hover:bg-zinc-50/70">
-                  <td className="px-5 py-2.5 font-semibold text-zinc-900">{row.label}</td>
-                  <td className="px-4 py-2.5 text-zinc-600">{row.free}</td>
-                  <td className="px-4 py-2.5 font-semibold text-zinc-950">{row.paid}</td>
+                <tr key={row.label} className="hover:bg-background/70">
+                  <td className="px-5 py-2.5 font-semibold text-foreground">{row.label}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{row.free}</td>
+                  <td className="px-4 py-2.5 font-semibold text-foreground">{row.paid}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/80 bg-zinc-50/70 px-5 py-3 text-[11px] text-zinc-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 bg-background/70 px-5 py-3 text-[11px] text-muted-foreground">
           <span>
             Billing and subscriptions managed by RevenueCat. Cancel anytime.
           </span>
@@ -551,7 +551,7 @@ export function EmailBillingPanel({
               href="https://revlet.me/refund-policy/"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-zinc-700 underline underline-offset-2 hover:text-zinc-950"
+              className="text-foreground underline underline-offset-2 hover:text-foreground"
             >
               Refund Policy
             </a>
@@ -559,7 +559,7 @@ export function EmailBillingPanel({
               href="https://revlet.me/terms/"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-zinc-700 underline underline-offset-2 hover:text-zinc-950"
+              className="text-foreground underline underline-offset-2 hover:text-foreground"
             >
               Terms of Service
             </a>

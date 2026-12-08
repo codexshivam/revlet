@@ -18,21 +18,21 @@ export function TopHeader() {
   }, [pathname])
 
   return (
-    <header className="h-14 border-b border-slate-200 bg-white flex items-center justify-between gap-2 px-3 sm:px-6 shrink-0 relative z-30">
+    <header className="h-workspace-header border-b border-border bg-card flex items-center justify-between gap-2 px-4 sm:px-6 xl:px-8 shrink-0 relative z-30">
       {/* 1. Mobile Menu + Brand & Organization Selector */}
-      <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+      <div className="flex items-center gap-2 min-w-0 flex-1">
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
           <SheetTrigger asChild>
             <Button
               variant="ghost"
               size="icon"
-              className="lg:hidden h-10 w-10 text-slate-500 hover:bg-slate-100 rounded-lg shrink-0"
+              className="lg:hidden size-control text-muted-foreground hover:bg-muted rounded-lg shrink-0"
               aria-label="Open navigation menu"
             >
               <Menu className="w-4 h-4" />
             </Button>
           </SheetTrigger>
-          <SheetContent side="left" className="p-0 w-64 border-r border-slate-200 bg-slate-50">
+          <SheetContent side="left" className="p-0 w-64 border-r border-border bg-background">
             <SheetTitle className="sr-only">Navigation menu</SheetTitle>
             <RecursiveSidebar mobile onNavigate={() => setMobileOpen(false)} />
           </SheetContent>
@@ -43,8 +43,8 @@ export function TopHeader() {
           href="/account/home"
           className="lg:hidden flex items-center gap-2 pr-1 sm:pr-2 shrink-0 hover:opacity-85 transition-opacity"
         >
-          <img src="/brand/revlet-mark.svg" alt="Revlet Platform" className="w-6 h-6 shrink-0" />
-          <span className="hidden min-[380px]:inline font-bold text-[18px] tracking-tight text-slate-950 font-headline">
+          <img src="/brand/revlet-mark.svg" alt="Revlet Platform" className="w-6 h-6 shrink-0 dark:invert" />
+          <span className="hidden min-[380px]:inline font-bold text-[18px] tracking-tight text-foreground font-headline">
             Revlet
           </span>
         </Link>
@@ -53,14 +53,14 @@ export function TopHeader() {
       </div>
 
       {/* 2. Platform Actions */}
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+      <div className="flex items-center gap-2 shrink-0">
         <Button
           type="button"
           variant="ghost"
           size="icon"
           onClick={() => window.dispatchEvent(new CustomEvent("revlet:open-command-palette"))}
           aria-label="Open quick navigation command palette"
-          className="md:hidden h-10 w-10 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg shrink-0"
+          className="md:hidden size-control text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg shrink-0"
         >
           <Search className="w-4 h-4" aria-hidden="true" />
         </Button>
@@ -70,11 +70,11 @@ export function TopHeader() {
           size="sm"
           onClick={() => window.dispatchEvent(new CustomEvent("revlet:open-command-palette"))}
           aria-label="Open quick navigation command palette"
-          className="group hidden md:inline-flex h-8 px-3 text-xs font-normal gap-2 text-slate-500 border-slate-200 bg-slate-50/70 hover:bg-slate-100 hover:text-slate-900 rounded-lg transition-all duration-150"
+          className="group hidden md:inline-flex h-control-sm px-4 text-xs font-normal gap-2 text-muted-foreground border-border bg-muted/70 hover:bg-muted hover:text-foreground rounded-lg transition-all duration-150"
         >
-          <Search className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-700 group-hover:scale-110 transition-all duration-150" aria-hidden="true" />
+          <Search className="size-4 text-muted-foreground group-hover:text-foreground transition-all duration-150" aria-hidden="true" />
           <span>Quick jump</span>
-          <kbd className="ml-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-500 group-hover:border-slate-300 group-hover:text-slate-700 transition-colors duration-150">
+          <kbd className="rounded border border-border bg-card inline-grid min-h-6 place-items-center px-2 text-xs font-medium text-muted-foreground group-hover:border-ring group-hover:text-foreground transition-colors duration-150">
             ⌘K
           </kbd>
         </Button>
@@ -82,10 +82,10 @@ export function TopHeader() {
           asChild
           variant="ghost"
           size="sm"
-          className="group h-8 px-3 text-xs font-medium gap-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-all duration-150"
+          className="group h-control-sm px-4 text-xs font-medium gap-2 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-all duration-150"
         >
           <Link href="/support" aria-label="Help & Support">
-            <LifeBuoy className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-700 group-hover:rotate-12 transition-all duration-200" aria-hidden="true" />
+            <LifeBuoy className="size-4 text-muted-foreground group-hover:text-foreground transition-all duration-200" aria-hidden="true" />
             <span className="hidden sm:inline">Support</span>
           </Link>
         </Button>

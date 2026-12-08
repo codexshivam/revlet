@@ -107,12 +107,12 @@ export function PendingInvitationsBanner() {
 
   return (
     <>
-      <Card className="bg-white border-slate-300 shadow-none rounded-xl overflow-hidden">
+      <Card className="bg-card border-input shadow-none rounded-xl overflow-hidden">
         <CardContent className="p-4 sm:p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <MailCheck className="w-4 h-4 text-slate-900 shrink-0" />
-              <h2 className="text-sm font-semibold text-slate-900">
+              <MailCheck className="w-4 h-4 text-foreground shrink-0" />
+              <h2 className="text-sm font-semibold text-foreground">
                 Pending Workspace Invitations ({invites.length})
               </h2>
             </div>
@@ -122,7 +122,7 @@ export function PendingInvitationsBanner() {
                 size="sm"
                 disabled={busyId !== null}
                 onClick={() => void handleJoin(undefined)}
-                className="h-8 px-3 text-xs bg-slate-900 hover:bg-slate-800 text-white rounded-lg"
+                className="h-8 px-3 text-xs bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg"
               >
                 {busyId === "ALL" && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />}
                 Join All ({invites.length})
@@ -130,7 +130,7 @@ export function PendingInvitationsBanner() {
             )}
           </div>
 
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-slate-50/50">
+          <div className="divide-y divide-border border border-border rounded-lg bg-background/50">
             {invites.map((inv) => (
               <div
                 key={inv.id}
@@ -138,17 +138,17 @@ export function PendingInvitationsBanner() {
               >
                 <div className="space-y-0.5 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-semibold text-slate-900">
+                    <span className="font-semibold text-foreground">
                       {inv.orgs.map((o) => o.name).join(", ")}
                     </span>
                     {inv.isPrivileged && (
-                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium">
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-medium">
                         <ShieldAlert className="w-3 h-3" />
                         Privileged role
                       </span>
                     )}
                   </div>
-                  <p className="text-slate-600">
+                  <p className="text-muted-foreground">
                     Invited by {inv.inviterName} ·{" "}
                     {inv.orgs.map((o) => o.permissions.join(", ")).join(" · ")}
                   </p>
@@ -159,7 +159,7 @@ export function PendingInvitationsBanner() {
                   variant="outline"
                   disabled={busyId !== null}
                   onClick={() => void handleJoin([inv.id])}
-                  className="h-8 px-3 text-xs bg-white border-slate-300 hover:bg-slate-100 rounded-lg shrink-0"
+                  className="h-8 px-3 text-xs bg-card border-input hover:bg-muted rounded-lg shrink-0"
                 >
                   {busyId === inv.id && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />}
                   Join Workspace

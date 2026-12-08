@@ -175,16 +175,16 @@ export default function LoginPage() {
 
   if (user && mfaStep === "none") {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4 gap-3">
+      <div className="min-h-screen bg-background flex flex-col items-center justify-center p-4 gap-3">
         {mfaGateError ? (
-          <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl p-5 text-center space-y-3 shadow-sm">
-            <p className="text-xs font-medium text-slate-800">{mfaGateError}</p>
+          <div className="w-full max-w-sm bg-card border border-border rounded-xl p-5 text-center space-y-3 shadow-sm">
+            <p className="text-xs font-medium text-foreground">{mfaGateError}</p>
             <div className="flex items-center justify-center gap-2">
               <Button
                 type="button"
                 size="sm"
                 onClick={() => void evaluateMfaGate(user)}
-                className="h-8 text-xs bg-primary text-white"
+                className="h-control-sm bg-primary text-primary-foreground"
               >
                 Retry Verification
               </Button>
@@ -193,14 +193,14 @@ export default function LoginPage() {
                 size="sm"
                 variant="outline"
                 onClick={() => void handleSwitchAccount()}
-                className="h-8 text-xs"
+                className="h-control-sm"
               >
                 Sign Out
               </Button>
             </div>
           </div>
         ) : (
-          <div className="text-xs font-medium text-slate-400">
+          <div className="text-xs font-medium text-muted-foreground">
             Verifying session security...
           </div>
         )}
@@ -465,17 +465,17 @@ export default function LoginPage() {
   if (user && mfaStep !== "none") {
     return (
       <AuthFrame>
-        <div className="w-full max-w-[520px] bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6 shadow-sm animate-in fade-in duration-300">
+        <div className="w-full max-w-[520px] bg-card border border-border rounded-xl p-6 sm:p-8 space-y-6 shadow-sm animate-in fade-in duration-300">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-border bg-background text-xs font-medium text-foreground">
                 <span className="h-2 w-2 rounded-full bg-primary" />
                 <span className="truncate max-w-[240px]">{user.email}</span>
               </div>
               <button
                 type="button"
                 onClick={handleSwitchAccount}
-                className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 transition-colors"
+                className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 Switch account
@@ -483,10 +483,10 @@ export default function LoginPage() {
             </div>
 
             <div className="space-y-1">
-              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
                 {mfaStep === "enroll" ? "Protect your account" : "2-Step Verification"}
               </h1>
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 {mfaStep === "enroll"
                   ? "Your organization requires 2-Step Verification. Scan the QR code below with your authenticator app to continue."
                   : "To help keep your account safe, verify it’s really you using your second factor."}
@@ -495,28 +495,28 @@ export default function LoginPage() {
           </div>
 
           {mfaError && (
-            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700">
+            <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
               {mfaError}
             </div>
           )}
 
           {mfaStep === "enroll" ? (
             <form onSubmit={handleVerifyMfa} className="space-y-4">
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 flex flex-col sm:flex-row items-center gap-4">
+              <div className="p-4 rounded-xl border border-border bg-background/60 flex flex-col sm:flex-row items-center gap-4">
                 {enrollQr && (
-                  <div className="p-2 rounded-lg bg-white border border-slate-200 shrink-0">
+                  <div className="p-2 rounded-lg bg-card border border-border shrink-0">
                     <img src={enrollQr} alt="Authenticator QR Code" className="w-36 h-36" />
                   </div>
                 )}
                 <div className="space-y-1.5 min-w-0 flex-1">
-                  <div className="text-xs font-medium text-slate-800">Manual Setup Key</div>
-                  <div className="p-2 rounded bg-white border border-slate-200 font-mono text-xs break-all select-all">
+                  <div className="text-xs font-medium text-foreground">Manual Setup Key</div>
+                  <div className="p-2 rounded bg-card border border-border font-mono text-xs break-all select-all">
                     {enrollSecret || "Generating key..."}
                   </div>
                 </div>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="enroll-code" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="enroll-code" className="text-xs font-medium text-foreground">
                   Enter 6-digit code from app
                 </Label>
                 <Input
@@ -526,13 +526,13 @@ export default function LoginPage() {
                   placeholder="000000"
                   maxLength={6}
                   autoFocus
-                  className="h-10 text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                  className="h-control font-mono tracking-widest border-border bg-card rounded-lg"
                 />
               </div>
               <Button
                 type="submit"
                 disabled={mfaBusy || mfaCode.trim().length < 6}
-                className="w-full h-10 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none"
+                className="w-full h-control bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none"
               >
                 {mfaBusy ? "Verifying..." : "Verify & Continue"}
               </Button>
@@ -541,7 +541,7 @@ export default function LoginPage() {
             <div className="space-y-4">
               {showMethodPicker ? (
                 <div className="space-y-2">
-                  <p className="text-xs font-medium text-slate-700">Choose how you want to sign in:</p>
+                  <p className="text-xs font-medium text-foreground">Choose how you want to sign in:</p>
                   {mfaStatus?.totpEnabled && (
                     <button
                       type="button"
@@ -551,12 +551,12 @@ export default function LoginPage() {
                         setMfaCode("")
                         setMfaError(null)
                       }}
-                      className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                      className="w-full p-3 rounded-lg border border-border hover:border-input hover:bg-background flex items-center gap-3 text-left transition-colors"
                     >
                       <Smartphone className="w-4 h-4 text-primary shrink-0" />
                       <div>
-                        <div className="text-xs font-semibold text-slate-900">Get a verification code from your Authenticator app</div>
-                        <div className="text-[11px] text-slate-500">Time-based 6-digit verification code</div>
+                        <div className="text-xs font-semibold text-foreground">Get a verification code from your Authenticator app</div>
+                        <div className="text-[11px] text-muted-foreground">Time-based 6-digit verification code</div>
                       </div>
                     </button>
                   )}
@@ -568,12 +568,12 @@ export default function LoginPage() {
                         setShowMethodPicker(false)
                         setMfaError(null)
                       }}
-                      className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                      className="w-full p-3 rounded-lg border border-border hover:border-input hover:bg-background flex items-center gap-3 text-left transition-colors"
                     >
                       <KeyRound className="w-4 h-4 text-primary shrink-0" />
                       <div>
-                        <div className="text-xs font-semibold text-slate-900">Use your Passkey or Security Key</div>
-                        <div className="text-[11px] text-slate-500">Touch ID, Face ID, or hardware key</div>
+                        <div className="text-xs font-semibold text-foreground">Use your Passkey or Security Key</div>
+                        <div className="text-[11px] text-muted-foreground">Touch ID, Face ID, or hardware key</div>
                       </div>
                     </button>
                   )}
@@ -586,12 +586,12 @@ export default function LoginPage() {
                         setMfaCode("")
                         setMfaError(null)
                       }}
-                      className="w-full p-3 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 flex items-center gap-3 text-left transition-colors"
+                      className="w-full p-3 rounded-lg border border-border hover:border-input hover:bg-background flex items-center gap-3 text-left transition-colors"
                     >
                       <Mail className="w-4 h-4 text-primary shrink-0" />
                       <div>
-                        <div className="text-xs font-semibold text-slate-900">Get a code at {mfaStatus.secondaryEmail}</div>
-                        <div className="text-[11px] text-slate-500">One-time code sent to your recovery email</div>
+                        <div className="text-xs font-semibold text-foreground">Get a code at {mfaStatus.secondaryEmail}</div>
+                        <div className="text-[11px] text-muted-foreground">One-time code sent to your recovery email</div>
                       </div>
                     </button>
                   )}
@@ -600,7 +600,7 @@ export default function LoginPage() {
                 <form onSubmit={handleVerifyMfa} className="space-y-4">
                   {mfaMethod === "totp" && (
                     <div className="space-y-1.5">
-                      <Label htmlFor="totp-code" className="text-xs font-medium text-slate-700">
+                      <Label htmlFor="totp-code" className="text-xs font-medium text-foreground">
                         Enter the 6-digit code from your Authenticator app
                       </Label>
                       <Input
@@ -610,16 +610,16 @@ export default function LoginPage() {
                         placeholder="000000"
                         maxLength={6}
                         autoFocus
-                        className="h-10 text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                        className="h-control font-mono tracking-widest border-border bg-card rounded-lg"
                       />
                     </div>
                   )}
 
                   {mfaMethod === "passkey" && (
-                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2 text-center">
+                    <div className="p-4 rounded-xl border border-border bg-background/70 space-y-2 text-center">
                       <KeyRound className="w-6 h-6 text-primary mx-auto" />
-                      <p className="text-xs font-medium text-slate-900">Verify with your Passkey</p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-xs font-medium text-foreground">Verify with your Passkey</p>
+                      <p className="text-[11px] text-muted-foreground">
                         Click Verify below to complete biometric or hardware security key authentication.
                       </p>
                     </div>
@@ -627,15 +627,15 @@ export default function LoginPage() {
 
                   {mfaMethod === "secondary_email" && (
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2 p-3 rounded-lg border border-slate-200 bg-slate-50">
-                        <span className="text-xs text-slate-700 truncate">{mfaStatus?.secondaryEmail}</span>
+                      <div className="flex items-center justify-between gap-2 p-3 rounded-lg border border-border bg-background">
+                        <span className="text-xs text-foreground truncate">{mfaStatus?.secondaryEmail}</span>
                         <Button
                           type="button"
                           size="sm"
                           variant="outline"
                           disabled={mfaBusy}
                           onClick={handleSendLoginEmailOtp}
-                          className="h-7 text-xs shrink-0"
+                          className="h-7 shrink-0"
                         >
                           {mfaEmailOtpSent ? "Resend code" : "Send code"}
                         </Button>
@@ -645,7 +645,7 @@ export default function LoginPage() {
                         onChange={(e) => setMfaCode(e.target.value)}
                         placeholder="6-digit email code"
                         maxLength={6}
-                        className="h-10 text-sm font-mono tracking-widest border-slate-200 bg-white rounded-lg"
+                        className="h-control font-mono tracking-widest border-border bg-card rounded-lg"
                       />
                     </div>
                   )}
@@ -662,7 +662,7 @@ export default function LoginPage() {
                     <Button
                       type="submit"
                       disabled={mfaBusy || (mfaMethod !== "passkey" && mfaCode.trim().length < 6)}
-                      className="h-9 px-5 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none"
+                      className="h-control px-5 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none"
                     >
                       {mfaBusy ? "Verifying..." : "Next"}
                     </Button>
@@ -678,19 +678,19 @@ export default function LoginPage() {
 
   return (
     <AuthFrame>
-      <div className="w-full max-w-[520px] bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6 shadow-sm animate-in fade-in duration-300">
+      <div className="w-full max-w-[520px] bg-card border border-border rounded-xl p-6 sm:p-8 space-y-6 shadow-sm animate-in fade-in duration-300">
         <div className="space-y-1 text-center sm:text-left">
-          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+          <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
             Sign In to Revlet
           </h1>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted-foreground">
             Enter your credentials to access the management console.
           </p>
         </div>
 
         <form onSubmit={handleLogin} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="email" className="text-xs font-medium text-slate-700">
+            <Label htmlFor="email" className="text-xs font-medium text-foreground">
               Work Email
             </Label>
             <Input
@@ -698,7 +698,7 @@ export default function LoginPage() {
               type="email"
               autoComplete="email"
               placeholder="admin@example.com"
-              className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg"
+              className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -706,7 +706,7 @@ export default function LoginPage() {
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <Label htmlFor="password" className="text-xs font-medium text-slate-700">
+              <Label htmlFor="password" className="text-xs font-medium text-foreground">
                 Password
               </Label>
 
@@ -714,23 +714,23 @@ export default function LoginPage() {
                 <DialogTrigger asChild>
                   <button
                     type="button"
-                    className="text-xs text-slate-500 hover:text-slate-900 transition-colors"
+                    className="text-xs text-muted-foreground hover:text-foreground transition-colors"
                   >
                     Forgot Password?
                   </button>
                 </DialogTrigger>
-                <DialogContent className="w-[calc(100vw-32px)] max-w-[380px] border border-slate-200 rounded-xl p-6 bg-white">
+                <DialogContent className="w-[calc(100vw-32px)] max-w-[380px] border border-border rounded-xl p-6 bg-card">
                   <DialogHeader className="space-y-1.5 text-left">
-                    <DialogTitle className="text-base font-semibold text-slate-900">
+                    <DialogTitle className="text-base font-semibold text-foreground">
                       Reset Your Password
                     </DialogTitle>
-                    <DialogDescription className="text-xs text-slate-500">
+                    <DialogDescription className="text-xs text-muted-foreground">
                       Enter your work email and we will send you a secure password reset link.
                     </DialogDescription>
                   </DialogHeader>
                   <form onSubmit={handleForgotPassword} className="space-y-4 pt-2">
                     <div className="space-y-1.5">
-                      <Label htmlFor="reset-email" className="text-xs font-medium text-slate-700">
+                      <Label htmlFor="reset-email" className="text-xs font-medium text-foreground">
                         Work Email
                       </Label>
                       <Input
@@ -738,7 +738,7 @@ export default function LoginPage() {
                         type="email"
                         placeholder="admin@example.com"
                         required
-                        className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg"
+                        className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg"
                         value={resetEmail}
                         onChange={(e) => setResetEmail(e.target.value)}
                       />
@@ -752,7 +752,7 @@ export default function LoginPage() {
                       <Button
                         type="submit"
                         disabled={isResetLoading}
-                        className="w-full h-9 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
+                        className="w-full h-control bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
                       >
                         {isResetLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                         {isResetLoading ? "Sending Link..." : "Send Reset Link"}
@@ -769,14 +769,14 @@ export default function LoginPage() {
                 type={showPassword ? "text" : "password"}
                 autoComplete="current-password"
                 placeholder="••••••••••••"
-                className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg pr-10"
+                className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg pr-10"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 transition-colors"
+                className="absolute right-3 top-3 text-muted-foreground hover:text-muted-foreground transition-colors"
                 aria-label={showPassword ? "Hide password" : "Show password"}
               >
                 {showPassword ? (
@@ -796,7 +796,7 @@ export default function LoginPage() {
 
           <Button
             type="submit"
-            className="w-full h-10 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg mt-2 shadow-none flex items-center justify-center gap-2"
+            className="w-full h-control bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg mt-2 shadow-none flex items-center justify-center gap-2"
             disabled={isLoading}
           >
             {isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -804,11 +804,11 @@ export default function LoginPage() {
           </Button>
         </form>
 
-        <div className="pt-4 border-t border-slate-100 text-center text-xs text-slate-500">
+        <div className="pt-4 border-t border-border text-center text-xs text-muted-foreground">
           New to Revlet?{" "}
           <Link
             href="/signup"
-            className="text-slate-900 font-medium hover:underline transition-colors"
+            className="text-foreground font-medium hover:underline transition-colors"
           >
             Create an Account
           </Link>

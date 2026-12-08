@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import dynamic from "next/dynamic"
-import QRCode from "qrcode"
+import { useTotpQr } from "@/hooks/use-totp-qr"
 
 const StepUpMfaDialog = dynamic(
   () => import("@/components/security/step-up-mfa-dialog").then((m) => m.StepUpMfaDialog),
@@ -60,19 +60,9 @@ export function MfaEnrollmentCard() {
   const [totpEnabled, setTotpEnabled] = useState(false)
   const [pendingSecret, setPendingSecret] = useState<string | null>(null)
   const [otpauthUri, setOtpauthUri] = useState<string | null>(null)
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null)
+  const qrDataUrl = useTotpQr(otpauthUri)
   const [totpVerifyCode, setTotpVerifyCode] = useState("")
   const [secretCopied, setSecretCopied] = useState(false)
-
-  useEffect(() => {
-    if (!otpauthUri) {
-      setQrDataUrl(null)
-      return
-    }
-    QRCode.toDataURL(otpauthUri, { width: 176, margin: 1 })
-      .then(setQrDataUrl)
-      .catch(() => setQrDataUrl(null))
-  }, [otpauthUri])
 
   // Passkeys
   const [passkeys, setPasskeys] = useState<Array<{ id: string; label: string; createdAt: string }>>([])
@@ -374,13 +364,13 @@ export function MfaEnrollmentCard() {
     (totpEnabled ? 1 : 0) + (passkeys.length > 0 ? 1 : 0) + (secondaryVerified ? 1 : 0)
 
   return (
-    <Card className="bg-white border border-slate-200/80 shadow-none rounded-xl overflow-hidden">
-      <CardHeader className="p-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <Card className="bg-card border border-border/80 shadow-none rounded-xl overflow-hidden">
+      <CardHeader className="p-6 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="space-y-1">
-          <CardTitle className="text-sm font-headline font-semibold text-slate-900">
+          <CardTitle className="font-headline font-semibold text-foreground">
             2-Step Verification (MFA)
           </CardTitle>
-          <CardDescription className="text-xs text-slate-500">
+          <CardDescription className="text-muted-foreground">
             Protect your account and sensitive administrative actions with a second verification step
           </CardDescription>
         </div>
@@ -393,7 +383,7 @@ export function MfaEnrollmentCard() {
                 enrolledCount > 0 ? "bg-emerald-600" : "bg-amber-500"
               }`}
             />
-            <span className="text-xs font-medium text-slate-700">
+            <span className="text-xs font-medium text-foreground">
               {enrolledCount > 0
                 ? `${enrolledCount} ${enrolledCount === 1 ? "method" : "methods"} active`
                 : "No methods enrolled"}
@@ -402,9 +392,9 @@ export function MfaEnrollmentCard() {
         )}
       </CardHeader>
 
-      <CardContent className="p-0 divide-y divide-slate-100">
+      <CardContent className="p-0 divide-y divide-border">
         {loading ? (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-border">
             {Array.from({ length: 3 }).map((_, idx) => (
               <div key={idx} className="p-6 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3 flex-1">
@@ -424,28 +414,28 @@ export function MfaEnrollmentCard() {
             <div className="p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-lg border border-slate-200/80 bg-slate-50 flex items-center justify-center shrink-0 mt-0.5">
-                    <Smartphone className="w-4 h-4 text-slate-700" strokeWidth={1.5} />
+                  <div className="w-9 h-9 rounded-lg border border-border/80 bg-muted flex items-center justify-center shrink-0 mt-0.5">
+                    <Smartphone className="w-4 h-4 text-foreground" strokeWidth={1.5} />
                   </div>
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-slate-900">
+                      <span className="text-xs font-semibold text-foreground">
                         Authenticator App
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 text-[11px] font-mono ${
-                          totpEnabled ? "text-emerald-700" : "text-slate-400"
+                          totpEnabled ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"
                         }`}
                       >
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
-                            totpEnabled ? "bg-emerald-600" : "bg-slate-300"
+                            totpEnabled ? "bg-emerald-600" : "bg-input"
                           }`}
                         />
                         {totpEnabled ? "Configured" : "Not configured"}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-muted-foreground">
                       Generate time-based 6-digit verification codes using your mobile or desktop authenticator app
                     </p>
                   </div>
@@ -458,7 +448,7 @@ export function MfaEnrollmentCard() {
                       variant="outline"
                       onClick={() => void handleDisableTotp()}
                       disabled={busy}
-                      className="h-8 text-xs border-slate-200 text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                      className="h-control-sm border-border text-rose-600 dark:text-rose-400 hover:text-rose-700 dark:hover:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                     >
                       Remove
                     </Button>
@@ -468,7 +458,7 @@ export function MfaEnrollmentCard() {
                       variant="outline"
                       onClick={() => void handleStartTotp()}
                       disabled={busy}
-                      className="h-8 text-xs border-slate-200"
+                      className="h-control-sm border-border"
                     >
                       Set up authenticator
                     </Button>
@@ -477,10 +467,10 @@ export function MfaEnrollmentCard() {
               </div>
 
               {pendingSecret && (
-                <div className="ml-0 sm:ml-12 p-4 rounded-xl border border-slate-200/80 bg-slate-50/60 space-y-4">
+                <div className="ml-0 sm:ml-12 p-4 rounded-xl border border-border/80 bg-muted/60 space-y-4">
                   <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
                     {qrDataUrl && (
-                      <div className="p-2 rounded-lg bg-white border border-slate-200 shrink-0">
+                      <div className="p-2 rounded-lg bg-white border border-border shrink-0">
                         <img
                           src={qrDataUrl}
                           alt="Authenticator QR Code"
@@ -489,21 +479,21 @@ export function MfaEnrollmentCard() {
                       </div>
                     )}
                     <div className="space-y-2 flex-1 min-w-0">
-                      <p className="text-xs font-medium text-slate-800">
+                      <p className="text-xs font-medium text-foreground">
                         1. Scan the QR code with your authenticator app
                       </p>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-muted-foreground">
                         Can’t scan the barcode? Enter this setup key manually:
                       </p>
                       <div className="flex items-center gap-2">
-                        <code className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 font-mono text-xs text-slate-800 select-all break-all">
+                        <code className="px-2.5 py-1.5 rounded-lg bg-card border border-border font-mono text-xs text-foreground select-all break-all">
                           {pendingSecret}
                         </code>
                         <Button
                           type="button"
                           size="icon"
                           variant="outline"
-                          className="h-8 w-8 shrink-0 border-slate-200"
+                          className="h-control-sm w-8 shrink-0 border-border"
                           onClick={() => {
                             navigator.clipboard
                               .writeText(pendingSecret)
@@ -521,18 +511,18 @@ export function MfaEnrollmentCard() {
                           }}
                         >
                           {secretCopied ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                           ) : (
-                            <Copy className="w-3.5 h-3.5 text-slate-600" />
+                            <Copy className="w-3.5 h-3.5 text-muted-foreground" />
                           )}
                         </Button>
                       </div>
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-slate-200/70 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div className="pt-3 border-t border-border/70 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                     <div className="space-y-1.5 flex-1 max-w-xs">
-                      <Label className="text-xs font-medium text-slate-700">
+                      <Label className="text-xs font-medium text-foreground">
                         2. Enter the 6-digit code shown in your app
                       </Label>
                       <Input
@@ -541,7 +531,7 @@ export function MfaEnrollmentCard() {
                         placeholder="000000"
                         inputMode="numeric"
                         autoComplete="one-time-code"
-                        className="h-9 font-mono text-xs tracking-widest bg-white border-slate-200"
+                        className="h-control font-mono tracking-widest bg-card border-border"
                       />
                     </div>
                     <div className="flex items-center gap-2">
@@ -554,7 +544,7 @@ export function MfaEnrollmentCard() {
                           setOtpauthUri(null)
                           setTotpVerifyCode("")
                         }}
-                        className="h-9 text-xs text-slate-600"
+                        className="h-control text-muted-foreground"
                       >
                         Cancel
                       </Button>
@@ -563,7 +553,7 @@ export function MfaEnrollmentCard() {
                         size="sm"
                         onClick={handleEnableTotp}
                         disabled={busy || totpVerifyCode.trim().length < 6}
-                        className="h-9 text-xs bg-primary hover:bg-primary/90 text-white"
+                        className="h-control bg-primary hover:bg-primary/90 text-primary-foreground"
                       >
                         Verify & Save
                       </Button>
@@ -577,19 +567,19 @@ export function MfaEnrollmentCard() {
             <div className="p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-lg border border-slate-200/80 bg-slate-50 flex items-center justify-center shrink-0 mt-0.5">
-                    <KeyRound className="w-4 h-4 text-slate-700" strokeWidth={1.5} />
+                  <div className="w-9 h-9 rounded-lg border border-border/80 bg-muted flex items-center justify-center shrink-0 mt-0.5">
+                    <KeyRound className="w-4 h-4 text-foreground" strokeWidth={1.5} />
                   </div>
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-slate-900">
+                      <span className="text-xs font-semibold text-foreground">
                         Passkeys & Security Keys
                       </span>
-                      <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                      <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
                         {passkeys.length} registered
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-muted-foreground">
                       Sign in with Touch ID, Face ID, Windows Hello, or a hardware security key
                     </p>
                   </div>
@@ -604,7 +594,7 @@ export function MfaEnrollmentCard() {
                       setShowAddPasskey(true)
                     }}
                     disabled={busy}
-                    className="h-8 text-xs border-slate-200 shrink-0"
+                    className="h-control-sm border-border shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5 mr-1.5" />
                     Add a passkey
@@ -613,16 +603,16 @@ export function MfaEnrollmentCard() {
               </div>
 
               {showAddPasskey && (
-                <div className="ml-0 sm:ml-12 p-4 rounded-xl border border-slate-200/80 bg-slate-50/60 flex flex-col sm:flex-row sm:items-end gap-3">
+                <div className="ml-0 sm:ml-12 p-4 rounded-xl border border-border/80 bg-muted/60 flex flex-col sm:flex-row sm:items-end gap-3">
                   <div className="space-y-1.5 flex-1">
-                    <Label className="text-xs font-medium text-slate-700">
+                    <Label className="text-xs font-medium text-foreground">
                       Passkey or device name
                     </Label>
                     <Input
                       value={passkeyLabel}
                       onChange={(e) => setPasskeyLabel(e.target.value)}
                       placeholder="Enter device name"
-                      className="h-9 text-xs bg-white border-slate-200"
+                      className="h-control bg-card border-border"
                     />
                   </div>
                   <div className="flex items-center gap-2">
@@ -634,7 +624,7 @@ export function MfaEnrollmentCard() {
                         setPasskeyLabel("")
                         setShowAddPasskey(false)
                       }}
-                      className="h-9 text-xs text-slate-600"
+                      className="h-control text-muted-foreground"
                     >
                       Cancel
                     </Button>
@@ -643,7 +633,7 @@ export function MfaEnrollmentCard() {
                       size="sm"
                       onClick={() => void handleRegisterPasskey()}
                       disabled={busy}
-                      className="h-9 text-xs bg-primary hover:bg-primary/90 text-white"
+                      className="h-control bg-primary hover:bg-primary/90 text-primary-foreground"
                     >
                       Continue
                     </Button>
@@ -652,17 +642,17 @@ export function MfaEnrollmentCard() {
               )}
 
               {passkeys.length > 0 && (
-                <div className="ml-0 sm:ml-12 divide-y divide-slate-100 rounded-xl border border-slate-200/80 bg-white">
+                <div className="ml-0 sm:ml-12 divide-y divide-border rounded-xl border border-border/80 bg-card">
                   {passkeys.map((pk) => (
                     <div
                       key={pk.id}
                       className="px-3.5 py-2.5 flex items-center justify-between text-xs"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <KeyRound className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span className="font-medium text-slate-800 truncate">{pk.label}</span>
+                        <KeyRound className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                        <span className="font-medium text-foreground truncate">{pk.label}</span>
                         {pk.createdAt && (
-                          <span className="text-[11px] font-mono text-slate-400">
+                          <span className="text-[11px] font-mono text-muted-foreground">
                             Added {new Date(pk.createdAt).toLocaleDateString()}
                           </span>
                         )}
@@ -670,7 +660,7 @@ export function MfaEnrollmentCard() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        className="h-7 w-7 text-slate-400 hover:text-rose-600"
+                        className="h-7 w-7 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
                         onClick={() => {
                           if (window.confirm(`Remove passkey "${pk.label}" from your account?`)) {
                             void handleRemovePasskey(pk.id)
@@ -690,28 +680,28 @@ export function MfaEnrollmentCard() {
             <div className="p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-lg border border-slate-200/80 bg-slate-50 flex items-center justify-center shrink-0 mt-0.5">
-                    <Mail className="w-4 h-4 text-slate-700" strokeWidth={1.5} />
+                  <div className="w-9 h-9 rounded-lg border border-border/80 bg-muted flex items-center justify-center shrink-0 mt-0.5">
+                    <Mail className="w-4 h-4 text-foreground" strokeWidth={1.5} />
                   </div>
                   <div className="space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-slate-900">
+                      <span className="text-xs font-semibold text-foreground">
                         Recovery Email
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 text-[11px] font-mono ${
-                          secondaryVerified ? "text-emerald-700" : "text-slate-400"
+                          secondaryVerified ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"
                         }`}
                       >
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
-                            secondaryVerified ? "bg-emerald-600" : "bg-slate-300"
+                            secondaryVerified ? "bg-emerald-600" : "bg-input"
                           }`}
                         />
                         {secondaryVerified ? "Verified" : "Unverified"}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-muted-foreground">
                       Receive one-time verification codes at a secondary email address if you don’t have your device
                     </p>
                   </div>
@@ -725,14 +715,14 @@ export function MfaEnrollmentCard() {
                     value={secondaryEmail}
                     onChange={(e) => setSecondaryEmail(e.target.value)}
                     placeholder="backup@example.com"
-                    className="h-9 text-xs bg-white border-slate-200"
+                    className="h-control bg-card border-border"
                   />
                   <Button
                     size="sm"
                     variant="outline"
                     onClick={() => void handleSendSecondaryEmail()}
                     disabled={busy || !secondaryEmail.includes("@")}
-                    className="h-9 text-xs border-slate-200 shrink-0"
+                    className="h-control border-border shrink-0"
                   >
                     {secondaryVerified ? "Update & Verify" : "Send Verification Code"}
                   </Button>
@@ -745,13 +735,13 @@ export function MfaEnrollmentCard() {
                       onChange={(e) => setEmailVerifyCode(e.target.value)}
                       placeholder="6-digit code"
                       maxLength={6}
-                      className="h-9 font-mono text-xs tracking-widest bg-white border-slate-200"
+                      className="h-control font-mono tracking-widest bg-card border-border"
                     />
                     <Button
                       size="sm"
                       onClick={handleVerifySecondaryEmail}
                       disabled={busy || emailVerifyCode.trim().length < 6}
-                      className="h-9 text-xs bg-primary hover:bg-primary/90 text-white shrink-0"
+                      className="h-control bg-primary hover:bg-primary/90 text-primary-foreground shrink-0"
                     >
                       Verify
                     </Button>

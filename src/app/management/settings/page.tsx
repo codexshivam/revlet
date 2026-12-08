@@ -17,8 +17,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { Loader2, LogOut, Info, Download, Trash2, ExternalLink, Sun, Moon, Monitor, User, Shield, Palette, Lock, Users, Mail } from "lucide-react"
-import { useTheme, type Theme } from "@/components/theme/theme-provider"
+import { Loader2, LogOut, Info, Download, Trash2, ExternalLink, Moon, Monitor, User, Shield, Palette, Lock, Users, Mail } from "lucide-react"
+import { useTheme } from "@/components/theme/theme-provider"
 import { exportPersonalAccountData, deletePersonalAccount, syncAccountProfile } from "@/app/actions/account-privacy"
 import { useUser, useAuth, useFirestore } from "@/firebase"
 import { hasTelemetryConsent, setTelemetryConsent } from "@/firebase/telemetry"
@@ -45,7 +45,7 @@ import {
 export default function SettingsPage() {
   const router = useRouter()
   const { user, loading } = useUser()
-  const { theme, setTheme } = useTheme()
+  const { theme, resolvedTheme, ready, setTheme } = useTheme()
   const [activeSection, setActiveSection] = useState<"profile" | "security" | "appearance" | "privacy">("profile")
   const auth = useAuth()
   const db = useFirestore()
@@ -399,28 +399,15 @@ export default function SettingsPage() {
   if (loading) {
     return (
       <DashboardShell>
-        <div className="max-w-5xl mx-auto space-y-6">
-          <Skeleton className="h-8 w-48" />
-          <div className="flex flex-col lg:flex-row gap-6">
-            <div className="hidden lg:flex flex-col gap-2 w-56 shrink-0">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-10 w-full rounded-lg" />
+        <div className="min-w-0 w-full space-y-6">
+          <PageHeader title="Account Settings" />
+          <div role="status" aria-label="Loading settings" className="space-y-6">
+            <div className="workspace-sections">
+              {Array.from({ length: 4 }, (_, index) => (
+                <Skeleton key={index} className="h-control w-32 rounded-control" />
               ))}
             </div>
-            <div className="flex-1 space-y-4">
-              {Array.from({ length: 2 }).map((_, i) => (
-                <Card key={i} className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
-                  <CardHeader className="p-6 pb-4 space-y-2">
-                    <Skeleton className="h-4 w-32" />
-                    <Skeleton className="h-3 w-56" />
-                  </CardHeader>
-                  <CardContent className="p-6 pt-0 space-y-3">
-                    <Skeleton className="h-10 w-full rounded-md" />
-                    <Skeleton className="h-9 w-28 rounded-md" />
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+            <Skeleton className="h-48 w-full rounded-panel" />
           </div>
         </div>
       </DashboardShell>
@@ -436,127 +423,71 @@ export default function SettingsPage() {
 
   return (
     <DashboardShell>
-      <div className="max-w-5xl mx-auto space-y-6 animate-in fade-in duration-300">
+      <div className="min-w-0 w-full space-y-6">
         {/* Header */}
         <PageHeader title="Account Settings" />
 
-        {/* Mobile Pill Navigation */}
-        <div className="lg:hidden flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1" role="tablist" aria-label="Settings sections">
+        <nav className="workspace-sections" aria-label="Settings sections">
           {navItems.map(({ id, label, icon: Icon }) => {
             const active = activeSection === id
             return (
-              <button
+              <Button
                 key={id}
                 type="button"
-                role="tab"
-                aria-selected={active}
+                variant={active ? "secondary" : "ghost"}
+                aria-current={active ? "true" : undefined}
                 onClick={() => setActiveSection(id)}
-                className={`inline-flex items-center gap-2 px-3 h-10 rounded-lg text-xs font-medium whitespace-nowrap transition-colors shrink-0 ${
-                  active
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-card border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
+                className="justify-start"
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{label}</span>
-              </button>
+                <Icon aria-hidden="true" />
+                {label}
+              </Button>
             )
           })}
-        </div>
+        </nav>
 
-        <div className="flex flex-col lg:flex-row gap-6 items-start">
-          {/* Desktop Sticky Sidebar Navigation */}
-          <aside className="hidden lg:flex flex-col gap-1 w-56 shrink-0 sticky top-20">
-            {navItems.map(({ id, label, icon: Icon }) => {
-              const active = activeSection === id
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setActiveSection(id)}
-                  className={`w-full flex items-center gap-2.5 px-3 h-10 rounded-lg text-xs font-medium transition-colors text-left ${
-                    active
-                      ? "bg-card text-foreground border border-border shadow-xs font-semibold"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{label}</span>
-                </button>
-              )
-            })}
-
-            <div className="pt-4 mt-4 border-t border-border space-y-1">
-              <div className="px-3 pb-1 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                Workspace
-              </div>
-              <button
-                type="button"
-                onClick={() => router.push("/management/team")}
-                className="w-full flex items-center justify-between px-3 h-10 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Users className="h-4 w-4 shrink-0" />
-                  <span>Team Management</span>
-                </span>
-                <ExternalLink className="h-3 w-3 opacity-60" />
-              </button>
-              <button
-                type="button"
-                onClick={() => router.push("/services/email")}
-                className="w-full flex items-center justify-between px-3 h-10 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Mail className="h-4 w-4 shrink-0" />
-                  <span>Email & DNS</span>
-                </span>
-                <ExternalLink className="h-3 w-3 opacity-60" />
-              </button>
-            </div>
-          </aside>
-
-          {/* Main Content Area */}
-          <div className="flex-1 min-w-0 w-full space-y-6">
-
+        <div className="min-w-0 space-y-6">
         {/* Appearance */}
         {activeSection === "appearance" && (
         <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
           <CardHeader className="p-6 pb-4">
-            <CardTitle className="text-sm font-headline font-semibold text-foreground">
+            <CardTitle className="font-headline font-semibold text-foreground">
               Appearance
             </CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
+            <CardDescription className="text-muted-foreground">
               Choose how Revlet looks on this device
             </CardDescription>
           </CardHeader>
           <CardContent className="p-6 pt-0">
-            <div className="grid grid-cols-3 gap-3 max-w-md" role="radiogroup" aria-label="Theme mode">
-              {(
-                [
-                  { value: "light", label: "Light", icon: Sun },
-                  { value: "dark", label: "Dark", icon: Moon },
-                  { value: "system", label: "System", icon: Monitor },
-                ] as const
-              ).map(({ value, label, icon: Icon }) => {
-                const isSelected = theme === value
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    onClick={() => setTheme(value as Theme)}
-                    className={`flex flex-col items-center justify-center gap-2 rounded-lg border p-3 text-xs font-medium transition-colors ${
-                      isSelected
-                        ? "border-primary bg-primary/10 text-foreground"
-                        : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    <span>{label}</span>
-                  </button>
-                )
-              })}
+            <div className="w-full divide-y divide-border rounded-lg border border-border bg-background">
+              <div className="flex min-h-16 items-center gap-3 p-3 sm:px-4">
+                <Moon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <div className="min-w-0 flex-1">
+                  <Label htmlFor="settings-dark-mode" className="text-sm">Dark mode</Label>
+                  <p id="settings-dark-mode-description" className="text-xs text-muted-foreground">
+                    {ready && theme === "system" ? "Follows your device appearance." : "Use a dark appearance in Revlet."}
+                  </p>
+                </div>
+                <Switch
+                  id="settings-dark-mode"
+                  aria-describedby="settings-dark-mode-description"
+                  checked={resolvedTheme === "dark"}
+                  disabled={!ready}
+                  onCheckedChange={(checked) => setTheme(checked ? "dark" : "light")}
+                  className="border-border"
+                />
+              </div>
+              <div className="flex min-h-16 items-center gap-3 p-3 sm:px-4">
+                <Monitor className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <Label htmlFor="settings-system-theme" className="min-w-0 flex-1 text-sm">Follow system</Label>
+                <Switch
+                  id="settings-system-theme"
+                  checked={theme === "system"}
+                  disabled={!ready}
+                  onCheckedChange={(checked) => setTheme(checked ? "system" : resolvedTheme)}
+                  className="border-border"
+                />
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -567,10 +498,10 @@ export default function SettingsPage() {
         <>
         <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
           <CardHeader className="p-6 pb-4">
-            <CardTitle className="text-sm font-headline font-semibold text-foreground">
+            <CardTitle className="font-headline font-semibold text-foreground">
               Profile Details
             </CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
+            <CardDescription className="text-muted-foreground">
               Display name shown across your organizations and administrative activities
             </CardDescription>
           </CardHeader>
@@ -582,7 +513,7 @@ export default function SettingsPage() {
               <Input
                 id="display-name"
                 placeholder="Alex Morgan"
-                className="h-9 text-xs border-border rounded-lg bg-background"
+                className="h-control border-border rounded-lg bg-background"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -596,7 +527,7 @@ export default function SettingsPage() {
                 id="readonly-email"
                 value={user?.email || ""}
                 disabled
-                className="h-9 text-xs font-mono bg-muted border-border rounded-lg text-muted-foreground cursor-not-allowed"
+                className="h-control font-mono bg-muted border-border rounded-lg text-muted-foreground cursor-not-allowed"
               />
             </div>
 
@@ -604,7 +535,7 @@ export default function SettingsPage() {
               <Button
                 onClick={handleUpdateName}
                 disabled={isUpdatingName || !name.trim()}
-                className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-9 px-4 rounded-lg transition-colors"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium h-control px-4 rounded-lg transition-colors"
               >
                 {isUpdatingName && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" strokeWidth={1.5} />
@@ -618,10 +549,10 @@ export default function SettingsPage() {
         {/* 2. Administrative Email Change */}
         <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
           <CardHeader className="p-6 pb-4">
-            <CardTitle className="text-sm font-headline font-semibold text-foreground">
+            <CardTitle className="font-headline font-semibold text-foreground">
               Administrative Email
             </CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
+            <CardDescription className="text-muted-foreground">
               Update your primary login address. A verification link will be sent to confirm ownership
             </CardDescription>
           </CardHeader>
@@ -635,7 +566,7 @@ export default function SettingsPage() {
                   id="new-email"
                   type="email"
                   placeholder="admin@example.com"
-                  className="h-9 text-xs border-border rounded-lg bg-background"
+                  className="h-control border-border rounded-lg bg-background"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                 />
@@ -648,7 +579,7 @@ export default function SettingsPage() {
                   id="verify-pass"
                   type="password"
                   placeholder="••••••••"
-                  className="h-9 text-xs border-border rounded-lg bg-background"
+                  className="h-control border-border rounded-lg bg-background"
                   value={emailConfirmPass}
                   onChange={(e) => setEmailConfirmPass(e.target.value)}
                 />
@@ -681,7 +612,7 @@ export default function SettingsPage() {
               <Button
                 onClick={() => void handleUpdateEmail()}
                 disabled={isUpdatingEmail || !newEmail.trim() || !emailConfirmPass}
-                className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-9 px-4 rounded-lg transition-colors"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium h-control px-4 rounded-lg transition-colors"
               >
                 {isUpdatingEmail && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" strokeWidth={1.5} />
@@ -699,10 +630,10 @@ export default function SettingsPage() {
         <>
         <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
           <CardHeader className="p-6 pb-4">
-            <CardTitle className="text-sm font-headline font-semibold text-foreground">
+            <CardTitle className="font-headline font-semibold text-foreground">
               Password and Security
             </CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
+            <CardDescription className="text-muted-foreground">
               Protect your administrative account with a strong password of at least 12 characters
             </CardDescription>
           </CardHeader>
@@ -716,7 +647,7 @@ export default function SettingsPage() {
                 type="password"
                 autoComplete="current-password"
                 placeholder="••••••••••••"
-                className="h-9 text-base sm:text-xs border-border rounded-lg bg-background"
+                className="h-control border-border rounded-lg bg-background"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
               />
@@ -732,7 +663,7 @@ export default function SettingsPage() {
                   type="password"
                   autoComplete="new-password"
                   placeholder="Minimum 12 characters"
-                  className="h-9 text-base sm:text-xs border-border rounded-lg bg-background"
+                  className="h-control border-border rounded-lg bg-background"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                 />
@@ -746,7 +677,7 @@ export default function SettingsPage() {
                   type="password"
                   autoComplete="new-password"
                   placeholder="Re-enter password"
-                  className="h-9 text-base sm:text-xs border-border rounded-lg bg-background"
+                  className="h-control border-border rounded-lg bg-background"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                 />
@@ -762,7 +693,7 @@ export default function SettingsPage() {
                   newPassword.length < 12 ||
                   newPassword !== confirmPassword
                 }
-                className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-9 px-4 rounded-lg transition-colors"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium h-control px-4 rounded-lg transition-colors"
               >
                 {isUpdatingPassword && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" strokeWidth={1.5} />
@@ -783,10 +714,10 @@ export default function SettingsPage() {
         <>
         <Card id="privacy" className="rounded-xl border border-border shadow-none bg-card">
           <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-headline font-semibold text-foreground">
+            <CardTitle className="font-headline font-semibold text-foreground">
               Data &amp; Privacy
             </CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
+            <CardDescription className="text-muted-foreground">
               Download a machine-readable copy of your personal account data or permanently erase your account. Delete any organizations you own from Account Home first. Read our <a href="https://revlet.me/privacy/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Privacy Policy</a>, <a href="https://revlet.me/terms/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Terms</a> and <a href="https://revlet.me/cookies/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Cookie Policy</a>, or write to <a href="mailto:revlet@shivm.co" className="underline hover:text-primary">revlet@shivm.co</a> for other data requests.
             </CardDescription>
           </CardHeader>
@@ -795,7 +726,7 @@ export default function SettingsPage() {
               variant="outline"
               onClick={() => void handleExportAccountData()}
               disabled={isExportingData}
-              className="h-9 text-xs font-medium rounded-lg border-border"
+              className="h-control font-medium rounded-lg border-border"
             >
               {isExportingData ? (
                 <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -810,7 +741,7 @@ export default function SettingsPage() {
                 setDeleteConfirmEmail("")
                 setIsDeleteAccountOpen(true)
               }}
-              className="h-9 text-xs font-medium rounded-lg border-rose-200 dark:border-rose-800 text-destructive hover:bg-rose-50 dark:hover:bg-rose-900/30 hover:text-destructive"
+              className="h-control font-medium rounded-lg border-rose-200 dark:border-rose-800 text-destructive hover:bg-rose-50 dark:hover:bg-rose-900/30 hover:text-destructive"
             >
               <Trash2 className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.5} />
               Delete Personal Account
@@ -821,10 +752,10 @@ export default function SettingsPage() {
         {/* 6. Legal Policies & Telemetry */}
         <Card className="rounded-xl border border-border shadow-none bg-card">
           <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-headline font-semibold text-foreground">
+            <CardTitle className="font-headline font-semibold text-foreground">
               Legal Policies &amp; Telemetry
             </CardTitle>
-            <CardDescription className="text-xs text-muted-foreground">
+            <CardDescription className="text-muted-foreground">
               Review our platform policies or manage optional diagnostics and telemetry preferences.
             </CardDescription>
           </CardHeader>
@@ -897,15 +828,24 @@ export default function SettingsPage() {
             variant="outline"
             onClick={() => setIsSignOutOpen(true)}
             disabled={isLoggingOut}
-            className="border-border text-destructive hover:bg-destructive/10 hover:text-destructive text-xs font-medium h-9 px-4 rounded-lg transition-colors shrink-0"
+            className="border-border text-destructive hover:bg-destructive/10 hover:text-destructive font-medium h-control px-4 rounded-lg transition-colors shrink-0"
           >
             <LogOut className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.5} />
             <span>Sign Out</span>
           </Button>
         </div>
         )}
-          </div>
         </div>
+        <nav aria-label="Workspace settings" className="flex flex-wrap gap-2 border-t border-border pt-4">
+          <Button variant="ghost" onClick={() => router.push("/management/team")}>
+            <Users aria-hidden="true" />
+            Team Management
+          </Button>
+          <Button variant="ghost" onClick={() => router.push("/services/email")}>
+            <Mail aria-hidden="true" />
+            Email &amp; DNS
+          </Button>
+        </nav>
       </div>
 
       {/* Confirmation Dialog for Sign Out */}
@@ -922,14 +862,14 @@ export default function SettingsPage() {
           <AlertDialogFooter className="gap-2 pt-2">
             <AlertDialogCancel
               disabled={isLoggingOut}
-              className="h-9 text-xs font-medium rounded-lg border-border"
+              className="h-control font-medium rounded-lg border-border"
             >
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
               onClick={handleLogout}
               disabled={isLoggingOut}
-              className="h-9 text-xs font-medium bg-destructive hover:bg-destructive/90 text-destructive-foreground rounded-lg"
+              className="h-control font-medium bg-destructive hover:bg-destructive/90 text-destructive-foreground rounded-lg"
             >
               {isLoggingOut && (
                 <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -977,14 +917,14 @@ export default function SettingsPage() {
                     value={deleteConfirmEmail}
                     onChange={(e) => setDeleteConfirmEmail(e.target.value)}
                     placeholder={user?.email || "you@example.com"}
-                    className="h-9 text-xs border-border bg-background"
+                    className="h-control border-border bg-background"
                   />
                 </div>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-2 pt-2">
-            <AlertDialogCancel disabled={isDeletingAccount} className="h-9 text-xs font-medium rounded-lg border-border">
+            <AlertDialogCancel disabled={isDeletingAccount} className="h-control font-medium rounded-lg border-border">
               Cancel
             </AlertDialogCancel>
             <Button
@@ -995,7 +935,7 @@ export default function SettingsPage() {
                 deleteConfirmEmail.trim().toLowerCase() !== user.email.toLowerCase()
               }
               onClick={() => void handleDeletePersonalAccount()}
-              className="h-9 text-xs font-medium rounded-lg"
+              className="h-control font-medium rounded-lg"
             >
               {isDeletingAccount && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
               Permanently Delete Account

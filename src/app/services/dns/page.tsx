@@ -123,7 +123,7 @@ type DNSRecord = {
 
 function DNSRecordsSkeleton() {
   return (
-    <div className="w-full divide-y divide-slate-100 bg-white">
+    <div className="w-full divide-y divide-border bg-card">
       {[1, 2, 3, 4, 5].map((i) => (
         <div key={i} className="flex items-center gap-4 py-4 px-6">
           <Skeleton className="h-5 w-12 rounded" />
@@ -901,13 +901,13 @@ export default function DNSManagementPage() {
   if (isLoadingOrgs && orgs.length === 0) {
     return (
       <DashboardShell>
-        <div className="space-y-8 animate-in fade-in duration-300">
+        <div className="min-w-0 w-full space-y-6">
           <div className="space-y-2">
             <Skeleton className="h-7 w-48" />
             <Skeleton className="h-4 w-72" />
           </div>
-          <Card className="bg-white border-slate-200 shadow-none rounded-xl">
-            <CardHeader className="border-b border-slate-100 py-4 px-6">
+          <Card className="bg-card border-border shadow-none rounded-xl">
+            <CardHeader className="border-b border-border py-4 px-6">
               <Skeleton className="h-4 w-40" />
             </CardHeader>
             <CardContent className="p-0">
@@ -921,16 +921,16 @@ export default function DNSManagementPage() {
 
   return (
     <DashboardShell>
-      <div className="space-y-8 animate-in fade-in duration-300">
+      <div className="min-w-0 w-full space-y-6">
         {/* Header */}
         <PageHeader
           title="DNS Management"
           description={
             selectedOrg ? (
               <span className="inline-flex flex-wrap items-center gap-2">
-                <span className="font-mono text-xs text-slate-700">{selectedOrg.domain}</span>
+                <span className="font-mono text-xs text-foreground">{selectedOrg.domain}</span>
                 {isViewOnly && (
-                  <Badge variant="outline" className="text-[11px] font-medium bg-slate-100 text-slate-700 border-slate-300">
+                  <Badge variant="outline" className="text-[11px] font-medium bg-muted text-foreground border-input">
                     View only
                   </Badge>
                 )}
@@ -944,7 +944,7 @@ export default function DNSManagementPage() {
                   <Button
                     asChild
                     variant="outline"
-                    className="h-9 px-3 bg-white border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg shadow-none hidden sm:inline-flex items-center gap-1.5"
+                    className="h-control px-3 bg-card border-border hover:bg-background text-foreground font-medium rounded-lg shadow-none hidden sm:inline-flex items-center gap-1.5"
                   >
                     <Link
                       href={`${buildOrgRoute("team")}?inviteOrg=${encodeURIComponent(selectedOrg.id)}&preset=dns-viewer`}
@@ -964,7 +964,7 @@ export default function DNSManagementPage() {
                       setFormData({ type: "A", name: "", content: "", ttl: "Auto", proxied: true, priority: 10 })
                       setIsDialogOpen(true)
                     }}
-                    className="h-9 px-4 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none flex items-center gap-1.5 disabled:opacity-50"
+                    className="h-control px-4 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Record</span>
@@ -977,7 +977,7 @@ export default function DNSManagementPage() {
                       variant="outline"
                       size="icon"
                       aria-label="DNS zone actions"
-                      className="h-9 w-9 bg-white border-slate-200 hover:bg-slate-50 rounded-lg text-slate-600"
+                      className="h-control w-9 bg-card border-border hover:bg-background rounded-lg text-muted-foreground"
                     >
                       <MoreVertical className="w-4 h-4" />
                     </Button>
@@ -989,7 +989,7 @@ export default function DNSManagementPage() {
                         loadSnapshots()
                         setIsSnapshotsOpen(true)
                       }}
-                      className="group gap-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-500 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                      className="group gap-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
                     >
                       <History className="w-4 h-4" />
                       <span>Snapshots and History</span>
@@ -998,7 +998,7 @@ export default function DNSManagementPage() {
                       <DropdownMenuItem
                         disabled={Boolean(permissionWarning)}
                         onClick={() => setIsImportDialogOpen(true)}
-                        className="group gap-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-500 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                        className="group gap-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
                       >
                         <Upload className="w-4 h-4" />
                         <span>Import Zone File</span>
@@ -1006,7 +1006,7 @@ export default function DNSManagementPage() {
                     )}
                     <DropdownMenuItem
                       onClick={handleExportBIND}
-                      className="group gap-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-500 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                      className="group gap-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
                     >
                       <Download className="w-4 h-4" />
                       <span>Export Zone File</span>
@@ -1016,7 +1016,7 @@ export default function DNSManagementPage() {
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
                           onClick={() => setIsDisableDialogOpen(true)}
-                          className="group gap-2 text-destructive focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white text-xs cursor-pointer rounded-md"
+                          className="group gap-2 text-destructive focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground text-xs cursor-pointer rounded-md"
                         >
                           <ShieldAlert className="w-4 h-4" />
                           <span>Disable DNS Service</span>
@@ -1042,7 +1042,7 @@ export default function DNSManagementPage() {
             {/* Widget 1: DNS Activation Widget (65% Blue Features / 35% Activation Types) */}
             <ServiceActivationCard
               domain={selectedOrg.domain}
-              domainIcon={<Globe className="w-3.5 h-3.5 text-white" />}
+              domainIcon={<Globe className="w-3.5 h-3.5" />}
               title="DNS Management Service"
               description="Centralized authoritative DNS control for your organization with automated safety snapshots and multi-record propagation."
               features={[
@@ -1070,15 +1070,15 @@ export default function DNSManagementPage() {
               rightPanel={
                 <div className="space-y-5">
                   <div className="space-y-1">
-                    <h3 className="text-sm font-semibold text-slate-900">Activation Types</h3>
-                    <p className="text-xs text-slate-500">Choose how you want to manage {selectedOrg.domain}.</p>
+                    <h3 className="text-sm font-semibold text-foreground">Activation Types</h3>
+                    <p className="text-xs text-muted-foreground">Choose how you want to manage {selectedOrg.domain}.</p>
                   </div>
 
                   {/* Option 1: Revlet Platform Managed */}
-                  <div className="p-4 rounded-lg border border-slate-200 bg-slate-50/60 space-y-3">
+                  <div className="p-4 rounded-lg border border-border bg-background/60 space-y-3">
                     <div className="space-y-1">
-                      <p className="text-xs font-semibold text-slate-900">Managed by Revlet Platform</p>
-                      <p className="text-xs text-slate-500 leading-relaxed">
+                      <p className="text-xs font-semibold text-foreground">Managed by Revlet Platform</p>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
                         Nameservers and complete DNS service managed by Revlet Platform.
                       </p>
                     </div>
@@ -1086,23 +1086,23 @@ export default function DNSManagementPage() {
                       <Button
                         onClick={() => void handleRequestDNS()}
                         disabled={isRequesting}
-                        className="w-full h-9 bg-slate-900 hover:bg-black text-white text-xs font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
+                        className="w-full h-control bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
                       >
                         {isRequesting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                         {isRequesting ? "Activating..." : "Activate"}
                       </Button>
                     ) : (
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-muted-foreground">
                         Only organization owners can activate DNS management.
                       </p>
                     )}
                   </div>
 
                   {/* Option 2: Bring Your Own Token */}
-                  <div className="p-4 rounded-lg border border-slate-200 bg-white space-y-3">
+                  <div className="p-4 rounded-lg border border-border bg-card space-y-3">
                     <div className="space-y-1">
-                      <p className="text-xs font-semibold text-slate-900">Bring Your Own Token</p>
-                      <p className="text-xs text-slate-500 leading-relaxed">
+                      <p className="text-xs font-semibold text-foreground">Bring Your Own Token</p>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
                         Verify scoped access and connect your existing zone if you need your own Cloudflare control.
                       </p>
                     </div>
@@ -1117,14 +1117,14 @@ export default function DNSManagementPage() {
                             placeholder="Paste scoped API token"
                             value={apiTokenInput}
                             onChange={(e) => setApiTokenInput(e.target.value)}
-                            className="h-9 font-mono text-xs pr-9 border-slate-200 bg-white rounded-lg focus-visible:ring-primary/20"
+                            className="h-control font-mono pr-9 border-border bg-card rounded-lg focus-visible:ring-primary/20"
                           />
                           <button
                             type="button"
                             onClick={() => setShowTokenSecret(!showTokenSecret)}
                             aria-label={showTokenSecret ? "Hide API token" : "Reveal API token"}
                             aria-pressed={showTokenSecret}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-muted-foreground transition-colors"
                             title={showTokenSecret ? "Hide secret" : "Reveal secret"}
                           >
                             {showTokenSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -1133,14 +1133,14 @@ export default function DNSManagementPage() {
                         <Button
                           onClick={() => void handleConnectToken()}
                           disabled={isConnectingToken || !apiTokenInput.trim()}
-                          className="w-full h-9 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
+                          className="w-full h-control bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
                         >
                           {isConnectingToken && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                           {isConnectingToken ? "Verifying Access..." : "Activate with Cloudflare"}
                         </Button>
                       </>
                     ) : (
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-muted-foreground">
                         Only organization owners can connect a Cloudflare API token.
                       </p>
                     )}
@@ -1150,13 +1150,13 @@ export default function DNSManagementPage() {
             />
 
             {/* Widget 2: Bring Your Own Token Guideline Widget */}
-            <Card className="bg-white border-slate-200 shadow-none rounded-xl">
-              <CardHeader className="border-b border-slate-100 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <Card className="bg-card border-border shadow-none rounded-xl">
+              <CardHeader className="border-b border-border px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
-                  <CardTitle className="text-sm font-semibold text-slate-900">
+                  <CardTitle className="font-semibold text-foreground">
                     Bring Your Own Token Guidelines
                   </CardTitle>
-                  <CardDescription className="text-xs text-slate-500">
+                  <CardDescription className="text-muted-foreground">
                     Follow these steps to generate a scoped token for {selectedOrg.domain}.
                   </CardDescription>
                 </div>
@@ -1167,36 +1167,36 @@ export default function DNSManagementPage() {
                 >
                   <Button
                     variant="outline"
-                    className="h-9 px-3.5 text-xs font-medium border-slate-200 hover:bg-slate-50 rounded-lg flex items-center gap-1.5"
+                    className="h-control px-3.5 font-medium border-border hover:bg-background rounded-lg flex items-center gap-1.5"
                   >
                     <span>Go to Cloudflare</span>
-                    <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+                    <ExternalLink className="w-3.5 h-3.5 text-muted-foreground" />
                   </Button>
                 </a>
               </CardHeader>
 
               <CardContent className="p-6">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-                  <div className="p-4 rounded-lg bg-slate-50/60 border border-slate-200/80 space-y-1.5">
-                    <p className="font-mono text-xs text-slate-500">Step 01</p>
-                    <p className="font-medium text-slate-900">Select Required Permissions</p>
-                    <p className="text-slate-500 leading-relaxed">
-                      Click <strong>Go to Cloudflare</strong> to open the token template with <code className="font-mono text-slate-700 bg-white px-1 py-0.5 rounded border border-slate-200">Zone: DNS (Edit)</code> and <code className="font-mono text-slate-700 bg-white px-1 py-0.5 rounded border border-slate-200">Zone: Zone (Read)</code> pre-selected.
+                  <div className="p-4 rounded-lg bg-background/60 border border-border/80 space-y-1.5">
+                    <p className="font-mono text-xs text-muted-foreground">Step 01</p>
+                    <p className="font-medium text-foreground">Select Required Permissions</p>
+                    <p className="text-muted-foreground leading-relaxed">
+                      Click <strong>Go to Cloudflare</strong> to open the token template with <code className="font-mono text-foreground bg-card px-1 py-0.5 rounded border border-border">Zone: DNS (Edit)</code> and <code className="font-mono text-foreground bg-card px-1 py-0.5 rounded border border-border">Zone: Zone (Read)</code> pre-selected.
                     </p>
                   </div>
 
-                  <div className="p-4 rounded-lg bg-slate-50/60 border border-slate-200/80 space-y-1.5">
-                    <p className="font-mono text-xs text-slate-500">Step 02</p>
-                    <p className="font-medium text-slate-900">Scope to Your Domain</p>
-                    <p className="text-slate-500 leading-relaxed">
-                      Under <strong>Zone Resources</strong>, select <span className="text-slate-800">Include → Specific zone → {selectedOrg.domain}</span> so access is strictly isolated to this domain.
+                  <div className="p-4 rounded-lg bg-background/60 border border-border/80 space-y-1.5">
+                    <p className="font-mono text-xs text-muted-foreground">Step 02</p>
+                    <p className="font-medium text-foreground">Scope to Your Domain</p>
+                    <p className="text-muted-foreground leading-relaxed">
+                      Under <strong>Zone Resources</strong>, select <span className="text-foreground">Include → Specific zone → {selectedOrg.domain}</span> so access is strictly isolated to this domain.
                     </p>
                   </div>
 
-                  <div className="p-4 rounded-lg bg-slate-50/60 border border-slate-200/80 space-y-1.5">
-                    <p className="font-mono text-xs text-slate-500">Step 03</p>
-                    <p className="font-medium text-slate-900">Verify &amp; Activate</p>
-                    <p className="text-slate-500 leading-relaxed">
+                  <div className="p-4 rounded-lg bg-background/60 border border-border/80 space-y-1.5">
+                    <p className="font-mono text-xs text-muted-foreground">Step 03</p>
+                    <p className="font-medium text-foreground">Verify &amp; Activate</p>
+                    <p className="text-muted-foreground leading-relaxed">
                       Copy the token, paste it under <strong>Bring Your Own Token</strong> above, and click <strong>Activate with Cloudflare</strong>.
                     </p>
                   </div>
@@ -1206,13 +1206,13 @@ export default function DNSManagementPage() {
           </div>
         ) : (
           /* STATE 3: Active DNS Workspace */
-          <div className="space-y-6 animate-in fade-in duration-300">
+          <div className="min-w-0 w-full space-y-6">
             {/* Background Token Permission Warning Widget */}
             {permissionWarning && (
-              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-3">
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-300 flex items-start gap-3">
+                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <div className="space-y-0.5 text-xs">
-                  <p className="font-semibold text-amber-900">
+                  <p className="font-semibold text-amber-900 dark:text-amber-300">
                     Missing or Invalid Access Permissions
                   </p>
                   <p className="text-amber-800 leading-relaxed">
@@ -1223,14 +1223,14 @@ export default function DNSManagementPage() {
             )}
 
             {/* Nameservers Card */}
-            <Card className="bg-white border-slate-200 shadow-none rounded-xl overflow-hidden">
+            <Card className="bg-card border-border shadow-none rounded-xl overflow-hidden">
               <CardHeader
-                className="bg-slate-50/50 flex flex-row items-center justify-between py-3.5 px-6 cursor-pointer hover:bg-slate-50 transition-colors border-b border-slate-100"
+                className="bg-background/50 flex flex-row items-center justify-between py-3.5 px-6 cursor-pointer hover:bg-background transition-colors border-b border-border"
                 onClick={() => setIsNameserversExpanded(!isNameserversExpanded)}
               >
                 <div className="flex items-center gap-2">
-                  <Server className="w-4 h-4 text-slate-400" />
-                  <CardTitle className="text-xs font-semibold text-slate-700">
+                  <Server className="w-4 h-4 text-muted-foreground" />
+                  <CardTitle className="font-semibold text-foreground">
                     Network Nameservers
                   </CardTitle>
                 </div>
@@ -1242,17 +1242,17 @@ export default function DNSManagementPage() {
                       className={cn(
                         "px-2 py-0.5 rounded text-xs font-medium border",
                         zoneDetails?.status === "active"
-                          ? "bg-emerald-50 text-emerald-700 border-emerald-200/60"
-                          : "bg-amber-50 text-amber-700 border-amber-200/60"
+                          ? "bg-emerald-50 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800"
+                          : "bg-amber-50 text-amber-700 dark:text-amber-300 border-amber-200/60 dark:border-amber-800"
                       )}
                     >
                       {zoneDetails?.status ? zoneDetails.status.charAt(0).toUpperCase() + zoneDetails.status.slice(1) : "Pending"}
                     </span>
                   )}
                   {isNameserversExpanded ? (
-                    <ChevronUp className="w-4 h-4 text-slate-400" />
+                    <ChevronUp className="w-4 h-4 text-muted-foreground" />
                   ) : (
-                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                    <ChevronDown className="w-4 h-4 text-muted-foreground" />
                   )}
                 </div>
               </CardHeader>
@@ -1266,7 +1266,7 @@ export default function DNSManagementPage() {
                         <Skeleton className="h-10 w-full rounded-lg" />
                         <Skeleton className="h-10 w-full rounded-lg" />
                       </div>
-                      <div className="border-t md:border-t-0 md:border-l border-slate-100 pt-6 md:pt-0 pl-0 md:pl-6 space-y-3">
+                      <div className="border-t md:border-t-0 md:border-l border-border pt-6 md:pt-0 pl-0 md:pl-6 space-y-3">
                         <Skeleton className="h-3.5 w-32" />
                         <Skeleton className="h-4 w-3/4" />
                         <Skeleton className="h-16 w-full rounded-lg" />
@@ -1275,54 +1275,54 @@ export default function DNSManagementPage() {
                   ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="space-y-3">
-                      <p className="text-xs font-medium text-slate-500">Assigned Nameservers</p>
+                      <p className="text-xs font-medium text-muted-foreground">Assigned Nameservers</p>
                       <div className="space-y-2">
                         {(zoneDetails?.nameServers || []).map((ns: string) => (
                           <div
                             key={ns}
-                            className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-lg group hover:border-slate-300 cursor-pointer transition-colors"
+                            className="flex items-center justify-between p-3 bg-background border border-border rounded-lg group hover:border-input cursor-pointer transition-colors"
                             onClick={() => handleCopyText(ns)}
                           >
-                            <code className="text-xs font-mono text-slate-800">{ns}</code>
+                            <code className="text-xs font-mono text-foreground">{ns}</code>
                             {copiedText === ns ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                             ) : (
-                              <Copy className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-700 transition-colors" />
+                              <Copy className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-colors" />
                             )}
                           </div>
                         ))}
                         {!zoneDetails?.nameServers?.length && (
-                          <p className="text-xs text-slate-400 italic">Nameservers will appear once initialized.</p>
+                          <p className="text-xs text-muted-foreground italic">Nameservers will appear once initialized.</p>
                         )}
                       </div>
                     </div>
 
                     {(selectedOrg?.cloudflareTokenAudit?.masked || selectedOrg?.cloudflareTokenMasked) ? (
-                      <div className="border-t md:border-t-0 md:border-l border-slate-100 pt-6 md:pt-0 pl-0 md:pl-6 space-y-3">
+                      <div className="border-t md:border-t-0 md:border-l border-border pt-6 md:pt-0 pl-0 md:pl-6 space-y-3">
                         <div className="space-y-1">
-                          <p className="text-xs font-medium text-slate-500">API Connection</p>
-                          <p className="text-xs text-slate-700">
-                            Authenticated via scoped API token on zone <span className="font-mono text-slate-900">{selectedOrg.domain}</span>.
+                          <p className="text-xs font-medium text-muted-foreground">API Connection</p>
+                          <p className="text-xs text-foreground">
+                            Authenticated via scoped API token on zone <span className="font-mono text-foreground">{selectedOrg.domain}</span>.
                           </p>
                         </div>
-                        <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-2 text-xs">
+                        <div className="p-3 bg-background rounded-lg border border-border space-y-2 text-xs">
                           <div className="flex items-center justify-between">
-                            <span className="text-slate-500">Masked Token</span>
-                            <code className="font-mono text-slate-900">
+                            <span className="text-muted-foreground">Masked Token</span>
+                            <code className="font-mono text-foreground">
                               {selectedOrg.cloudflareTokenAudit?.masked || selectedOrg.cloudflareTokenMasked}
                             </code>
                           </div>
                           <div className="flex items-center justify-between">
-                            <span className="text-slate-500">Scope</span>
+                            <span className="text-muted-foreground">Scope</span>
                             <span className="text-emerald-700 font-medium">DNS:Edit, Zone:Read</span>
                           </div>
                         </div>
                       </div>
                     ) : (
-                      <div className="border-t md:border-t-0 md:border-l border-slate-100 pt-6 md:pt-0 pl-0 md:pl-6 space-y-3">
+                      <div className="border-t md:border-t-0 md:border-l border-border pt-6 md:pt-0 pl-0 md:pl-6 space-y-3">
                         <div className="space-y-1">
-                          <p className="text-xs font-medium text-slate-500">Registrar Delegation</p>
-                          <p className="text-xs text-slate-700">
+                          <p className="text-xs font-medium text-muted-foreground">Registrar Delegation</p>
+                          <p className="text-xs text-foreground">
                             Update your domain registrar to point to the nameservers on the left.
                           </p>
                         </div>
@@ -1330,9 +1330,9 @@ export default function DNSManagementPage() {
                           variant="outline"
                           size="sm"
                           onClick={() => setIsInstructionsOpen(true)}
-                          className="h-8 text-xs border-slate-200 hover:bg-slate-50 rounded-lg flex items-center gap-1.5"
+                          className="h-control-sm border-border hover:bg-background rounded-lg flex items-center gap-1.5"
                         >
-                          <FileText className="w-3.5 h-3.5 text-slate-400" />
+                          <FileText className="w-3.5 h-3.5 text-muted-foreground" />
                           <span>View Registrar Instructions</span>
                         </Button>
                       </div>
@@ -1346,19 +1346,19 @@ export default function DNSManagementPage() {
             {!canReadDns && selectedOrg && (
               <div
                 role="alert"
-                className="rounded-xl border border-slate-200 bg-white px-4 py-4 text-xs text-slate-600"
+                className="rounded-xl border border-border bg-card px-4 py-4 text-xs text-muted-foreground"
               >
-                You do not have <span className="font-semibold text-slate-900">DNS: Read</span> permission for {selectedOrg.name}. Ask your organization administrator to grant DNS access.
+                You do not have <span className="font-semibold text-foreground">DNS: Read</span> permission for {selectedOrg.name}. Ask your organization administrator to grant DNS access.
               </div>
             )}
 
             {canReadDns && connectionError && (
               <div
                 role="alert"
-                className="rounded-xl border border-amber-300 bg-amber-50/80 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className="rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
-                <div className="flex items-start gap-2.5 text-xs text-amber-950">
-                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2.5 text-xs text-amber-950 dark:text-amber-300">
+                  <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
                   <div className="space-y-0.5">
                     <p className="font-semibold">Connection needs attention</p>
                     <p className="text-amber-900">{connectionError}</p>
@@ -1369,7 +1369,7 @@ export default function DNSManagementPage() {
                   size="sm"
                   variant="outline"
                   onClick={() => void fetchDNSData()}
-                  className="h-8 text-xs bg-white border-amber-300 text-amber-950 hover:bg-amber-100 shrink-0"
+                  className="h-control-sm bg-card border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/40 shrink-0"
                 >
                   Check again
                 </Button>
@@ -1377,16 +1377,16 @@ export default function DNSManagementPage() {
             )}
 
             {/* Records Table Card */}
-            <Card className="bg-white border-slate-200 shadow-none rounded-xl">
-              <CardHeader className="border-b border-slate-100 px-6 py-4 space-y-3">
+            <Card className="bg-card border-border shadow-none rounded-xl">
+              <CardHeader className="border-b border-border px-6 py-4 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
-                    <CardTitle className="text-base font-semibold text-slate-900">
+                    <CardTitle className="font-semibold text-foreground">
                       DNS Records
                     </CardTitle>
                     <Badge
                       variant="outline"
-                      className="text-xs font-normal tabular-nums text-slate-600 bg-slate-50 border-slate-200 px-2 py-0.5 rounded"
+                      className="text-xs font-normal tabular-nums text-muted-foreground bg-background border-border px-2 py-0.5 rounded"
                     >
                       {filteredRecords.length === records.length
                         ? `${records.length} ${records.length === 1 ? "record" : "records"}`
@@ -1396,16 +1396,16 @@ export default function DNSManagementPage() {
 
                   <div className="flex items-center gap-2 w-full sm:w-auto">
                     <div className="relative flex-1 sm:w-64">
-                      <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                      <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
                       <Input
                         placeholder="Search name, value, or type..."
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        className="h-9 pl-9 text-base sm:text-xs border-slate-200 bg-white rounded-lg focus-visible:ring-primary/20"
+                        className="h-control pl-9 border-border bg-card rounded-lg focus-visible:ring-primary/20"
                       />
                     </div>
                     <Select value={typeFilter} onValueChange={setTypeFilter}>
-                      <SelectTrigger className="h-9 w-[108px] text-xs font-mono border-slate-200 bg-white rounded-lg">
+                      <SelectTrigger className="h-control w-[108px] font-mono border-border bg-card rounded-lg">
                         <SelectValue placeholder="All types" />
                       </SelectTrigger>
                       <SelectContent className="rounded-lg">
@@ -1427,8 +1427,8 @@ export default function DNSManagementPage() {
                     <DNSRecordsSkeleton />
                   ) : filteredRecords.length === 0 ? (
                     <div className="py-16 text-center space-y-1.5 px-4">
-                      <p className="text-sm font-medium text-slate-700">No DNS Records Found</p>
-                      <p className="text-xs text-slate-400">
+                      <p className="text-sm font-medium text-foreground">No DNS Records Found</p>
+                      <p className="text-xs text-muted-foreground">
                         {searchQuery ? "No records match your query." : "Add a record above to configure routing."}
                       </p>
                     </div>
@@ -1438,25 +1438,25 @@ export default function DNSManagementPage() {
                       <div className="hidden md:block">
                         <Table>
                           <TableHeader>
-                            <TableRow className="border-b border-slate-100 bg-slate-50/50 hover:bg-slate-50/50">
-                              <TableHead className="text-xs font-medium py-3 pl-6 w-[80px] text-slate-500">
+                            <TableRow className="border-b border-border bg-background/50 hover:bg-background/50">
+                              <TableHead className="text-xs font-medium py-3 pl-6 w-[80px] text-muted-foreground">
                                 Type
                               </TableHead>
-                              <TableHead className="text-xs font-medium py-3 text-slate-500 w-[180px]">
+                              <TableHead className="text-xs font-medium py-3 text-muted-foreground w-[180px]">
                                 Name
                               </TableHead>
-                              <TableHead className="text-xs font-medium py-3 text-slate-500">
+                              <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                                 Value / Target
                               </TableHead>
-                              <TableHead className="text-xs font-medium py-3 text-slate-500 w-[100px]">
+                              <TableHead className="text-xs font-medium py-3 text-muted-foreground w-[100px]">
                                 TTL
                               </TableHead>
-                              <TableHead className="text-xs font-medium py-3 text-slate-500 w-[120px]">
+                              <TableHead className="text-xs font-medium py-3 text-muted-foreground w-[120px]">
                                 <div className="flex items-center gap-1">
                                   <span>Proxy</span>
                                   <Tooltip>
                                     <TooltipTrigger asChild>
-                                      <Info className="w-3.5 h-3.5 text-slate-400 cursor-help" />
+                                      <Info className="w-3.5 h-3.5 text-muted-foreground cursor-help" />
                                     </TooltipTrigger>
                                     <TooltipContent className="max-w-xs text-xs">
                                       Proxied traffic passes through the edge security and caching network.
@@ -1464,7 +1464,7 @@ export default function DNSManagementPage() {
                                   </Tooltip>
                                 </div>
                               </TableHead>
-                              <TableHead className="w-[80px] pr-6 text-right text-slate-500">
+                              <TableHead className="w-[80px] pr-6 text-right text-muted-foreground">
                                 Actions
                               </TableHead>
                             </TableRow>
@@ -1473,44 +1473,44 @@ export default function DNSManagementPage() {
                             {paginatedRecords.map((rec) => (
                               <TableRow
                                 key={rec.id}
-                                className="border-b border-slate-100 last:border-0 hover:bg-slate-50/80 transition-colors"
+                                className="border-b border-border last:border-0 hover:bg-background/80 transition-colors"
                               >
-                                <TableCell className="pl-6 py-3 font-mono text-xs font-semibold text-slate-700">
+                                <TableCell className="pl-6 py-3 font-mono text-xs font-semibold text-foreground">
                                   {rec.type}
                                 </TableCell>
                                 <TableCell
-                                  className="py-3 font-mono text-xs text-slate-900 cursor-pointer hover:text-primary transition-colors"
+                                  className="py-3 font-mono text-xs text-foreground cursor-pointer hover:text-primary transition-colors"
                                   onClick={() => handleCopyText(rec.name)}
                                   title="Click to copy"
                                 >
                                   {rec.name}
                                 </TableCell>
                                 <TableCell
-                                  className="py-3 font-mono text-xs text-slate-600 max-w-md break-all cursor-pointer hover:text-slate-900 transition-colors"
+                                  className="py-3 font-mono text-xs text-muted-foreground max-w-md break-all cursor-pointer hover:text-foreground transition-colors"
                                   onClick={() => handleCopyText(rec.content)}
                                   title="Click to copy"
                                 >
                                   {rec.content}
                                   {rec.priority !== undefined && (
-                                    <span className="ml-2 text-[10px] text-slate-400 font-sans">
+                                    <span className="ml-2 text-[10px] text-muted-foreground font-sans">
                                       (priority: {rec.priority})
                                     </span>
                                   )}
                                 </TableCell>
-                                <TableCell className="py-3 text-xs text-slate-500 tabular-nums">
+                                <TableCell className="py-3 text-xs text-muted-foreground tabular-nums">
                                   {rec.ttl === "Auto" ? "Auto" : `${rec.ttl}s`}
                                 </TableCell>
                                 <TableCell className="py-3">
                                   {!isProxyAllowed(rec.type) ? (
-                                    <span className="text-xs text-slate-300">—</span>
+                                    <span className="text-xs text-muted-foreground">—</span>
                                   ) : rec.proxied ? (
-                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200/60">
+                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800">
                                       <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
                                       Proxied
                                     </span>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-slate-50 text-slate-600 border border-slate-200">
-                                      <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-medium bg-background text-muted-foreground border border-border">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-input" />
                                       DNS only
                                     </span>
                                   )}
@@ -1523,7 +1523,7 @@ export default function DNSManagementPage() {
                                         size="icon"
                                         aria-label={`Edit ${rec.type} record ${rec.name}`}
                                         disabled={Boolean(permissionWarning)}
-                                        className="h-7 w-7 text-slate-400 hover:text-slate-900 transition-colors rounded-lg disabled:opacity-40"
+                                        className="h-7 w-7 text-muted-foreground hover:text-foreground transition-colors rounded-lg disabled:opacity-40"
                                         onClick={() => {
                                           setEditingRecord(rec)
                                           setIsReviewingRecord(false)
@@ -1541,7 +1541,7 @@ export default function DNSManagementPage() {
                                         size="icon"
                                         aria-label={`Delete ${rec.type} record ${rec.name}`}
                                         disabled={Boolean(permissionWarning)}
-                                        className="h-7 w-7 text-slate-400 hover:text-red-600 transition-colors rounded-lg disabled:opacity-40"
+                                        className="h-7 w-7 text-muted-foreground hover:text-red-600 dark:hover:text-red-400 transition-colors rounded-lg disabled:opacity-40"
                                         onClick={() => {
                                           setDeletingRecordId(rec.id)
                                           setIsDeleteOpen(true)
@@ -1551,7 +1551,7 @@ export default function DNSManagementPage() {
                                       </Button>
                                     </div>
                                   ) : (
-                                    <span className="text-[11px] text-slate-400">View only</span>
+                                    <span className="text-[11px] text-muted-foreground">View only</span>
                                   )}
                                 </TableCell>
                               </TableRow>
@@ -1561,7 +1561,7 @@ export default function DNSManagementPage() {
                       </div>
 
                       {/* Mobile List View */}
-                      <div className="block md:hidden divide-y divide-slate-100">
+                      <div className="block md:hidden divide-y divide-border">
                         {paginatedRecords.map((rec) => (
                           <div
                             key={rec.id}
@@ -1574,14 +1574,14 @@ export default function DNSManagementPage() {
                                 setMobileDetailRecord(rec)
                               }
                             }}
-                            className="p-4 space-y-2 active:bg-slate-50 cursor-pointer"
+                            className="p-4 space-y-2 active:bg-background cursor-pointer"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 min-w-0">
-                                <span className="font-mono text-xs font-semibold text-slate-700 shrink-0">
+                                <span className="font-mono text-xs font-semibold text-foreground shrink-0">
                                   {rec.type}
                                 </span>
-                                <span className="font-mono text-xs font-medium text-slate-900 truncate">
+                                <span className="font-mono text-xs font-medium text-foreground truncate">
                                   {rec.name}
                                 </span>
                               </div>
@@ -1590,8 +1590,8 @@ export default function DNSManagementPage() {
                                   className={cn(
                                     "px-2 py-0.5 rounded text-[11px] font-medium border shrink-0",
                                     rec.proxied
-                                      ? "bg-amber-50 text-amber-700 border-amber-200/60"
-                                      : "bg-slate-50 text-slate-600 border-slate-200"
+                                      ? "bg-amber-50 text-amber-700 dark:text-amber-300 border-amber-200/60 dark:border-amber-800"
+                                      : "bg-background text-muted-foreground border-border"
                                   )}
                                 >
                                   {rec.proxied ? "Proxied" : "DNS only"}
@@ -1599,16 +1599,16 @@ export default function DNSManagementPage() {
                               )}
                             </div>
 
-                            <p className="font-mono text-xs text-slate-600 break-all line-clamp-2">
+                            <p className="font-mono text-xs text-muted-foreground break-all line-clamp-2">
                               {rec.content}
                             </p>
 
-                            <div className="flex items-center justify-between pt-1 text-xs text-slate-400">
+                            <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
                               <span>
                                 TTL: {rec.ttl}
                                 {rec.priority !== undefined ? ` · Priority ${rec.priority}` : ""}
                               </span>
-                              <span className="text-slate-600 font-medium">View details</span>
+                              <span className="text-muted-foreground font-medium">View details</span>
                             </div>
                           </div>
                         ))}
@@ -1632,29 +1632,29 @@ export default function DNSManagementPage() {
 
         {/* Instructions Dialog */}
         <Dialog open={isInstructionsOpen} onOpenChange={setIsInstructionsOpen}>
-          <DialogContent className="max-w-2xl p-6 bg-white border border-slate-200 rounded-xl shadow-lg">
+          <DialogContent className="max-w-2xl p-6 bg-card border border-border rounded-xl shadow-lg">
             <DialogHeader className="space-y-1.5 text-left">
-              <DialogTitle className="text-base font-semibold text-slate-900">
+              <DialogTitle className="text-base font-semibold text-foreground">
                 Registrar Nameserver Setup
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Configure your domain registrar for {selectedOrg?.domain}.
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-4 py-2 text-xs text-slate-600">
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
-                <p className="font-medium text-slate-900">Assigned Nameservers</p>
+            <div className="space-y-4 py-2 text-xs text-muted-foreground">
+              <div className="p-4 bg-background border border-border rounded-lg space-y-2">
+                <p className="font-medium text-foreground">Assigned Nameservers</p>
                 <div className="space-y-1.5">
                   {(zoneDetails?.nameServers || ["Pending...", "Pending..."]).map((ns: string, i: number) => (
                     <div
                       key={i}
-                      className="flex items-center justify-between p-2.5 bg-white border border-slate-200 rounded text-xs font-mono"
+                      className="flex items-center justify-between p-2.5 bg-card border border-border rounded text-xs font-mono"
                     >
                       <span>{ns}</span>
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="h-6 px-2 text-xs"
+                        className="h-6 px-2"
                         onClick={() => handleCopyText(ns)}
                       >
                         Copy
@@ -1670,7 +1670,7 @@ export default function DNSManagementPage() {
             <DialogFooter className="pt-2">
               <Button
                 onClick={() => setIsInstructionsOpen(false)}
-                className="h-9 px-4 bg-slate-900 hover:bg-black text-white text-xs font-medium rounded-lg"
+                className="h-control px-4 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg"
               >
                 Done
               </Button>
@@ -1686,17 +1686,17 @@ export default function DNSManagementPage() {
             if (!open) setMobileDetailRecord(null)
           }}
         >
-          <SheetContent side="bottom" className="rounded-t-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-white">
+          <SheetContent side="bottom" className="rounded-t-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-card">
             {mobileDetailRecord && (
               <div className="space-y-4">
                 <SheetHeader className="text-left space-y-1">
-                  <SheetTitle className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                    <span className="font-mono text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
+                  <SheetTitle className="text-base font-semibold text-foreground flex items-center gap-2">
+                    <span className="font-mono text-xs px-2 py-0.5 rounded bg-muted text-foreground border border-border">
                       {mobileDetailRecord.type}
                     </span>
                     <span className="font-mono truncate">{mobileDetailRecord.name}</span>
                   </SheetTitle>
-                  <SheetDescription className="text-xs text-slate-500">
+                  <SheetDescription className="text-xs text-muted-foreground">
                     TTL: {mobileDetailRecord.ttl}
                     {mobileDetailRecord.priority !== undefined ? ` · Priority ${mobileDetailRecord.priority}` : ""}
                     {isProxyAllowed(mobileDetailRecord.type)
@@ -1706,8 +1706,8 @@ export default function DNSManagementPage() {
                 </SheetHeader>
 
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-slate-500">Full value</Label>
-                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 font-mono text-xs text-slate-900 break-all">
+                  <Label className="text-xs font-medium text-muted-foreground">Full value</Label>
+                  <div className="p-3 rounded-lg bg-background border border-border font-mono text-xs text-foreground break-all">
                     {mobileDetailRecord.content}
                   </div>
                 </div>
@@ -1717,10 +1717,10 @@ export default function DNSManagementPage() {
                     type="button"
                     variant="outline"
                     onClick={() => handleCopyText(mobileDetailRecord.content)}
-                    className="h-10 flex-1 text-xs font-medium rounded-lg gap-1.5"
+                    className="h-control flex-1 font-medium rounded-lg gap-1.5"
                   >
                     {copiedText === mobileDetailRecord.content ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
@@ -1743,7 +1743,7 @@ export default function DNSManagementPage() {
                           })
                           setIsDialogOpen(true)
                         }}
-                        className="h-10 px-4 text-xs font-medium rounded-lg"
+                        className="h-control px-4 font-medium rounded-lg"
                       >
                         Edit
                       </Button>
@@ -1757,7 +1757,7 @@ export default function DNSManagementPage() {
                           setDeletingRecordId(id)
                           setIsDeleteOpen(true)
                         }}
-                        className="h-10 px-4 text-xs font-medium rounded-lg"
+                        className="h-control px-4 font-medium rounded-lg"
                       >
                         Delete
                       </Button>
@@ -1782,17 +1782,17 @@ export default function DNSManagementPage() {
         >
           <SheetContent
             side="right"
-            className="w-full sm:max-w-lg p-0 flex flex-col bg-white border-l border-slate-200 h-[100dvh]"
+            className="w-full sm:max-w-lg p-0 flex flex-col bg-card border-l border-border h-[100dvh]"
           >
-            <SheetHeader className="px-5 py-4 border-b border-slate-100 text-left space-y-1 shrink-0">
-              <SheetTitle className="text-base font-semibold text-slate-900">
+            <SheetHeader className="px-5 py-4 border-b border-border text-left space-y-1 shrink-0">
+              <SheetTitle className="text-base font-semibold text-foreground">
                 {isReviewingRecord
                   ? "Review DNS change"
                   : editingRecord
                   ? "Edit DNS Record"
                   : "Add DNS Record"}
               </SheetTitle>
-              <SheetDescription className="text-xs text-slate-500 font-mono">
+              <SheetDescription className="text-xs text-muted-foreground font-mono">
                 Zone: {selectedOrg?.domain}
               </SheetDescription>
             </SheetHeader>
@@ -1800,40 +1800,40 @@ export default function DNSManagementPage() {
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
               {isReviewingRecord ? (
                 <div className="space-y-4">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3 text-xs">
+                  <div className="rounded-xl border border-border bg-background/70 p-4 space-y-3 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-500">Action</span>
-                      <span className="font-semibold text-slate-900">
+                      <span className="text-muted-foreground">Action</span>
+                      <span className="font-semibold text-foreground">
                         {editingRecord ? "Update record" : "Create record"}
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-500">Type</span>
-                      <span className="font-mono font-semibold text-slate-900">{formData.type}</span>
+                      <span className="text-muted-foreground">Type</span>
+                      <span className="font-mono font-semibold text-foreground">{formData.type}</span>
                     </div>
                     <div className="space-y-1">
-                      <span className="text-slate-500">Full hostname</span>
-                      <p className="font-mono text-slate-900 break-all bg-white border border-slate-200 rounded-md px-2.5 py-1.5">
+                      <span className="text-muted-foreground">Full hostname</span>
+                      <p className="font-mono text-foreground break-all bg-card border border-border rounded-md px-2.5 py-1.5">
                         {resolvePreviewHostname(formData.name, selectedOrg?.domain)}
                       </p>
                     </div>
                     {editingRecord && (
                       <div className="space-y-1">
-                        <span className="text-slate-500">Previous value</span>
-                        <p className="font-mono text-slate-500 line-through break-all bg-white border border-slate-200 rounded-md px-2.5 py-1.5">
+                        <span className="text-muted-foreground">Previous value</span>
+                        <p className="font-mono text-muted-foreground line-through break-all bg-card border border-border rounded-md px-2.5 py-1.5">
                           {editingRecord.content}
                         </p>
                       </div>
                     )}
                     <div className="space-y-1">
-                      <span className="text-slate-500">{editingRecord ? "New value" : "Value"}</span>
-                      <p className="font-mono text-slate-900 break-all bg-white border border-slate-200 rounded-md px-2.5 py-1.5">
+                      <span className="text-muted-foreground">{editingRecord ? "New value" : "Value"}</span>
+                      <p className="font-mono text-foreground break-all bg-card border border-border rounded-md px-2.5 py-1.5">
                         {formData.content}
                       </p>
                     </div>
-                    <div className="flex items-center justify-between pt-1 border-t border-slate-200">
-                      <span className="text-slate-500">TTL / Proxy</span>
-                      <span className="font-mono text-slate-900">
+                    <div className="flex items-center justify-between pt-1 border-t border-border">
+                      <span className="text-muted-foreground">TTL / Proxy</span>
+                      <span className="font-mono text-foreground">
                         {formData.ttl}
                         {formData.type === "MX" || formData.type === "SRV"
                           ? ` · Priority ${formData.priority ?? 10}`
@@ -1848,24 +1848,24 @@ export default function DNSManagementPage() {
                   {(formData.type === "MX" ||
                     (formData.type === "TXT" &&
                       /spf|dkim|dmarc/i.test(`${formData.name || ""} ${formData.content || ""}`))) && (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 flex items-start gap-2">
-                      <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-950 dark:text-amber-300 flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
                       <span>
                         This record affects email routing or authentication. Verify the target carefully before publishing.
                       </span>
                     </div>
                   )}
 
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[11px] text-muted-foreground">
                     Cloudflare accepts changes immediately; global DNS propagation depends on TTL and resolver caches.
                   </p>
                 </div>
               ) : (
                 <>
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-medium text-slate-700">Type</Label>
+                    <Label className="text-xs font-medium text-foreground">Type</Label>
                     <Select value={formData.type} onValueChange={handleTypeChange}>
-                      <SelectTrigger className="h-10 sm:h-9 text-xs border-slate-200 bg-white rounded-lg font-mono">
+                      <SelectTrigger className="h-control sm:h-control border-border bg-card rounded-lg font-mono">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent className="rounded-lg">
@@ -1879,63 +1879,63 @@ export default function DNSManagementPage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-medium text-slate-700">Name</Label>
+                    <Label className="text-xs font-medium text-foreground">Name</Label>
                     <Input
                       placeholder="e.g. @, www, api"
                       className={cn(
-                        "h-10 sm:h-9 text-base sm:text-sm border-slate-200 rounded-lg focus-visible:ring-primary/20 bg-white font-mono",
+                        "h-10 sm:h-9 text-base sm:text-sm border-border rounded-lg focus-visible:ring-primary/20 bg-card font-mono",
                         formErrors.name && "border-red-400"
                       )}
                       value={formData.name}
                       onChange={(e) => handleInputChange("name", e.target.value)}
                     />
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-muted-foreground">
                       Resolves to{" "}
-                      <span className="font-mono text-slate-800">
+                      <span className="font-mono text-foreground">
                         {resolvePreviewHostname(formData.name, selectedOrg?.domain)}
                       </span>
                     </p>
-                    {formErrors.name && <p className="text-xs text-red-500">{formErrors.name}</p>}
+                    {formErrors.name && <p className="text-xs text-red-500 dark:text-red-400">{formErrors.name}</p>}
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-medium text-slate-700">Value / target</Label>
+                    <Label className="text-xs font-medium text-foreground">Value / target</Label>
                     <Input
                       placeholder="e.g. 192.0.2.1 or target.example.com"
                       className={cn(
-                        "h-10 sm:h-9 text-base sm:text-sm border-slate-200 rounded-lg focus-visible:ring-primary/20 bg-white font-mono",
+                        "h-10 sm:h-9 text-base sm:text-sm border-border rounded-lg focus-visible:ring-primary/20 bg-card font-mono",
                         formErrors.content && "border-red-400"
                       )}
                       value={formData.content}
                       onChange={(e) => handleInputChange("content", e.target.value)}
                     />
-                    {formErrors.content && <p className="text-xs text-red-500">{formErrors.content}</p>}
+                    {formErrors.content && <p className="text-xs text-red-500 dark:text-red-400">{formErrors.content}</p>}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {formData.type === "MX" || formData.type === "SRV" ? (
                       <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-slate-700">Priority</Label>
+                        <Label className="text-xs font-medium text-foreground">Priority</Label>
                         <Input
                           type="number"
                           min={0}
                           max={65535}
                           step={1}
                           placeholder="10"
-                          className="h-10 sm:h-9 text-base sm:text-sm border-slate-200 rounded-lg bg-white"
+                          className="h-control sm:h-control border-border rounded-lg bg-card"
                           value={formData.priority !== undefined ? formData.priority : ""}
                           onChange={(e) => handleInputChange("priority", e.target.value)}
                         />
-                        {formErrors.priority && <p className="text-xs text-red-500">{formErrors.priority}</p>}
+                        {formErrors.priority && <p className="text-xs text-red-500 dark:text-red-400">{formErrors.priority}</p>}
                       </div>
                     ) : (
                       <div />
                     )}
 
                     <div className="space-y-1.5">
-                      <Label className="text-xs font-medium text-slate-700">TTL</Label>
+                      <Label className="text-xs font-medium text-foreground">TTL</Label>
                       <Select value={formData.ttl} onValueChange={(v) => setFormData({ ...formData, ttl: v })}>
-                        <SelectTrigger className="h-10 sm:h-9 text-xs border-slate-200 bg-white rounded-lg">
+                        <SelectTrigger className="h-control sm:h-control border-border bg-card rounded-lg">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent className="rounded-lg">
@@ -1955,10 +1955,10 @@ export default function DNSManagementPage() {
                   </div>
 
                   {isProxyAllowed(formData.type!) && (
-                    <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                    <div className="flex items-center justify-between p-3 bg-background border border-border rounded-lg">
                       <div className="space-y-0.5">
-                        <Label className="text-xs font-medium text-slate-900">Proxy traffic</Label>
-                        <p className="text-xs text-slate-500">Route HTTP/S through edge network.</p>
+                        <Label className="text-xs font-medium text-foreground">Proxy traffic</Label>
+                        <p className="text-xs text-muted-foreground">Route HTTP/S through edge network.</p>
                       </div>
                       <Switch
                         checked={formData.proxied}
@@ -1970,7 +1970,7 @@ export default function DNSManagementPage() {
               )}
             </div>
 
-            <div className="px-5 py-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-slate-100 bg-white flex items-center justify-end gap-2 shrink-0">
+            <div className="px-5 py-3.5 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-border bg-card flex items-center justify-end gap-2 shrink-0">
               {isReviewingRecord ? (
                 <>
                   <Button
@@ -1978,7 +1978,7 @@ export default function DNSManagementPage() {
                     variant="ghost"
                     onClick={() => setIsReviewingRecord(false)}
                     disabled={isSubmitting}
-                    className="h-10 sm:h-9 text-xs"
+                    className="h-control sm:h-control"
                   >
                     Back to edit
                   </Button>
@@ -1986,7 +1986,7 @@ export default function DNSManagementPage() {
                     type="button"
                     onClick={handleSaveRecord}
                     disabled={isSubmitting}
-                    className="h-10 sm:h-9 px-4 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none flex items-center gap-2"
+                    className="h-control sm:h-control px-4 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none flex items-center gap-2"
                   >
                     {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                     {isSubmitting ? "Publishing..." : "Publish change"}
@@ -1998,7 +1998,7 @@ export default function DNSManagementPage() {
                     type="button"
                     variant="ghost"
                     onClick={() => setIsDialogOpen(false)}
-                    className="h-10 sm:h-9 text-xs"
+                    className="h-control sm:h-control"
                   >
                     Cancel
                   </Button>
@@ -2009,7 +2009,7 @@ export default function DNSManagementPage() {
                         setIsReviewingRecord(true)
                       }
                     }}
-                    className="h-10 sm:h-9 px-4 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none"
+                    className="h-control sm:h-control px-4 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none"
                   >
                     Review changes
                   </Button>
@@ -2031,12 +2031,12 @@ export default function DNSManagementPage() {
             }
           }}
         >
-          <DialogContent className="max-w-md p-6 bg-white border border-slate-200 rounded-xl shadow-lg">
+          <DialogContent className="max-w-md p-6 bg-card border border-border rounded-xl shadow-lg">
             <DialogHeader className="space-y-1.5 text-left">
-              <DialogTitle className="text-base font-semibold text-slate-900">
+              <DialogTitle className="text-base font-semibold text-foreground">
                 Import BIND Zone
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Upload a standard zone file to bulk-import DNS records.
               </DialogDescription>
             </DialogHeader>
@@ -2047,7 +2047,7 @@ export default function DNSManagementPage() {
                 tabIndex={0}
                 className={cn(
                   "border border-dashed rounded-lg p-6 flex flex-col items-center justify-center gap-2 cursor-pointer transition-colors",
-                  importFile ? "border-slate-400 bg-slate-50" : "border-slate-200 hover:bg-slate-50"
+                  importFile ? "border-input bg-background" : "border-border hover:bg-background"
                 )}
                 onClick={() => fileInputRef.current?.click()}
                 onKeyDown={(e) => {
@@ -2073,16 +2073,16 @@ export default function DNSManagementPage() {
                   accept=".txt,.zone"
                   onChange={handleImportFile}
                 />
-                <FileText className="w-6 h-6 text-slate-400" />
-                <p className="text-xs font-medium text-slate-700">
+                <FileText className="w-6 h-6 text-muted-foreground" />
+                <p className="text-xs font-medium text-foreground">
                   {importFile ? importFile.name : "Select or drag a zone file (.txt, .zone)"}
                 </p>
               </div>
 
-              <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-lg">
+              <div className="flex items-center justify-between p-3 bg-background border border-border rounded-lg">
                 <div className="space-y-0.5">
-                  <Label className="text-xs font-medium text-slate-900">Proxy Imported Records</Label>
-                  <p className="text-xs text-slate-500">Enable proxying on supported types.</p>
+                  <Label className="text-xs font-medium text-foreground">Proxy Imported Records</Label>
+                  <p className="text-xs text-muted-foreground">Enable proxying on supported types.</p>
                 </div>
                 <Switch checked={proxyAllImported} onCheckedChange={setProxyAllImported} />
               </div>
@@ -2094,9 +2094,9 @@ export default function DNSManagementPage() {
                     id="confirm-chk"
                     checked={importConfirmed}
                     onChange={(e) => setImportConfirmed(e.target.checked)}
-                    className="h-3.5 w-3.5 text-primary border-slate-300 rounded cursor-pointer"
+                    className="h-3.5 w-3.5 text-primary border-input rounded cursor-pointer"
                   />
-                  <label htmlFor="confirm-chk" className="text-xs text-slate-700 cursor-pointer select-none">
+                  <label htmlFor="confirm-chk" className="text-xs text-foreground cursor-pointer select-none">
                     I confirm and authorize importing records from this file.
                   </label>
                 </div>
@@ -2107,14 +2107,14 @@ export default function DNSManagementPage() {
               <Button
                 variant="ghost"
                 onClick={() => setIsImportDialogOpen(false)}
-                className="h-9 text-xs"
+                className="h-control"
               >
                 Cancel
               </Button>
               <Button
                 onClick={() => void processImport()}
                 disabled={isSubmitting || !importFile || !importConfirmed}
-                className="h-9 px-4 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none flex items-center gap-2"
+                className="h-control px-4 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none flex items-center gap-2"
               >
                 {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {isSubmitting ? "Importing..." : "Start Import"}
@@ -2125,12 +2125,12 @@ export default function DNSManagementPage() {
 
         {/* Delete Confirmation Dialog */}
         <Dialog open={isDeleteOpen} onOpenChange={setIsDeleteOpen}>
-          <DialogContent className="max-w-md p-6 bg-white border border-slate-200 rounded-xl shadow-lg">
+          <DialogContent className="max-w-md p-6 bg-card border border-border rounded-xl shadow-lg">
             <DialogHeader className="space-y-1.5 text-left">
-              <DialogTitle className="text-base font-semibold text-slate-900">
+              <DialogTitle className="text-base font-semibold text-foreground">
                 Delete DNS Record
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Are you sure you want to remove this record? Traffic routed through this hostname will be interrupted.
               </DialogDescription>
             </DialogHeader>
@@ -2138,7 +2138,7 @@ export default function DNSManagementPage() {
               <Button
                 variant="ghost"
                 onClick={() => setIsDeleteOpen(false)}
-                className="h-9 text-xs"
+                className="h-control"
               >
                 Cancel
               </Button>
@@ -2154,7 +2154,7 @@ export default function DNSManagementPage() {
                   }
                 }}
                 variant="destructive"
-                className="h-9 px-4 text-xs font-medium rounded-lg shadow-none flex items-center gap-1.5"
+                className="h-control px-4 font-medium rounded-lg shadow-none flex items-center gap-1.5"
               >
                 {isDeleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {isDeleting ? "Deleting..." : "Delete Record"}
@@ -2165,23 +2165,23 @@ export default function DNSManagementPage() {
 
         {/* Snapshots & Rollback Dialog */}
         <Dialog open={isSnapshotsOpen} onOpenChange={setIsSnapshotsOpen}>
-          <DialogContent className="max-w-2xl p-6 bg-white border border-slate-200 rounded-xl shadow-lg">
+          <DialogContent className="max-w-2xl p-6 bg-card border border-border rounded-xl shadow-lg">
             <DialogHeader className="space-y-1 text-left">
-              <DialogTitle className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                <History className="w-4 h-4 text-slate-500" />
+              <DialogTitle className="text-base font-semibold text-foreground flex items-center gap-2">
+                <History className="w-4 h-4 text-muted-foreground" />
                 Zone Snapshots and Rollback
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Point-in-time state backups for {selectedOrg?.domain}.
               </DialogDescription>
             </DialogHeader>
 
             <div className="space-y-4 py-2 max-h-[60vh] overflow-y-auto">
               {canEditDns && (
-                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                <div className="p-3.5 bg-background border border-border rounded-lg space-y-2">
                   <div className="flex items-center justify-between">
-                    <Label className="text-xs font-medium text-slate-700">Instant Zone Snapshot</Label>
-                    <span className="text-xs text-slate-400 tabular-nums">
+                    <Label className="text-xs font-medium text-foreground">Instant Zone Snapshot</Label>
+                    <span className="text-xs text-muted-foreground tabular-nums">
                       Captures all {records.length} records
                     </span>
                   </div>
@@ -2190,12 +2190,12 @@ export default function DNSManagementPage() {
                       placeholder="Snapshot label (e.g. Pre-migration backup)"
                       value={snapshotReason}
                       onChange={(e) => setSnapshotReason(e.target.value)}
-                      className="h-9 text-xs bg-white border-slate-200 rounded-lg"
+                      className="h-control bg-card border-border rounded-lg"
                     />
                     <Button
                       onClick={handleCreateSnapshot}
                       disabled={isCreatingSnapshot || Boolean(permissionWarning)}
-                      className="h-9 px-3 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg shadow-none shrink-0 flex items-center gap-1.5"
+                      className="h-control px-3 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none shrink-0 flex items-center gap-1.5"
                     >
                       {isCreatingSnapshot && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                       <span>Take Snapshot</span>
@@ -2205,23 +2205,23 @@ export default function DNSManagementPage() {
               )}
 
               <div className="space-y-2">
-                <p className="text-xs font-medium text-slate-700">Historical Snapshots</p>
+                <p className="text-xs font-medium text-foreground">Historical Snapshots</p>
                 {isLoadingSnapshots ? (
-                  <div className="py-8 text-center text-xs text-slate-400">Loading snapshots...</div>
+                  <div className="py-8 text-center text-xs text-muted-foreground">Loading snapshots...</div>
                 ) : snapshots.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg">
+                  <div className="py-8 text-center text-xs text-muted-foreground border border-dashed border-border rounded-lg">
                     No historical snapshots recorded yet.
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden bg-white">
+                  <div className="divide-y divide-border border border-border rounded-lg overflow-hidden bg-card">
                     {snapshots.map((snap) => (
                       <div key={snap.id} className="p-3 flex items-center justify-between gap-4 text-xs">
                         <div className="space-y-0.5 min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="font-medium text-slate-900 truncate">{snap.reason}</span>
-                            <span className="text-slate-400 tabular-nums">({snap.recordCount} records)</span>
+                            <span className="font-medium text-foreground truncate">{snap.reason}</span>
+                            <span className="text-muted-foreground tabular-nums">({snap.recordCount} records)</span>
                           </div>
-                          <p className="text-slate-400 tabular-nums">
+                          <p className="text-muted-foreground tabular-nums">
                             {snap.createdAt ? new Date(snap.createdAt).toLocaleString() : "Snapshot"}
                           </p>
                         </div>
@@ -2234,7 +2234,7 @@ export default function DNSManagementPage() {
                               setSelectedSnapshotForRollback(snap)
                               setIsRollbackConfirmOpen(true)
                             }}
-                            className="h-7 text-xs border-slate-200 rounded-lg flex items-center gap-1"
+                            className="h-7 border-border rounded-lg flex items-center gap-1"
                           >
                             <RotateCcw className="w-3 h-3" />
                             <span>Rollback</span>
@@ -2251,7 +2251,7 @@ export default function DNSManagementPage() {
               <Button
                 variant="ghost"
                 onClick={() => setIsSnapshotsOpen(false)}
-                className="h-9 text-xs"
+                className="h-control"
               >
                 Close
               </Button>
@@ -2261,30 +2261,30 @@ export default function DNSManagementPage() {
 
         {/* Rollback Confirmation Dialog */}
         <Dialog open={isRollbackConfirmOpen} onOpenChange={setIsRollbackConfirmOpen}>
-          <DialogContent className="max-w-md p-6 bg-white border border-slate-200 rounded-xl shadow-lg">
+          <DialogContent className="max-w-md p-6 bg-card border border-border rounded-xl shadow-lg">
             <DialogHeader className="space-y-1.5 text-left">
-              <DialogTitle className="text-base font-semibold text-slate-900">
+              <DialogTitle className="text-base font-semibold text-foreground">
                 Confirm Zone Rollback
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Restores live DNS records to match &ldquo;{selectedSnapshotForRollback?.reason}&rdquo;.
               </DialogDescription>
             </DialogHeader>
-            <div className="py-2 text-xs text-slate-600 leading-relaxed">
+            <div className="py-2 text-xs text-muted-foreground leading-relaxed">
               This will restore the {selectedSnapshotForRollback?.recordCount} records saved in this snapshot. Extraneous records created since will be removed.
             </div>
             <DialogFooter className="pt-4 gap-2">
               <Button
                 variant="ghost"
                 onClick={() => setIsRollbackConfirmOpen(false)}
-                className="h-9 text-xs"
+                className="h-control"
               >
                 Cancel
               </Button>
               <Button
                 onClick={() => void handleExecuteRollback()}
                 disabled={isRollingBack}
-                className="h-9 px-4 bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium rounded-lg shadow-none flex items-center gap-2"
+                className="h-control px-4 bg-amber-600 hover:bg-amber-700 text-white font-medium rounded-lg shadow-none flex items-center gap-2"
               >
                 {isRollingBack && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {isRollingBack ? "Rolling back..." : "Confirm Rollback"}
@@ -2295,19 +2295,19 @@ export default function DNSManagementPage() {
 
         {/* Disable DNS Service Dialog */}
         <Dialog open={isDisableDialogOpen} onOpenChange={setIsDisableDialogOpen}>
-          <DialogContent className="max-w-md p-6 bg-white border border-slate-200 rounded-xl shadow-lg">
+          <DialogContent className="max-w-md p-6 bg-card border border-border rounded-xl shadow-lg">
             <DialogHeader className="space-y-1.5 text-left">
-              <DialogTitle className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <DialogTitle className="text-base font-semibold text-foreground flex items-center gap-2">
                 <ShieldAlert className="w-4 h-4 text-destructive" />
                 Disable DNS Service
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Warning: This action will permanently disconnect {selectedOrg?.domain} from Revlet DNS Management.
               </DialogDescription>
             </DialogHeader>
-            <div className="p-3 rounded-lg bg-red-50 border border-red-200/80 text-xs text-red-900 leading-relaxed space-y-1">
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200/80 dark:border-red-800 text-xs text-red-900 dark:text-red-300 leading-relaxed space-y-1">
               <p className="font-semibold">What happens when you disconnect:</p>
-              <ul className="list-disc list-inside space-y-0.5 text-red-800">
+              <ul className="list-disc list-inside space-y-0.5 text-red-800 dark:text-red-300">
                 <li>Stored access credentials and active zone bindings are removed</li>
                 <li>Live DNS records at Cloudflare remain untouched</li>
                 <li>Saved zone snapshots and change history are preserved for audit</li>
@@ -2317,7 +2317,7 @@ export default function DNSManagementPage() {
               <Button
                 variant="ghost"
                 onClick={() => setIsDisableDialogOpen(false)}
-                className="h-9 text-xs"
+                className="h-control"
               >
                 Cancel
               </Button>
@@ -2325,7 +2325,7 @@ export default function DNSManagementPage() {
                 onClick={() => void handleDisconnectToken()}
                 disabled={isDisconnectingToken}
                 variant="destructive"
-                className="h-9 px-4 text-xs font-medium rounded-lg shadow-none flex items-center gap-2"
+                className="h-control px-4 font-medium rounded-lg shadow-none flex items-center gap-2"
               >
                 {isDisconnectingToken && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {isDisconnectingToken ? "Disabling..." : "Disable Service"}

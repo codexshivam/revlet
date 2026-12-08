@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useUser } from "@/firebase"
 import { toast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
@@ -125,7 +125,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
   const [showNewDelegateSuggestions, setShowNewDelegateSuggestions] = useState(false)
   const [showSmDelegateSuggestions, setShowSmDelegateSuggestions] = useState(false)
 
-  const activeDomainUserSet = new Set(domainUsers.map((u) => u.email.toLowerCase()))
+  const activeDomainUserSet = useMemo(() => new Set(domainUsers.map((user) => user.email.toLowerCase())), [domainUsers])
   const getDelegateValidationError = (rawEmail: string, selfEmail?: string) => {
     const clean = rawEmail.trim().toLowerCase()
     if (!clean) return null
@@ -279,7 +279,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
 
   if (loadError) {
     return (
-      <div role="alert" className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 text-sm">
+      <div role="alert" className="space-y-3 rounded-xl border border-border bg-card p-5 text-sm">
         <p>{/unauthorized|insufficient|access denied/i.test(loadError) ? "Ask your workspace administrator for access to these email tools." : loadError}</p>
         <Button variant="outline" size="sm" onClick={() => void loadData()}>Retry</Button>
       </div>
@@ -290,19 +290,19 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
     return (
       <div className="space-y-4">
         {mode !== "shared" && (
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/70 p-1">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-muted/70 p-1">
             <Skeleton className="h-7 w-24 rounded-lg" />
             <Skeleton className="h-7 w-28 rounded-lg" />
             <Skeleton className="h-7 w-36 rounded-lg" />
             <Skeleton className="h-7 w-32 rounded-lg" />
           </div>
         )}
-        <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
-          <div className="p-4 border-b border-slate-200/80 bg-slate-50/40 flex items-center justify-between gap-4">
+        <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
+          <div className="p-4 border-b border-border/80 bg-background/40 flex items-center justify-between gap-4">
             <Skeleton className="h-8 w-56 rounded-lg" />
             <Skeleton className="h-9 w-40 rounded-lg" />
           </div>
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-border">
             {Array.from({ length: 4 }).map((_, idx) => (
               <div key={idx} className="px-6 py-4 flex items-center justify-between gap-4">
                 <div className="space-y-2 flex-1">
@@ -319,7 +319,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
   }
 
   if (mode === "shared" && !capabilities?.canEmailAdmin) {
-    return <p className="rounded-xl border border-zinc-200 bg-white p-5 text-sm text-zinc-600">An email administrator can manage shared inboxes in this workspace.</p>
+    return <p className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">An email administrator can manage shared inboxes in this workspace.</p>
   }
 
   const securitySections = [
@@ -344,15 +344,15 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
   return (
     <div className="space-y-4">
       {mode !== "shared" && (
-        <div role="group" aria-label="Security and compliance tools" className="flex flex-wrap gap-1 rounded-xl border border-zinc-200 bg-zinc-50 p-1">
+        <div role="group" aria-label="Security and compliance tools" className="workspace-sections">
           {visibleSections.map(({ id, label }) => (
             <Button
               key={id}
               type="button"
-              variant={activeSection === id ? "outline" : "ghost"}
+              variant={activeSection === id ? "secondary" : "ghost"}
               aria-pressed={activeSection === id}
               onClick={() => setActiveSection(id)}
-              className="min-h-11 text-sm"
+              className="justify-start"
             >
               {label}
             </Button>
@@ -362,16 +362,16 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
 
       {activeSection === "shared" && (
         <>
-          <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
-            <div className="p-4 border-b border-slate-200/80 bg-slate-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
+            <div className="p-4 border-b border-border/80 bg-background/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-0.5">
-                <h2 className="text-base font-semibold text-zinc-950">
+                <h2 className="text-base font-semibold text-foreground">
                   Shared inboxes
-                  <span className="ml-2 font-mono text-xs text-slate-400 tabular-nums">
+                  <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums">
                     {sharedMailboxes.length}
                   </span>
                 </h2>
-                <p className="text-sm text-zinc-600">
+                <p className="text-sm text-muted-foreground">
                   Give people access to one team inbox, such as support@ or billing@.
                 </p>
               </div>
@@ -379,7 +379,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative w-full sm:w-56">
                   <Search
-                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                    className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
                     strokeWidth={1.5}
                   />
                   <Input
@@ -387,10 +387,10 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                     onChange={(e) => setSharedSearchQuery(e.target.value)}
                     aria-label="Search shared inboxes"
                     placeholder="Search shared inboxes"
-                    className="min-h-11 pl-9 text-base sm:text-sm border-slate-200 bg-white rounded-lg"
+                    className="min-h-control-lg pl-9 border-border bg-card rounded-lg"
                   />
                 </div>
-                <Button onClick={openCreateInbox} className="min-h-11 w-full sm:w-auto"
+                <Button onClick={openCreateInbox} className="min-h-control-lg w-full sm:w-auto"
                 >
                   <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
                   Add shared inbox
@@ -400,10 +400,10 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
 
             {filteredSharedMailboxes.length === 0 ? (
               <div className="py-16 px-4 text-center space-y-2">
-                <p className="text-sm font-medium text-slate-900">
+                <p className="text-sm font-medium text-foreground">
                   {sharedMailboxes.length === 0 ? "No shared inboxes yet" : "No matching shared inboxes"}
                 </p>
-                <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                <p className="text-xs text-muted-foreground max-w-sm mx-auto">
                   {sharedMailboxes.length === 0
                     ? "Create an inbox your team can read and reply from together."
                     : "Try a different name, address, or team member."}
@@ -413,7 +413,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                     <Button
                       size="sm"
                       onClick={openCreateInbox}
-                      className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
+                      className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
                     >
                       <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
                       Add shared inbox
@@ -422,21 +422,21 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                 )}
               </div>
             ) : (
-              <ul className="divide-y divide-zinc-100">
+              <ul className="divide-y divide-border">
                 {filteredSharedMailboxes.map((mailbox) => (
                   <li key={mailbox.id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center sm:px-5">
                     <div className="min-w-0">
-                      <p className="break-words text-sm font-medium text-zinc-950">{mailbox.displayName}</p>
-                      <p className="break-all text-sm text-zinc-600">{mailbox.email}</p>
+                      <p className="break-words text-sm font-medium text-foreground">{mailbox.displayName}</p>
+                      <p className="break-all text-sm text-muted-foreground">{mailbox.email}</p>
                     </div>
-                    <div className="min-w-0 text-sm text-zinc-600">
+                    <div className="min-w-0 text-sm text-muted-foreground">
                       <p>{mailbox.delegates.length ? `${mailbox.delegates.length} ${mailbox.delegates.length === 1 ? "person has" : "people have"} access` : "No one has access yet"}</p>
                       {mailbox.delegates.length === 1 && <p className="break-all text-xs">{mailbox.delegates[0].email} · {sharedAccessLabels[mailbox.delegates[0].accessLevel]}</p>}
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <Button
                         variant="outline"
-                        className="min-h-11"
+                        className="min-h-control-lg"
                         onClick={() => {
                           setEditingSharedMailbox(mailbox)
                           setEditingDelegates([...mailbox.delegates])
@@ -465,9 +465,9 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel className="min-h-11">Cancel</AlertDialogCancel>
+                <AlertDialogCancel className="min-h-control-lg">Cancel</AlertDialogCancel>
                 <AlertDialogAction
-                  className="min-h-11 bg-destructive text-white hover:bg-destructive/90"
+                  className="min-h-control-lg bg-destructive text-white hover:bg-destructive/90"
                   disabled={busy}
                   onClick={() => {
                     const mailbox = deletingSharedMailbox
@@ -485,12 +485,12 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
           </AlertDialog>
 
           <Dialog open={isAddSharedOpen} onOpenChange={setIsAddSharedOpen}>
-            <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] overflow-y-auto rounded-xl bg-white sm:max-w-md">
+            <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] overflow-y-auto rounded-xl bg-card sm:max-w-md">
               <DialogHeader>
-                <DialogTitle className="text-base font-semibold text-slate-900">
+                <DialogTitle className="text-base font-semibold text-foreground">
                   Add shared inbox
                 </DialogTitle>
-                <DialogDescription className="text-xs text-slate-500">
+                <DialogDescription className="text-xs text-muted-foreground">
                   Choose an address and give the first person permission to use the inbox.
                 </DialogDescription>
               </DialogHeader>
@@ -503,7 +503,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                     value={smDisplayName}
                     onChange={(e) => setSmDisplayName(e.target.value)}
                     placeholder="Support Desk"
-                    className="mt-1 min-h-11 text-base sm:text-sm"
+                    className="mt-1 min-h-control-lg"
                   />
                 </div>
                 <div>
@@ -514,7 +514,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                       value={smLocalPart}
                       onChange={(e) => setSmLocalPart(e.target.value)}
                       placeholder="support"
-                      className="min-h-11 text-base sm:text-sm"
+                      className="min-h-control-lg"
                     />
                     <span className="text-xs font-mono text-muted-foreground break-all">
                       @{domain || "example.com"}
@@ -533,14 +533,14 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                       setShowSmDelegateSuggestions(true)
                     }}
                     placeholder={`Search user in @${domain || "domain.com"}...`}
-                    className="mt-1 min-h-11 text-base sm:text-sm"
+                    className="mt-1 min-h-control-lg"
                   />
                   {showSmDelegateSuggestions && (() => {
                     const smEmail = smLocalPart.trim() && domain ? `${smLocalPart.trim().toLowerCase()}@${domain.toLowerCase()}` : ""
                     const suggestions = filterDomainUserSuggestions(smDelegateEmail, smEmail ? [smEmail] : [])
                     if (suggestions.length === 0) return null
                     return (
-                      <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-white border border-slate-200 rounded-lg shadow-lg max-h-44 overflow-y-auto divide-y divide-slate-100">
+                      <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-card border border-border rounded-lg shadow-lg max-h-44 overflow-y-auto divide-y divide-border">
                         {suggestions.map((u) => (
                           <button
                             key={u.email}
@@ -550,17 +550,17 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                               setSmDelegateEmail(u.email)
                               setShowSmDelegateSuggestions(false)
                             }}
-                            className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2"
+                            className="w-full px-3 py-2 text-left hover:bg-background flex items-center justify-between gap-2"
                           >
-                            <span className="text-xs font-medium text-slate-800 truncate">{u.displayName}</span>
-                            <span className="text-[11px] font-mono text-slate-500 truncate">{u.email}</span>
+                            <span className="text-xs font-medium text-foreground truncate">{u.displayName}</span>
+                            <span className="text-[11px] font-mono text-muted-foreground truncate">{u.email}</span>
                           </button>
                         ))}
                       </div>
                     )
                   })()}
                   {smDelegateEmail.trim() && getDelegateValidationError(smDelegateEmail) && (
-                    <p className="text-[11px] text-rose-600 mt-1">
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400 mt-1">
                       {getDelegateValidationError(smDelegateEmail)}
                     </p>
                   )}
@@ -568,7 +568,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                 <div>
                   <Label htmlFor="shared-inbox-access" className="text-sm">What can they do?</Label>
                   <Select value={smDelegateAccess} onValueChange={(v) => setSmDelegateAccess(v as SharedMailboxDelegate["accessLevel"])}>
-                    <SelectTrigger id="shared-inbox-access" className="mt-1 min-h-11 text-sm">
+                    <SelectTrigger id="shared-inbox-access" className="mt-1 min-h-control-lg">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -586,7 +586,6 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                   variant="ghost"
                   size="sm"
                   onClick={() => setIsAddSharedOpen(false)}
-                  className="text-xs"
                 >
                   Cancel
                 </Button>
@@ -625,7 +624,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                       return res
                     })
                   }}
-                  className="bg-primary hover:bg-primary/95 !text-white text-white text-xs"
+                  className="bg-primary hover:bg-primary/95 !text-primary-foreground"
                 >
                   Create shared inbox
                 </Button>
@@ -648,7 +647,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                 <DialogTitle className="text-base">Manage shared inbox access</DialogTitle>
                 <DialogDescription className="text-xs">
                   Add or remove team delegates for{" "}
-                  <span className="font-mono font-medium text-slate-900">
+                  <span className="font-mono font-medium text-foreground">
                     {editingSharedMailbox?.email}
                   </span>
                   .
@@ -669,7 +668,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                           setShowNewDelegateSuggestions(true)
                         }}
                         placeholder={`teammate@${domain || "example.com"}`}
-                        className="h-9 text-xs"
+                        className="h-control"
                       />
                       {showNewDelegateSuggestions &&
                         filterDomainUserSuggestions(
@@ -679,7 +678,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                             ...editingDelegates.map((d) => d.email),
                           ]
                         ).length > 0 && (
-                          <div className="absolute z-20 mt-1 w-full rounded-md border border-slate-200 bg-white shadow-md py-1 max-h-40 overflow-auto">
+                          <div className="absolute z-20 mt-1 w-full rounded-md border border-border bg-card shadow-md py-1 max-h-40 overflow-auto">
                             {filterDomainUserSuggestions(
                               newDelegateEmail,
                               [
@@ -695,10 +694,10 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                                   setNewDelegateEmail(u.email)
                                   setShowNewDelegateSuggestions(false)
                                 }}
-                                className="w-full text-left px-3 py-1.5 text-xs hover:bg-slate-50 flex items-center justify-between gap-2"
+                                className="w-full text-left px-3 py-1.5 text-xs hover:bg-background flex items-center justify-between gap-2"
                               >
-                                <span className="font-medium text-slate-900 truncate">{u.displayName}</span>
-                                <span className="font-mono text-[11px] text-slate-500 truncate">{u.email}</span>
+                                <span className="font-medium text-foreground truncate">{u.displayName}</span>
+                                <span className="font-mono text-[11px] text-muted-foreground truncate">{u.email}</span>
                               </button>
                             ))}
                           </div>
@@ -708,7 +707,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                       value={newDelegateAccess}
                       onValueChange={(v) => setNewDelegateAccess(v as SharedMailboxDelegate["accessLevel"])}
                     >
-                      <SelectTrigger className="h-9 w-full sm:w-36 text-xs">
+                      <SelectTrigger className="h-control w-full sm:w-36">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -721,7 +720,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="h-9 text-xs shrink-0"
+                      className="h-control shrink-0"
                       disabled={
                         !newDelegateEmail.trim() ||
                         Boolean(
@@ -746,7 +745,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                   </div>
                   {newDelegateEmail.trim() &&
                     getDelegateValidationError(newDelegateEmail, editingSharedMailbox?.email) && (
-                      <p className="text-[11px] text-red-600">
+                      <p className="text-[11px] text-red-600 dark:text-red-400">
                         {getDelegateValidationError(newDelegateEmail, editingSharedMailbox?.email)}
                       </p>
                     )}
@@ -765,9 +764,9 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                       {editingDelegates.map((del) => (
                         <div
                           key={del.email}
-                          className="flex items-center justify-between gap-2 rounded-md border border-slate-200 px-3 py-2 text-xs"
+                          className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-xs"
                         >
-                          <span className="font-mono text-slate-900 truncate">{del.email}</span>
+                          <span className="font-mono text-foreground truncate">{del.email}</span>
                           <div className="flex items-center gap-2 shrink-0">
                             <Select
                               value={del.accessLevel}
@@ -794,7 +793,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                               type="button"
                               variant="ghost"
                               size="sm"
-                              className="h-7 px-2 text-xs text-red-600 hover:text-red-700"
+                              className="h-7 px-2 text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300"
                               onClick={() =>
                                 setEditingDelegates((prev) =>
                                   prev.filter((item) => item.email !== del.email)
@@ -817,7 +816,6 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                   variant="outline"
                   size="sm"
                   onClick={() => setEditingSharedMailbox(null)}
-                  className="text-xs"
                 >
                   Cancel
                 </Button>
@@ -847,7 +845,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                       }
                     )
                   }}
-                  className="bg-primary hover:bg-primary/95 !text-white text-white text-xs"
+                  className="bg-primary hover:bg-primary/95 !text-primary-foreground"
                 >
                   Save delegates
                 </Button>
@@ -858,12 +856,12 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
       )}
 
       {activeSection === "quarantine" && (
-        <Card className="border-slate-200/80 shadow-none">
+        <Card className="border-border/80 shadow-none">
           <CardHeader>
-            <CardTitle className="text-sm font-medium text-slate-900">
+            <CardTitle className="font-medium text-foreground">
               Held messages ({quarantineItems.filter((q) => q.status === "quarantined").length} pending)
             </CardTitle>
-            <CardDescription className="text-xs">
+            <CardDescription>
               Review messages held because they may contain unsafe content or sensitive information. Verify your identity to release or delete a message.
             </CardDescription>
           </CardHeader>
@@ -898,7 +896,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                           })
                         }
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600" />
+                        <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600 dark:text-emerald-400" />
                         {item.status === "release_failed" ? "Retry release" : "Release"}
                       </Button>
                       <Button
@@ -925,35 +923,35 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
       {activeSection === "dlp" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {capabilities?.canSecurityAdmin && planTier !== "pro" && (
-          <Card className="border-slate-200/80 shadow-none">
+          <Card className="border-border/80 shadow-none">
             <CardHeader>
-              <CardTitle className="text-sm font-medium text-slate-900">
+              <CardTitle className="font-medium text-foreground">
                 Protect sensitive information (DLP)
               </CardTitle>
-              <CardDescription className="text-xs">
+              <CardDescription>
                 Data Loss Prevention &amp; compliance scanning is disabled on the Free plan.
               </CardDescription>
             </CardHeader>
-            <CardContent className="text-xs text-slate-600">
+            <CardContent className="text-xs text-muted-foreground">
               Upgrade to the <strong>Paid plan ($29/mo · ₹2,700/mo)</strong> in the Billing tab to enable DLP rules, Legal Holds, and SIEM audit logging.
             </CardContent>
           </Card>
           )}
           {capabilities?.canSecurityAdmin && planTier === "pro" && (
-          <Card className="border-slate-200/80 shadow-none">
+          <Card className="border-border/80 shadow-none">
             <CardHeader>
-              <CardTitle className="text-sm font-medium text-slate-900">
+              <CardTitle className="font-medium text-foreground">
                 Protect sensitive information
               </CardTitle>
-              <CardDescription className="text-xs">
+              <CardDescription>
                 Check outgoing email for sensitive information such as card numbers or API keys.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <Input value={dlpName} onChange={(e) => setDlpName(e.target.value)} placeholder="Rule name" className="h-9 sm:h-8 text-base sm:text-xs" />
+                <Input value={dlpName} onChange={(e) => setDlpName(e.target.value)} placeholder="Rule name" className="h-control sm:h-control-sm" />
                 <Select value={dlpType} onValueChange={(v) => setDlpType(v as any)}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-control-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="ssn">US SSN Pattern</SelectItem>
                     <SelectItem value="credit_card">Credit Card (PAN)</SelectItem>
@@ -968,10 +966,10 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                   value={dlpPattern}
                   onChange={(e) => setDlpPattern(e.target.value)}
                   placeholder="Keyword or regex (if custom)"
-                  className="h-9 sm:h-8 text-base sm:text-xs"
+                  className="h-control sm:h-control-sm"
                 />
                 <Select value={dlpAction} onValueChange={(v) => setDlpAction(v as any)}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-control-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="quarantine">Quarantine & Alert</SelectItem>
                     <SelectItem value="block">Block Delivery</SelectItem>
@@ -1028,20 +1026,20 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
           </Card>
           )}
 
-          <Card className="border-slate-200/80 shadow-none">
+          <Card className="border-border/80 shadow-none">
             <CardHeader>
-              <CardTitle className="text-sm font-medium text-slate-900">
+              <CardTitle className="font-medium text-foreground">
                 Rules for handling email
               </CardTitle>
-              <CardDescription className="text-xs">
+              <CardDescription>
                 Add disclaimers, block attachment types, or control how external messages are handled.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <Input value={trName} onChange={(e) => setTrName(e.target.value)} placeholder="Rule name" className="h-9 sm:h-8 text-base sm:text-xs" />
+                <Input value={trName} onChange={(e) => setTrName(e.target.value)} placeholder="Rule name" className="h-control sm:h-control-sm" />
                 <Select value={trType} onValueChange={(v) => setTrType(v as any)}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="h-control-sm"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="append_disclaimer">Append Legal Disclaimer</SelectItem>
                     <SelectItem value="block_attachment_ext">Block Attachment Extensions</SelectItem>
@@ -1054,7 +1052,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                 value={trConfig}
                 onChange={(e) => setTrConfig(e.target.value)}
                 placeholder="Disclaimer text or comma-separated extensions (.exe,.bat)"
-                className="h-8 text-xs"
+                className="h-control-sm"
               />
               <Button
                 size="sm"
@@ -1107,16 +1105,16 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
       )}
 
       {activeSection === "ediscovery" && planTier !== "pro" && (
-        <Card className="border-slate-200/80 shadow-none">
+        <Card className="border-border/80 shadow-none">
           <CardHeader>
-            <CardTitle className="text-sm font-medium text-slate-900">
+            <CardTitle className="font-medium text-foreground">
               Legal &amp; Compliance Tools Disabled on Free Plan
             </CardTitle>
-            <CardDescription className="text-xs">
+            <CardDescription>
               Litigation holds, eDiscovery bundle exports, and compliance retention are not active on the Free plan.
             </CardDescription>
           </CardHeader>
-          <CardContent className="text-xs text-slate-600">
+          <CardContent className="text-xs text-muted-foreground">
             Upgrade to the <strong>Paid plan ($29/mo · ₹2,700/mo)</strong> in the Billing tab to unlock Legal Holds, eDiscovery exports, DLP rules, and SIEM audit logs.
           </CardContent>
         </Card>
@@ -1124,19 +1122,19 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
 
       {activeSection === "ediscovery" && planTier === "pro" && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <Card className="lg:col-span-1 border-slate-200/80 shadow-none">
+          <Card className="lg:col-span-1 border-border/80 shadow-none">
             <CardHeader>
-              <CardTitle className="text-sm font-medium text-slate-900">
+              <CardTitle className="font-medium text-foreground">
                 Place Litigation / Legal Hold
               </CardTitle>
-              <CardDescription className="text-xs">
+              <CardDescription>
                 Freezes matching mailboxes from the 21-day purge engine and organization deletion.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               <div>
                 <Label className="text-xs">Matter / Case Name</Label>
-                <Input value={holdMatter} onChange={(e) => setHoldMatter(e.target.value)} placeholder="Case #2026-041" className="h-8 text-xs mt-1" />
+                <Input value={holdMatter} onChange={(e) => setHoldMatter(e.target.value)} placeholder="Case #2026-041" className="h-control-sm mt-1" />
               </div>
               <div className="flex items-center justify-between">
                 <Label className="text-xs">Hold All Org Mailboxes</Label>
@@ -1149,13 +1147,13 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                     value={holdCustodians}
                     onChange={(e) => setHoldCustodians(e.target.value)}
                     placeholder="alice@example.com, bob@example.com"
-                    className="h-8 text-xs mt-1"
+                    className="h-control-sm mt-1"
                   />
                 </div>
               )}
               <div>
                 <Label className="text-xs">Reason</Label>
-                <Input value={holdReason} onChange={(e) => setHoldReason(e.target.value)} placeholder="Pending legal discovery" className="h-8 text-xs mt-1" />
+                <Input value={holdReason} onChange={(e) => setHoldReason(e.target.value)} placeholder="Pending legal discovery" className="h-control-sm mt-1" />
               </div>
               <Button
                 size="sm"
@@ -1184,14 +1182,14 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
             </CardContent>
           </Card>
 
-          <Card className="lg:col-span-2 border-slate-200/80 shadow-none">
+          <Card className="lg:col-span-2 border-border/80 shadow-none">
             <CardHeader>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
-                  <CardTitle className="text-sm font-medium text-slate-900">
+                  <CardTitle className="font-medium text-foreground">
                     Active Legal Holds & Governance Metadata Export
                   </CardTitle>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
                     Exports hold records, audit events (up to 500), and quarantined evidence (up to 200). Live mailbox contents are not included.
                   </p>
                 </div>
@@ -1200,12 +1198,12 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                     value={eDiscoveryQuery}
                     onChange={(e) => setEDiscoveryQuery(e.target.value)}
                     placeholder="Filter eDiscovery query..."
-                    className="h-8 text-xs w-48"
+                    className="h-control-sm w-48"
                   />
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-8 text-xs shrink-0"
+                    className="h-control-sm shrink-0"
                     onClick={() =>
                       runWithStepUp("Export eDiscovery evidence bundle", async (tok) => {
                         const idToken = await user!.getIdToken()
@@ -1265,52 +1263,52 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
       )}
 
       {activeSection === "audit" && planTier !== "pro" && (
-        <Card className="border-slate-200/80 shadow-none">
+        <Card className="border-border/80 shadow-none">
           <CardHeader>
-            <CardTitle className="text-sm font-medium text-slate-900">
+            <CardTitle className="font-medium text-foreground">
               SIEM Activity Logging Disabled on Free Plan
             </CardTitle>
-            <CardDescription className="text-xs">
+            <CardDescription>
               SIEM audit log recording and exports (JSON, NDJSON, CSV, CEF) are disabled for Free organizations to minimize storage and operating costs.
             </CardDescription>
           </CardHeader>
-          <CardContent className="text-xs text-slate-600">
+          <CardContent className="text-xs text-muted-foreground">
             Upgrade to the <strong>Paid plan ($29/mo · ₹2,700/mo)</strong> in the Billing tab to enable immutable SIEM audit logging and exports.
           </CardContent>
         </Card>
       )}
 
       {activeSection === "audit" && planTier === "pro" && (
-        <Card className="border-slate-200/80 shadow-none">
-          <CardHeader className="p-5 pb-4 border-b border-slate-100">
+        <Card className="border-border/80 shadow-none">
+          <CardHeader className="p-5 pb-4 border-b border-border">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="space-y-1 min-w-0">
-                <CardTitle className="text-sm font-medium text-slate-900">
+                <CardTitle className="font-medium text-foreground">
                   Security activity log
                 </CardTitle>
-                <CardDescription className="text-xs text-slate-500">
+                <CardDescription className="text-muted-foreground">
                   Review recorded sign-ins, policy changes, held messages, and email administration activity.
                 </CardDescription>
               </div>
               <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
                 <div className="relative w-full sm:w-56">
                   <Search
-                    className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                    className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
                     strokeWidth={1.5}
                   />
                   <Input
                     value={auditFilter}
                     onChange={(e) => setAuditFilter(e.target.value)}
                     placeholder="Filter actor or action..."
-                    className="h-8 pl-8 text-xs border-slate-200 bg-white rounded-lg"
+                    className="h-control-sm pl-8 border-border bg-card rounded-lg"
                   />
                 </div>
-                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50/60 p-0.5 shrink-0">
+                <div className="inline-flex items-center rounded-lg border border-border bg-background/60 p-0.5 shrink-0">
                   {(["json", "ndjson", "csv", "cef"] as const).map((fmt) => (
                     <button
                       key={fmt}
                       type="button"
-                      className="inline-flex items-center gap-1 px-2.5 h-7 rounded-md text-[11px] font-medium uppercase text-slate-700 hover:bg-white hover:text-slate-900 hover:shadow-xs transition-all"
+                      className="inline-flex items-center gap-1 px-2.5 h-7 rounded-md text-[11px] font-medium uppercase text-foreground hover:bg-card hover:text-foreground hover:shadow-xs transition-all"
                       onClick={() =>
                         runWithStepUp(`Export SIEM Audit Logs (${fmt.toUpperCase()})`, async (tok) => {
                           const idToken = await user!.getIdToken()
@@ -1323,7 +1321,7 @@ export function EmailGovernancePanel({ orgId, domain, mode }: EmailGovernancePan
                         })
                       }
                     >
-                      <Download className="w-3 h-3 text-slate-500" />
+                      <Download className="w-3 h-3 text-muted-foreground" />
                       <span>{fmt}</span>
                     </button>
                   ))}

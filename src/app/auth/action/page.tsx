@@ -227,15 +227,15 @@ function AuthActionContent() {
 
   return (
     <AuthFrame>
-      <div className="w-full max-w-[400px] bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6 shadow-sm animate-in fade-in duration-300">
+      <div className="w-full max-w-[400px] bg-card border border-border rounded-xl p-6 sm:p-8 space-y-6 shadow-sm animate-in fade-in duration-300">
         {status === "verifying" && (
           <div className="py-10 text-center space-y-3">
-            <Loader2 className="w-6 h-6 animate-spin text-slate-400 mx-auto" />
+            <Loader2 className="w-6 h-6 animate-spin text-muted-foreground mx-auto" />
             <div className="space-y-1">
-              <h1 className="text-base font-semibold text-slate-900">
+              <h1 className="text-base font-semibold text-foreground">
                 Verifying Security Link
               </h1>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-muted-foreground">
                 Please wait while we validate your request...
               </p>
             </div>
@@ -245,17 +245,17 @@ function AuthActionContent() {
         {(status === "ready" || status === "submitting") && mode === "resetPassword" && (
           <>
             <div className="space-y-1.5">
-              <div className="w-9 h-9 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-900 mb-2">
+              <div className="w-9 h-9 rounded-lg bg-muted border border-border flex items-center justify-center text-foreground mb-2">
                 <KeyRound className="w-4 h-4" />
               </div>
-              <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+              <h1 className="text-xl font-semibold tracking-tight text-foreground">
                 Set New Password
               </h1>
-              <p className="text-xs text-slate-500 leading-relaxed">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 {accountEmail ? (
                   <>
                     Choose a new password for{" "}
-                    <span className="font-mono font-medium text-slate-800">{accountEmail}</span>.
+                    <span className="font-mono font-medium text-foreground">{accountEmail}</span>.
                   </>
                 ) : (
                   "Choose a strong new password for your Revlet account."
@@ -265,7 +265,7 @@ function AuthActionContent() {
 
             <form onSubmit={handlePasswordResetSubmit} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="new-password" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="new-password" className="text-xs font-medium text-foreground">
                   New Password
                 </Label>
                 <div className="relative">
@@ -275,14 +275,14 @@ function AuthActionContent() {
                     placeholder="Minimum 12 characters"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className="h-10 text-xs rounded-lg border-slate-200 pr-10"
+                    className="h-control rounded-lg border-border pr-10"
                     required
                     autoFocus
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-muted-foreground"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -291,7 +291,7 @@ function AuthActionContent() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="confirm-password" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="confirm-password" className="text-xs font-medium text-foreground">
                   Confirm New Password
                 </Label>
                 <Input
@@ -300,7 +300,7 @@ function AuthActionContent() {
                   placeholder="Re-enter new password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="h-10 text-xs rounded-lg border-slate-200"
+                  className="h-control rounded-lg border-border"
                   required
                 />
               </div>
@@ -308,7 +308,7 @@ function AuthActionContent() {
               <Button
                 type="submit"
                 disabled={status === "submitting"}
-                className="w-full h-10 bg-primary hover:bg-primary/95 text-white font-medium text-xs rounded-lg transition-colors"
+                className="w-full h-control bg-primary hover:bg-primary/95 text-primary-foreground font-medium rounded-lg transition-colors"
               >
                 {status === "submitting" ? (
                   <>
@@ -325,7 +325,7 @@ function AuthActionContent() {
 
         {status === "success" && (
           <div className="space-y-5 text-center py-2">
-            <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-emerald-600 mx-auto">
+            <div className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800 flex items-center justify-center text-emerald-600 dark:text-emerald-400 mx-auto">
               {mode === "resetPassword" ? (
                 <CheckCircle2 className="w-5 h-5" />
               ) : (
@@ -333,13 +333,13 @@ function AuthActionContent() {
               )}
             </div>
             <div className="space-y-1.5">
-              <h1 className="text-lg font-semibold text-slate-900">{successTitle}</h1>
-              <p className="text-xs text-slate-500 leading-relaxed">{successDescription}</p>
+              <h1 className="text-lg font-semibold text-foreground">{successTitle}</h1>
+              <p className="text-xs text-muted-foreground leading-relaxed">{successDescription}</p>
             </div>
             <Button
               type="button"
               onClick={handleContinue}
-              className="w-full h-10 bg-primary hover:bg-primary/95 text-white font-medium text-xs rounded-lg"
+              className="w-full h-control bg-primary hover:bg-primary/95 text-primary-foreground font-medium rounded-lg"
             >
               Continue
             </Button>
@@ -348,21 +348,21 @@ function AuthActionContent() {
 
         {status === "error" && (
           <div className="space-y-5 text-center py-2">
-            <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-200/80 flex items-center justify-center text-rose-600 mx-auto">
+            <div className="w-11 h-11 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200/80 dark:border-rose-800 flex items-center justify-center text-rose-600 dark:text-rose-400 mx-auto">
               <ShieldAlert className="w-5 h-5" />
             </div>
             <div className="space-y-1.5">
-              <h1 className="text-lg font-semibold text-slate-900">
+              <h1 className="text-lg font-semibold text-foreground">
                 Verification Link Invalid
               </h1>
-              <p className="text-xs text-slate-500 leading-relaxed">{errorMessage}</p>
+              <p className="text-xs text-muted-foreground leading-relaxed">{errorMessage}</p>
             </div>
             <div className="pt-1">
               <Link href="/login" className="block w-full">
                 <Button
                   type="button"
                   variant="outline"
-                  className="w-full h-10 border-slate-200 text-xs font-medium rounded-lg"
+                  className="w-full h-control border-border font-medium rounded-lg"
                 >
                   Return to Sign In
                 </Button>
@@ -379,8 +379,8 @@ export default function AuthActionPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-          <span className="text-sm font-semibold text-slate-900">Revlet</span>
+        <div className="min-h-screen bg-background flex items-center justify-center">
+          <span className="text-sm font-semibold text-foreground">Revlet</span>
         </div>
       }
     >

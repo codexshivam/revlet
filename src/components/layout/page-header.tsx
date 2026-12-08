@@ -10,19 +10,19 @@ interface PageHeaderProps {
 
 export function PageHeader({ title, description, actions, className }: PageHeaderProps) {
   return (
-    <div
+    <header
       className={cn(
-        "flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-5",
+        "flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 border-b border-border pb-4",
         className
       )}
     >
-      <div className="space-y-1">
-        <h1 className="text-2xl font-headline font-semibold text-slate-900 tracking-tight">
+      <div className="min-w-0 space-y-2">
+        <h1 className="break-words text-2xl font-semibold leading-tight tracking-tight text-foreground">
           {title}
         </h1>
-        {description && <div className="text-xs text-slate-500">{description}</div>}
+        {description && <div className="text-sm leading-6 text-muted-foreground">{description}</div>}
       </div>
-      {actions && <div className="flex items-center gap-2 flex-wrap">{actions}</div>}
-    </div>
+      {actions && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 sm:justify-end">{actions}</div>}
+    </header>
   )
 }

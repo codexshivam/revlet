@@ -297,10 +297,10 @@ export default function JoinWorkspaceInvitePage() {
     <AuthFrame>
       <div className="space-y-5">
         <div className="space-y-1 text-center">
-          <h1 className="text-xl font-headline font-semibold text-slate-900 tracking-tight">
+          <h1 className="text-xl font-headline font-semibold text-foreground tracking-tight">
             {offer.state === "valid" ? `Join ${primaryOrgName}` : "Workspace Invitation"}
           </h1>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted-foreground">
             {offer.state === "valid"
               ? `${offer.inviterName} invited ${offer.email} to collaborate on Revlet.`
               : "Review your Revlet workspace invitation."}
@@ -309,61 +309,61 @@ export default function JoinWorkspaceInvitePage() {
 
         {loadError ? (
           <div className="space-y-4 text-center py-4">
-            <AlertTriangle className="w-8 h-8 text-amber-600 mx-auto" />
-            <p className="text-sm text-slate-700">{loadError}</p>
-            <Button onClick={() => void loadOffer()} variant="outline" className="h-9 text-xs">
+            <AlertTriangle className="w-8 h-8 text-amber-600 dark:text-amber-400 mx-auto" />
+            <p className="text-sm text-foreground">{loadError}</p>
+            <Button onClick={() => void loadOffer()} variant="outline" className="h-control">
               Retry
             </Button>
           </div>
         ) : offer.state === "loading" || userLoading || autoClaiming ? (
-          <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
+          <div className="py-10 flex items-center justify-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="w-4 h-4 animate-spin" />
             <span>{autoClaiming ? `Joining ${primaryOrgName}...` : "Loading invitation..."}</span>
           </div>
         ) : offer.state === "not_found" || offer.state === "expired" || offer.state === "revoked" ? (
           <div className="space-y-4 text-center py-4">
-            <AlertTriangle className="w-8 h-8 text-amber-600 mx-auto" />
+            <AlertTriangle className="w-8 h-8 text-amber-600 dark:text-amber-400 mx-auto" />
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-slate-900">
+              <p className="text-sm font-semibold text-foreground">
                 {offer.state === "expired"
                   ? "Invitation expired"
                   : offer.state === "revoked"
                   ? "Invitation revoked"
                   : "Invitation unavailable"}
               </p>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-muted-foreground">
                 {offer.state === "expired"
                   ? "Ask your workspace administrator to resend a fresh invitation link."
                   : "This invitation is no longer active. Contact your workspace administrator."}
               </p>
             </div>
-            <Button asChild variant="outline" className="h-9 text-xs">
+            <Button asChild variant="outline" className="h-control">
               <Link href="/login">Go to Sign In</Link>
             </Button>
           </div>
         ) : offer.state === "accepted" ? (
           <div className="space-y-4 text-center py-4">
-            <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+            <CheckCircle2 className="w-8 h-8 text-emerald-600 dark:text-emerald-400 mx-auto" />
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-slate-900">Invitation already accepted</p>
-              <p className="text-xs text-slate-500">Sign in to open your workspace.</p>
+              <p className="text-sm font-semibold text-foreground">Invitation already accepted</p>
+              <p className="text-xs text-muted-foreground">Sign in to open your workspace.</p>
             </div>
-            <Button asChild className="h-9 text-xs bg-primary text-white">
+            <Button asChild className="h-control bg-primary text-primary-foreground">
               <Link href="/account/home">Open Workspace</Link>
             </Button>
           </div>
         ) : offer.state === "valid" ? (
           <div className="space-y-5">
             {/* Offered Grants Summary */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5 text-xs">
-              <p className="font-semibold text-slate-800">Offered workspace access</p>
+            <div className="rounded-xl border border-border bg-background/70 p-4 space-y-2.5 text-xs">
+              <p className="font-semibold text-foreground">Offered workspace access</p>
               {offer.orgs.map((o) => (
-                <div key={o.id} className="rounded-lg bg-white border border-slate-200 p-3 space-y-1">
+                <div key={o.id} className="rounded-lg bg-card border border-border p-3 space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900">{o.name}</span>
-                    {o.domain && <span className="font-mono text-[11px] text-slate-500">{o.domain}</span>}
+                    <span className="font-semibold text-foreground">{o.name}</span>
+                    {o.domain && <span className="font-mono text-[11px] text-muted-foreground">{o.domain}</span>}
                   </div>
-                  <p className="text-[11px] text-slate-600">
+                  <p className="text-[11px] text-muted-foreground">
                     Permissions: {o.permissions.join(", ") || "Member"}
                   </p>
                 </div>
@@ -374,22 +374,22 @@ export default function JoinWorkspaceInvitePage() {
               <div className="space-y-4">
                 <form onSubmit={handleCreateAccountForInvite} className="space-y-3">
                   <div className="space-y-1">
-                    <Label className="text-xs text-slate-700">Invited Email</Label>
-                    <Input value={offer.email} disabled className="h-9 text-xs bg-slate-100 font-mono" />
+                    <Label className="text-xs text-foreground">Invited Email</Label>
+                    <Input value={offer.email} disabled className="h-control bg-muted font-mono" />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor="invite-name" className="text-xs text-slate-700">Full Name</Label>
+                    <Label htmlFor="invite-name" className="text-xs text-foreground">Full Name</Label>
                     <Input
                       id="invite-name"
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="Maya Patel"
                       autoComplete="name"
-                      className="h-9 text-base sm:text-xs"
+                      className="h-control"
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor="invite-pass" className="text-xs text-slate-700">Create Password</Label>
+                    <Label htmlFor="invite-pass" className="text-xs text-foreground">Create Password</Label>
                     <Input
                       id="invite-pass"
                       type="password"
@@ -397,10 +397,10 @@ export default function JoinWorkspaceInvitePage() {
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Minimum 12 characters"
                       autoComplete="new-password"
-                      className="h-9 text-base sm:text-xs"
+                      className="h-control"
                     />
                   </div>
-                  <Button type="submit" disabled={busy} className="w-full h-9 text-xs bg-primary text-white">
+                  <Button type="submit" disabled={busy} className="w-full h-control bg-primary text-primary-foreground">
                     {busy && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />}
                     Create Account to Join {primaryOrgName}
                   </Button>
@@ -409,14 +409,14 @@ export default function JoinWorkspaceInvitePage() {
                 <div className="text-center pt-1">
                   <Link
                     href={`/login?next=${encodeURIComponent(`/invite/${rawToken}`)}`}
-                    className="text-xs font-medium text-slate-700 hover:text-slate-950 underline"
+                    className="text-xs font-medium text-foreground hover:text-foreground underline"
                   >
                     Already have a Revlet account? Sign in to accept
                   </Link>
                 </div>
               </div>
             ) : (user.email || "").toLowerCase().trim() !== offer.email ? (
-              <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs">
+              <div className="space-y-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-xs">
                 <p className="text-amber-950">
                   You are signed in as <span className="font-mono font-semibold">{user.email}</span>, but this invitation is for{" "}
                   <span className="font-mono font-semibold">{offer.email}</span>.
@@ -426,19 +426,19 @@ export default function JoinWorkspaceInvitePage() {
                   variant="outline"
                   disabled={busy}
                   onClick={() => void handleSwitchAccount()}
-                  className="w-full h-9 text-xs bg-white gap-1.5"
+                  className="w-full h-control bg-card gap-1.5"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   Switch Account
                 </Button>
               </div>
             ) : !(user.emailVerified || emailVerifiedOverride) ? (
-              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+              <div className="space-y-3 rounded-xl border border-border bg-background p-4 text-xs">
                 <div className="flex items-start gap-2">
-                  <Mail className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+                  <Mail className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
                   <div className="space-y-1">
-                    <p className="font-semibold text-slate-900">Verify your email to join</p>
-                    <p className="text-slate-600">
+                    <p className="font-semibold text-foreground">Verify your email to join</p>
+                    <p className="text-muted-foreground">
                       {verificationSent
                         ? `Check ${offer.email} and click the verification link, then click Check again below.`
                         : `Your account email (${offer.email}) must be verified before joining ${primaryOrgName}.`}
@@ -450,7 +450,7 @@ export default function JoinWorkspaceInvitePage() {
                     type="button"
                     disabled={busy}
                     onClick={() => void handleReloadAndCheckVerification()}
-                    className="flex-1 h-9 text-xs bg-primary text-white"
+                    className="flex-1 h-control bg-primary text-primary-foreground"
                   >
                     I&apos;ve verified — Check again
                   </Button>
@@ -459,7 +459,7 @@ export default function JoinWorkspaceInvitePage() {
                     variant="outline"
                     disabled={busy}
                     onClick={() => void handleResendVerification()}
-                    className="h-9 text-xs"
+                    className="h-control"
                   >
                     Resend email
                   </Button>
@@ -468,22 +468,22 @@ export default function JoinWorkspaceInvitePage() {
             ) : (
               <div className="space-y-3">
                 {offer.isPrivileged && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                  <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-xs text-amber-950 dark:text-amber-300">
                     This invitation grants a privileged administrative role. Explicit confirmation and 2-Step Verification are required.
                   </div>
                 )}
                 {mfaEnrollmentRequired && (
-                  <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900 space-y-2">
+                  <div className="rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-3 text-xs text-rose-900 dark:text-rose-300 space-y-2">
                     <p className="font-semibold">2-Step Verification enrollment required</p>
                     <p>
                       Enable an authenticator app, passkey, or recovery email in Account Settings before accepting privileged workspace access.
                     </p>
-                    <Button asChild size="sm" variant="outline" className="h-8 text-xs bg-white border-rose-300 text-rose-900 hover:bg-rose-100">
+                    <Button asChild size="sm" variant="outline" className="h-control-sm bg-card border-rose-300 dark:border-rose-700 text-rose-900 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/40">
                       <Link href="/management/settings">Open Account Settings →</Link>
                     </Button>
                   </div>
                 )}
-                <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg px-3 py-2">
                   <ShieldCheck className="w-4 h-4 shrink-0" />
                   <span>Signed in as verified {offer.email}</span>
                 </div>
@@ -491,7 +491,7 @@ export default function JoinWorkspaceInvitePage() {
                   type="button"
                   disabled={busy}
                   onClick={() => void handleAccept()}
-                  className="w-full h-10 text-xs bg-primary text-white gap-1.5"
+                  className="w-full h-control bg-primary text-primary-foreground gap-1.5"
                 >
                   {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
                   Confirm &amp; Join {primaryOrgName}

@@ -43,8 +43,8 @@ export function TelemetryConsentBanner({
 }: {
   onReady?: (consented: boolean) => void;
 }) {
-  const [prefs, setPrefs] = useState<ConsentPreferences>(() => readPreferences());
-  const [show, setShow] = useState(typeof window === 'undefined' ? false : true);
+  const [prefs, setPrefs] = useState<ConsentPreferences>({ telemetry: true, updatedAt: '', policyVersion: PRIVACY_VERSION });
+  const [show, setShow] = useState(false);
 
   useEffect(() => {
     // Only show banner if no preference recorded yet
@@ -52,10 +52,8 @@ export function TelemetryConsentBanner({
     const existing = readPreferences();
     setPrefs(existing);
     // If user already expressed a preference, banner is hidden but consent state is known
-    if (existing.updatedAt) {
-      setShow(false);
-      onReady?.(existing.telemetry);
-    }
+    setShow(!existing.updatedAt);
+    if (existing.updatedAt) onReady?.(existing.telemetry);
   }, [onReady]);
 
   const accept = () => {
@@ -98,34 +96,33 @@ export function TelemetryConsentBanner({
 
   return (
     <div
-      className="fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-slate-200 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 shadow-lg"
-      role="dialog"
-      aria-modal="true"
+      className="fixed bottom-0 left-0 right-0 z-50 bg-card border-t border-border p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 shadow-lg"
+      role="region"
       aria-label="Cookie and telemetry preferences"
     >
-      <div className="max-w-2xl mx-auto space-y-4">
+      <div className="max-w-2xl space-y-4">
         <div className="space-y-2">
-          <h3 className="text-sm font-semibold text-slate-900">Cookies and telemetry</h3>
-          <p className="text-xs text-slate-600 leading-relaxed">
+          <h3 className="text-sm font-semibold text-foreground">Cookies and telemetry</h3>
+          <p className="text-xs text-muted-foreground leading-relaxed">
             We use Firebase Analytics and Performance Monitoring to understand how the app is used and to fix errors.
             No personal data (email, name, or message content) is sent to analytics. You can choose whether to allow
             this. You can change your choice anytime in Account Settings.
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-border">
           <div className="flex items-center gap-2">
             <input
               id="telemetry-accept"
               type="checkbox"
               checked={prefs.telemetry}
               onChange={() => {}}
-              className="mt-1 h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary"
+              className="mt-1 h-4 w-4 rounded border-input text-primary focus:ring-primary"
               readOnly
             />
             <label
               htmlFor="telemetry-accept"
-              className="text-xs text-slate-600 leading-relaxed cursor-pointer select-none"
+              className="text-xs text-muted-foreground leading-relaxed cursor-pointer select-none"
             >
               Allow telemetry (analytics + crash reporting)
             </label>
@@ -133,13 +130,13 @@ export function TelemetryConsentBanner({
           <div className="flex gap-2">
             <button
               onClick={reject}
-              className="text-xs text-slate-600 hover:text-slate-900 underline underline-offset-2"
+              className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2"
             >
               Reject
             </button>
             <button
               onClick={accept}
-              className="text-xs bg-primary text-white px-3 py-1.5 rounded hover:bg-primary/90"
+              className="text-xs bg-primary text-primary-foreground px-3 py-1.5 rounded hover:bg-primary/90"
             >
               Accept
             </button>

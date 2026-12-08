@@ -166,17 +166,17 @@ function SendingLimit({
   const effectiveOverage = allowOverages ? Math.max(overage, Math.max(0, sent - limit)) : 0
   return (
     <div className="min-w-0 space-y-2">
-      <p className="text-sm font-medium text-zinc-900">{label}</p>
-      <p className="text-sm tabular-nums text-zinc-600">
+      <p className="text-sm font-medium text-foreground">{label}</p>
+      <p className="text-sm tabular-nums text-muted-foreground">
         {sent.toLocaleString()} of {limit.toLocaleString()} sent
       </p>
       {limit > 0 && <progress className="block h-2 w-full accent-zinc-800" aria-label={label} max={limit} value={Math.min(sent, limit)} />}
       {effectiveOverage > 0 ? (
-        <p className="text-sm font-medium text-amber-800">
+        <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
           Overage: {effectiveOverage.toLocaleString()} extra sends billed at $0.20 / 1,000
         </p>
       ) : (
-        <p className="text-sm text-zinc-600">{Math.max(0, limit - sent).toLocaleString()} sends remaining</p>
+        <p className="text-sm text-muted-foreground">{Math.max(0, limit - sent).toLocaleString()} sends remaining</p>
       )}
     </div>
   )
@@ -1745,7 +1745,7 @@ export default function EmailServiceAdminPage() {
           <PageHeader title="Email Service" description={<span className="break-all text-sm">{selectedOrg.domain}</span>} />
 
           {purgeDateLabel && (
-            <div role="status" className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+            <div role="status" className="flex gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm text-amber-950 dark:text-amber-300">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <div className="space-y-1">
                 <p className="font-semibold">Email is paused. Deletion is scheduled for {purgeDateLabel}.</p>
@@ -1754,24 +1754,24 @@ export default function EmailServiceAdminPage() {
             </div>
           )}
 
-          <section aria-labelledby="mail-setup-heading" aria-busy={setupBusy} className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
-            <div className="bg-zinc-950 p-5 text-white sm:p-8">
+          <section aria-labelledby="mail-setup-heading" aria-busy={setupBusy} className="overflow-hidden rounded-xl border border-border bg-card">
+            <div className="bg-primary p-5 text-primary-foreground dark:bg-muted dark:text-foreground sm:p-8">
               <h2 id="mail-setup-heading" className="text-xl font-semibold tracking-tight sm:text-2xl">Set Up Email for Your Domain</h2>
-              <p className="mt-2 max-w-xl text-sm leading-relaxed text-zinc-300">
-                Connect <span className="break-all font-medium text-white">{selectedOrg.domain}</span> to RevletMail so your team can send and receive email at their work addresses.
+              <p className="mt-2 max-w-xl text-sm leading-relaxed opacity-85">
+                Connect <span className="break-all font-medium">{selectedOrg.domain}</span> to RevletMail so your team can send and receive email at their work addresses.
               </p>
             </div>
-            <ol aria-label="Setup Progress" className="grid gap-px border-b border-zinc-200 bg-zinc-200 text-sm sm:grid-cols-3">
+            <ol aria-label="Setup Progress" className="grid gap-px border-b border-border bg-muted text-sm sm:grid-cols-3">
               {["Connect Your Domain", "Turn On Email", "Create Email Accounts"].map((step, index) => {
                 const isCurrent = index === (areCoreRecordsVerified ? 1 : 0)
                 const isDone = index === 0 && areCoreRecordsVerified
                 return (
-                  <li key={step} aria-current={isCurrent ? "step" : undefined} className="flex items-center gap-2.5 bg-zinc-50 px-5 py-3.5 text-zinc-600 aria-[current=step]:bg-white aria-[current=step]:font-semibold aria-[current=step]:text-zinc-950">
-                    <span className="grid size-6 shrink-0 place-items-center rounded-full border border-zinc-200 bg-white text-xs tabular-nums">
+                  <li key={step} aria-current={isCurrent ? "step" : undefined} className="flex items-center gap-2.5 bg-background px-5 py-3.5 text-muted-foreground aria-[current=step]:bg-card aria-[current=step]:font-semibold aria-[current=step]:text-foreground">
+                    <span className="grid size-6 shrink-0 place-items-center rounded-full border border-border bg-card text-xs tabular-nums">
                       {isDone ? (
-                        <Check className="size-3.5 text-emerald-600" aria-label="Complete" />
+                        <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-label="Complete" />
                       ) : isCurrent && setupBusy ? (
-                        <Loader2 className="size-3.5 animate-spin text-zinc-700" aria-hidden="true" />
+                        <Loader2 className="size-3.5 animate-spin text-foreground" aria-hidden="true" />
                       ) : (
                         index + 1
                       )}
@@ -1783,8 +1783,8 @@ export default function EmailServiceAdminPage() {
             </ol>
             <div className="space-y-5 p-5 sm:p-8">
               <div className="space-y-2">
-                <h3 className="text-base font-semibold text-zinc-950">{setupTitle}</h3>
-                <p className="max-w-2xl text-sm leading-relaxed text-zinc-600">
+                <h3 className="text-base font-semibold text-foreground">{setupTitle}</h3>
+                <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
                   {areCoreRecordsVerified
                     ? "All required DNS records are verified. Turn on email to start creating accounts for your team."
                     : dnsServiceActive
@@ -1795,54 +1795,54 @@ export default function EmailServiceAdminPage() {
                 </p>
               </div>
               {hasDomainRecords && (
-                <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-3.5 space-y-2">
+                <div className="rounded-lg border border-border bg-background/70 p-3.5 space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-zinc-800">
+                    <span className="font-semibold text-foreground">
                       {areCoreRecordsVerified ? "Domain DNS Verified" : "Required DNS Verification"}
                     </span>
-                    <span className="font-mono font-semibold tabular-nums text-zinc-950">
+                    <span className="font-mono font-semibold tabular-nums text-foreground">
                       {verifiedCoreDnsCount} / {coreDnsRecords.length} Verified
                     </span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                     <div
                       className={cn(
                         "h-full rounded-full transition-all duration-300",
-                        areCoreRecordsVerified ? "bg-emerald-600" : "bg-zinc-950"
+                        areCoreRecordsVerified ? "bg-emerald-600" : "bg-primary"
                       )}
                       style={{ width: `${requiredPct}%` }}
                     />
                   </div>
                   {!areCoreRecordsVerified && (
-                    <p role="status" className="text-xs text-zinc-600">
+                    <p role="status" className="text-xs text-muted-foreground">
                       DNS updates usually propagate within a few minutes. Click Check My Records once published.
                     </p>
                   )}
                 </div>
               )}
-              {setupError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">{setupError}</p>}
+              {setupError && <p role="alert" className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-900 dark:text-red-300">{setupError}</p>}
               {!isLoadingQuota && lifecycleAccess?.orgId === selectedOrgId && !canManageMailService && (
-                <p className="text-sm text-zinc-600">Ask an email administrator for this workspace to finish setup.</p>
+                <p className="text-sm text-muted-foreground">Ask an email administrator for this workspace to finish setup.</p>
               )}
               <div className="flex flex-wrap gap-2">
-                <Button onClick={areCoreRecordsVerified ? handleActivateService : handleSyncDnsRecords} disabled={!canManageMailService || setupBusy} className="min-h-11 w-full bg-zinc-950 text-white hover:bg-zinc-800 sm:w-auto">
+                <Button onClick={areCoreRecordsVerified ? handleActivateService : handleSyncDnsRecords} disabled={!canManageMailService || setupBusy} className="min-h-control-lg w-full bg-primary text-primary-foreground hover:bg-primary/90 sm:w-auto">
                   {setupBusy && <Loader2 className="mr-2 size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
                   {isActivating ? "Turning On Email…" : isSyncingDns ? "Checking Domain…" : isLoadingQuota
                     ? "Loading Setup…" : areCoreRecordsVerified ? "Turn On Email" : dnsServiceActive
                       ? "Add Required Records" : hasDomainRecords ? "Check My Records" : "Prepare Records"}
                 </Button>
                 {dnsServiceActive && !areCoreRecordsVerified && hasDomainRecords && (
-                  <Button variant="outline" className="min-h-11 w-full sm:w-auto" onClick={() => loadAllMailData(true)} disabled={setupBusy}>
+                  <Button variant="outline" className="min-h-control-lg w-full sm:w-auto" onClick={() => loadAllMailData(true)} disabled={setupBusy}>
                     Re-check DNS
                   </Button>
                 )}
                 {dnsServiceActive && !areCoreRecordsVerified && (
-                  <Button variant="outline" asChild className="min-h-11 w-full sm:w-auto">
+                  <Button variant="outline" asChild className="min-h-control-lg w-full sm:w-auto">
                     <Link href="/services/dns">Open DNS Management</Link>
                   </Button>
                 )}
                 {!isLoadingQuota && !lifecycleAccess && (
-                  <Button variant="outline" className="min-h-11" onClick={() => loadAllMailData(true)} disabled={setupBusy}>Try Again</Button>
+                  <Button variant="outline" className="min-h-control-lg" onClick={() => loadAllMailData(true)} disabled={setupBusy}>Try Again</Button>
                 )}
               </div>
               <EmailDomainRecords key={selectedOrgId} records={coreDnsRecords} domain={selectedOrg.domain} defaultOpen={!dnsServiceActive && !areCoreRecordsVerified} />
@@ -1856,20 +1856,20 @@ export default function EmailServiceAdminPage() {
   // Active Email Service Admin Center
   return (
     <DashboardShell>
-      <div className="space-y-6 animate-in fade-in duration-300">
+      <div className="min-w-0 w-full space-y-6">
         <PageHeader
           title="Email Service"
           description={<span className="break-all text-sm">{selectedOrg.domain}</span>}
           actions={
             <>
               {lifecycleAccess?.orgId === selectedOrgId && lifecycleAccess.canInvite && (
-                <Button asChild variant="outline" className="min-h-11">
+                <Button asChild variant="outline" className="min-h-control-lg">
                   <Link href={`/management/team?inviteOrg=${encodeURIComponent(selectedOrgId)}&preset=email-viewer`}>
                     Invite to manage email
                   </Link>
                 </Button>
               )}
-              <Button asChild variant="outline" className="min-h-11">
+              <Button asChild variant="outline" className="min-h-control-lg">
                 <a href="https://mail.revlet.me" target="_blank" rel="noreferrer">
                   Open RevletMail <ArrowUpRight className="ml-1.5 size-4" aria-label="Opens in a new tab" />
                 </a>
@@ -1879,19 +1879,19 @@ export default function EmailServiceAdminPage() {
         />
 
         {activeTab !== "settings" && (missingDnsRecords.length > 0 || setupError) && !isLoadingQuota && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm text-amber-950 dark:text-amber-300">
             <div className="flex min-w-0 items-start gap-2">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <p>{setupError ? "We couldn’t check your email settings." : "Your domain needs attention. Sending or receiving email may be affected."}</p>
             </div>
-            <Button variant="outline" className="min-h-11 bg-white" onClick={() => setActiveTab("settings")}>Review settings</Button>
+            <Button variant="outline" className="min-h-control-lg bg-card" onClick={() => setActiveTab("settings")}>Review settings</Button>
           </div>
         )}
 
         <Tabs value={activeTab === "governance" && monthlyOutboundLimit < 25000 ? "users" : activeTab} onValueChange={setActiveTab} activationMode="manual" className="space-y-4">
-          <TabsList aria-label="Email Service Sections" className="grid h-auto w-full grid-cols-2 justify-start gap-1 rounded-xl bg-zinc-100 p-1 min-[420px]:grid-cols-3 xl:flex xl:flex-wrap">
+          <TabsList aria-label="Email Service Sections" className="workspace-sections h-auto w-full justify-start rounded-none bg-transparent px-0 pt-0">
             {EMAIL_SECTIONS.filter(({ value }) => value !== "governance" || monthlyOutboundLimit >= 25000).map(({ value, label, icon: Icon }) => (
-              <TabsTrigger key={value} value={value} className="min-h-11 justify-start gap-2 whitespace-normal px-2 text-left text-sm font-medium text-zinc-600 data-[state=active]:text-zinc-950 sm:px-3">
+              <TabsTrigger key={value} value={value} className="min-h-control justify-start gap-2 whitespace-normal px-4 text-left text-sm font-medium text-muted-foreground data-[state=active]:bg-secondary data-[state=active]:text-secondary-foreground data-[state=active]:shadow-none">
                 <Icon className="size-4 shrink-0" aria-hidden="true" />{label}
               </TabsTrigger>
             ))}
@@ -1901,23 +1901,23 @@ export default function EmailServiceAdminPage() {
               TAB 1: USERS DIRECTORY
           ===================================================================== */}
           <TabsContent value="users" className="mt-0">
-            <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+            <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
               <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
                 <div className="space-y-1">
-                  <h2 className="text-base font-semibold text-zinc-950">Email Accounts</h2>
-                  <p className="text-sm text-zinc-600">Give each person their own address and inbox.</p>
+                  <h2 className="text-base font-semibold text-foreground">Email Accounts</h2>
+                  <p className="text-sm text-muted-foreground">Give each person their own address and inbox.</p>
                 </div>
                 {canCreateAccounts && (
-                  <Button className="min-h-11 w-full sm:w-auto" onClick={openCreateAccount}>
+                  <Button className="min-h-control-lg w-full sm:w-auto" onClick={openCreateAccount}>
                     <Plus className="mr-2 size-4" aria-hidden="true" /> Add Email Account
                   </Button>
                 )}
               </div>
-              <div className="p-4 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/40">
+              <div className="p-4 border-b border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-background/40">
                 <div className="flex items-center gap-2 flex-1 min-w-0">
                   <div className="relative flex-1 sm:max-w-xs">
                     <Search
-                      className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                      className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
                       strokeWidth={1.5}
                     />
                     <Input
@@ -1925,7 +1925,7 @@ export default function EmailServiceAdminPage() {
                       onChange={(e) => setUserSearchQuery(e.target.value)}
                       aria-label="Search email accounts"
                       placeholder="Search accounts"
-                      className="min-h-11 pl-9 text-base sm:text-sm border-slate-200 bg-white rounded-lg"
+                      className="min-h-control-lg pl-9 border-border bg-card rounded-lg"
                     />
                   </div>
 
@@ -1938,7 +1938,7 @@ export default function EmailServiceAdminPage() {
                           "min-h-11 px-3 text-sm font-medium rounded-lg shrink-0 gap-1.5",
                           selectedUserOu !== "ALL"
                             ? "border-primary/40 bg-primary/5 text-primary hover:bg-primary/10"
-                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                            : "border-border bg-card text-foreground hover:bg-background"
                         )}
                         aria-label="Filter accounts by Organizational Unit"
                       >
@@ -1948,10 +1948,10 @@ export default function EmailServiceAdminPage() {
                         </span>
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-56 bg-white border border-slate-200 shadow-md rounded-xl p-1">
+                    <DropdownMenuContent align="start" className="w-56 bg-card border border-border shadow-md rounded-xl p-1">
                       <DropdownMenuItem
                         onSelect={() => setSelectedUserOu("ALL")}
-                        className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white"
+                        className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground"
                       >
                         <Check className={cn("w-3.5 h-3.5", selectedUserOu === "ALL" ? "opacity-100" : "opacity-0")} />
                         <span className="flex-1">All Organizational Units</span>
@@ -1964,7 +1964,7 @@ export default function EmailServiceAdminPage() {
                           <DropdownMenuItem
                             key={ouPath}
                             onSelect={() => setSelectedUserOu(ouPath)}
-                            className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white"
+                            className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground"
                           >
                             <Check className={cn("w-3.5 h-3.5", selectedUserOu === ouPath ? "opacity-100" : "opacity-0")} />
                             <span className="font-mono flex-1 truncate">{ouPath === "/" ? "General" : ouPath.slice(1)}</span>
@@ -1976,7 +1976,7 @@ export default function EmailServiceAdminPage() {
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
                         onSelect={() => setIsOuModalOpen(true)}
-                        className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white"
+                        className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Manage Organizational Units</span>
@@ -1989,7 +1989,7 @@ export default function EmailServiceAdminPage() {
                     <button
                       type="button"
                       onClick={() => setSelectedUserOu("ALL")}
-                      className="inline-flex items-center gap-1 text-[11px] font-mono bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded-md shrink-0"
+                      className="inline-flex items-center gap-1 text-[11px] font-mono bg-muted hover:bg-muted text-foreground px-2 py-1 rounded-md shrink-0"
                       title="Clear filter"
                     >
                       <span>{selectedUserOu === "/" ? "General" : selectedUserOu.slice(1)}</span>
@@ -2006,9 +2006,9 @@ export default function EmailServiceAdminPage() {
                       setBulkImportErrors([])
                       setIsBulkImportOpen(true)
                     }}
-                    className="min-h-11 px-3 text-sm font-medium border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-lg shrink-0"
+                    className="min-h-control-lg px-3 font-medium border-border bg-card hover:bg-background text-foreground rounded-lg shrink-0"
                   >
-                    <Upload className="w-3.5 h-3.5 mr-1.5 text-slate-400" strokeWidth={1.5} />
+                    <Upload className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" strokeWidth={1.5} />
                     Import accounts
                   </Button>}
                   <Button
@@ -2016,9 +2016,9 @@ export default function EmailServiceAdminPage() {
                     size="sm"
                     onClick={handleExportUsersCsv}
                     disabled={users.length === 0}
-                    className="min-h-11 px-3 text-sm font-medium border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-lg shrink-0"
+                    className="min-h-control-lg px-3 font-medium border-border bg-card hover:bg-background text-foreground rounded-lg shrink-0"
                   >
-                    <Download className="w-3.5 h-3.5 mr-1.5 text-slate-400" strokeWidth={1.5} />
+                    <Download className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" strokeWidth={1.5} />
                     Export accounts
                   </Button>
                 </div>
@@ -2026,15 +2026,15 @@ export default function EmailServiceAdminPage() {
 
               {/* Users table */}
               {directoryError && (
-                <div className="mx-6 my-4 rounded-lg border border-red-200 bg-red-50/70 px-4 py-3 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 text-sm text-red-800">
-                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" strokeWidth={1.75} />
+                <div className="mx-6 my-4 rounded-lg border border-red-200 dark:border-red-800 bg-red-50/70 dark:bg-red-950/40 px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 text-sm text-red-800 dark:text-red-300">
+                    <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" strokeWidth={1.75} />
                     <span>{directoryError}</span>
                   </div>
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-8 text-xs border-red-200 bg-white text-red-700 hover:bg-red-50 shrink-0"
+                    className="h-control-sm border-red-200 dark:border-red-800 bg-card text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0"
                     onClick={() => loadAllMailData(false)}
                   >
                     <RefreshCw className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.75} />
@@ -2045,27 +2045,27 @@ export default function EmailServiceAdminPage() {
               {isLoadingDirectory || !hasLoadedDirectory ? (
                 <Table>
                   <TableHeader>
-                    <TableRow className="bg-white hover:bg-white border-b border-slate-200/80">
-                      <TableHead className="text-xs font-medium py-3 pl-6 text-slate-500">
+                    <TableRow className="bg-card hover:bg-card border-b border-border/80">
+                      <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
                         Account Name
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Primary Address
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Aliases
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Organizational Unit
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
                         Actions
                       </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {[1, 2, 3, 4, 5].map((idx) => (
-                      <TableRow key={idx} className="border-b border-slate-100 last:border-0">
+                      <TableRow key={idx} className="border-b border-border last:border-0">
                         <TableCell className="pl-6 py-3.5">
                           <div className="flex items-center gap-3">
                             <Skeleton className="h-8 w-8 rounded-full" />
@@ -2093,12 +2093,12 @@ export default function EmailServiceAdminPage() {
                 </Table>
               ) : filteredActiveUsers.length === 0 ? (
                 <div className="py-16 px-4 text-center space-y-2">
-                  <p className="text-sm font-medium text-slate-900">
+                  <p className="text-sm font-medium text-foreground">
                     {activeUsers.length === 0
                       ? "No email accounts yet"
                       : "No matching accounts"}
                   </p>
-                  <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  <p className="text-xs text-muted-foreground max-w-sm mx-auto">
                     {activeUsers.length === 0
                       ? `Accounts created here can sign in to RevletMail with an @${selectedOrg.domain} address.`
                       : "Try another search or clear the organizational unit filter."}
@@ -2108,7 +2108,7 @@ export default function EmailServiceAdminPage() {
                       <Button
                         size="sm"
                         onClick={openCreateAccount}
-                        className="bg-primary hover:bg-primary/95 !text-white text-white font-medium min-h-11 px-4 rounded-lg text-sm"
+                        className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium min-h-control-lg px-4 rounded-lg"
                       >
                         <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
                         Add email account
@@ -2122,20 +2122,20 @@ export default function EmailServiceAdminPage() {
                   <div className="hidden md:block">
                     <Table>
                       <TableHeader>
-                        <TableRow className="bg-white hover:bg-white border-b border-slate-200/80">
-                          <TableHead className="text-xs font-medium py-3 pl-6 text-slate-500">
+                        <TableRow className="bg-card hover:bg-card border-b border-border/80">
+                          <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
                             Account Name
                           </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Primary Address
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Aliases
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Organizational Unit
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
                         Actions
                       </TableHead>
                     </TableRow>
@@ -2144,16 +2144,16 @@ export default function EmailServiceAdminPage() {
                     {paginatedActiveUsers.map((u) => (
                       <TableRow
                         key={u.id}
-                        className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70 transition-colors"
+                        className="border-b border-border last:border-0 hover:bg-background/70 transition-colors"
                       >
                         <TableCell className="pl-6 py-3.5">
-                          <span className="text-xs font-medium text-slate-900">
+                          <span className="text-xs font-medium text-foreground">
                             {u.displayName}
                           </span>
                         </TableCell>
 
                         <TableCell className="py-3.5">
-                          <span className="text-xs font-mono text-slate-700">
+                          <span className="text-xs font-mono text-foreground">
                             {u.primaryEmail}
                           </span>
                         </TableCell>
@@ -2168,7 +2168,7 @@ export default function EmailServiceAdminPage() {
                                 setEditingAliasOriginal(null)
                                 setEditingAliasPrefix("")
                               }}
-                              className="text-xs text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                              className="text-xs text-muted-foreground hover:text-muted-foreground transition-colors cursor-pointer"
                             >
                               0 Aliases
                             </button>
@@ -2181,7 +2181,7 @@ export default function EmailServiceAdminPage() {
                                 setEditingAliasOriginal(null)
                                 setEditingAliasPrefix("")
                               }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 hover:bg-slate-200/80 text-slate-700 transition-colors cursor-pointer"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-muted hover:bg-muted/80 text-foreground transition-colors cursor-pointer"
                             >
                               <span className="font-mono tabular-nums font-semibold">{(u.aliases || []).length}</span>
                               <span>{(u.aliases || []).length === 1 ? "Alias" : "Aliases"}</span>
@@ -2190,7 +2190,7 @@ export default function EmailServiceAdminPage() {
                         </TableCell>
 
                         <TableCell className="py-3.5">
-                          <span className="text-xs font-mono text-slate-500">
+                          <span className="text-xs font-mono text-muted-foreground">
                             {u.orgUnitPath}
                           </span>
                         </TableCell>
@@ -2202,14 +2202,14 @@ export default function EmailServiceAdminPage() {
                                 variant="ghost"
                                 size="icon"
                                 aria-label="Email item actions"
-                                className="h-8 w-8 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+                                className="h-control-sm w-8 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg"
                               >
                                 <MoreVertical className="w-4 h-4" strokeWidth={1.5} />
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent
                               align="end"
-                              className="w-52 bg-white border border-slate-200 shadow-md rounded-xl p-1"
+                              className="w-52 bg-card border border-border shadow-md rounded-xl p-1"
                             >
                               <DropdownMenuItem
                                 onSelect={() => {
@@ -2220,7 +2220,7 @@ export default function EmailServiceAdminPage() {
                                     orgUnitPath: u.orgUnitPath || "/",
                                   })
                                 }}
-                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-400 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
                               >
                                 <UserPen className="w-4 h-4" strokeWidth={1.5} />
                                 <span>Update Account Name</span>
@@ -2231,7 +2231,7 @@ export default function EmailServiceAdminPage() {
                                   setPasswordTargetUser(u)
                                   setNewPasswordValue("")
                                 }}
-                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-400 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
                               >
                                 <KeyRound className="w-4 h-4" strokeWidth={1.5} />
                                 <span>Reset Password</span>
@@ -2239,7 +2239,7 @@ export default function EmailServiceAdminPage() {
 
                               <DropdownMenuItem
                                 onSelect={() => setMfaResetTargetUser(u)}
-                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-rose-600 focus:text-white data-[highlighted]:bg-rose-600 data-[highlighted]:text-white [&>svg]:text-slate-400 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-rose-600 focus:text-white data-[highlighted]:bg-rose-600 data-[highlighted]:text-white [&>svg]:text-muted-foreground [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
                               >
                                 <ShieldOff className="w-4 h-4" strokeWidth={1.5} />
                                 <span>Remove MFA Settings</span>
@@ -2252,11 +2252,11 @@ export default function EmailServiceAdminPage() {
                                   setEditingAliasOriginal(null)
                                   setEditingAliasPrefix("")
                                 }}
-                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-400 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
                               >
                                 <AtSign className="w-4 h-4" strokeWidth={1.5} />
                                 <span className="flex-1">Manage Email Aliases</span>
-                                <span className="font-mono text-slate-400 group-focus:text-white/80 group-data-[highlighted]:text-white/80 tabular-nums">
+                                <span className="font-mono text-muted-foreground group-focus:text-primary-foreground/80 group-data-[highlighted]:text-primary-foreground/80 tabular-nums">
                                   {u.aliases.length}
                                 </span>
                               </DropdownMenuItem>
@@ -2265,7 +2265,7 @@ export default function EmailServiceAdminPage() {
 
                               <DropdownMenuItem
                                 onSelect={() => handleSuspendOrReactivateUser(u, true)}
-                                className="group gap-2 py-2 text-xs text-amber-700 focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white cursor-pointer rounded-md"
+                                className="group gap-2 py-2 text-xs text-amber-700 dark:text-amber-300 focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground cursor-pointer rounded-md"
                               >
                                 <Ban className="w-4 h-4" strokeWidth={1.5} />
                                 <span>Suspend Account</span>
@@ -2273,7 +2273,7 @@ export default function EmailServiceAdminPage() {
 
                               <DropdownMenuItem
                                 onSelect={() => setDeletingUser(u)}
-                                className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white cursor-pointer rounded-md"
+                                className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground cursor-pointer rounded-md"
                               >
                                 <Trash2 className="w-4 h-4" strokeWidth={1.5} />
                                 <span>Delete Email Account</span>
@@ -2288,19 +2288,19 @@ export default function EmailServiceAdminPage() {
                   </div>
 
                   {/* Mobile Card View */}
-                  <div className="md:hidden divide-y divide-slate-100">
+                  <div className="md:hidden divide-y divide-border">
                     {paginatedActiveUsers.map((u) => (
                       <div key={u.id} className="p-4 space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <div className="text-sm font-semibold text-slate-900 truncate">
+                            <div className="text-sm font-semibold text-foreground truncate">
                               {u.displayName}
                             </div>
-                            <div className="text-xs font-mono text-slate-600 truncate mt-0.5">
+                            <div className="text-xs font-mono text-muted-foreground truncate mt-0.5">
                               {u.primaryEmail}
                             </div>
                           </div>
-                          <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded shrink-0">
+                          <span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded shrink-0">
                             {u.orgUnitPath}
                           </span>
                         </div>
@@ -2316,9 +2316,9 @@ export default function EmailServiceAdminPage() {
                                 setEditingAliasOriginal(null)
                                 setEditingAliasPrefix("")
                               }}
-                              className="h-8 px-2.5 text-xs font-medium border-slate-200 text-slate-700 rounded-lg"
+                              className="h-control-sm px-2.5 font-medium border-border text-foreground rounded-lg"
                             >
-                              <AtSign className="w-3.5 h-3.5 mr-1 text-slate-500" strokeWidth={1.5} />
+                              <AtSign className="w-3.5 h-3.5 mr-1 text-muted-foreground" strokeWidth={1.5} />
                               Aliases ({(u.aliases || []).length})
                             </Button>
                             <Button
@@ -2329,9 +2329,9 @@ export default function EmailServiceAdminPage() {
                                 setPasswordTargetUser(u)
                                 setNewPasswordValue("")
                               }}
-                              className="h-8 px-2.5 text-xs font-medium border-slate-200 text-slate-700 rounded-lg"
+                              className="h-control-sm px-2.5 font-medium border-border text-foreground rounded-lg"
                             >
-                              <KeyRound className="w-3.5 h-3.5 mr-1 text-slate-500" strokeWidth={1.5} />
+                              <KeyRound className="w-3.5 h-3.5 mr-1 text-muted-foreground" strokeWidth={1.5} />
                               Reset Password
                             </Button>
                             <DropdownMenu>
@@ -2340,14 +2340,14 @@ export default function EmailServiceAdminPage() {
                                   variant="outline"
                                   size="icon"
                                   aria-label="More account actions"
-                                  className="h-8 w-8 ml-auto border-slate-200 text-slate-600 rounded-lg"
+                                  className="h-control-sm w-8 ml-auto border-border text-muted-foreground rounded-lg"
                                 >
                                   <MoreVertical className="w-4 h-4" strokeWidth={1.5} />
                                 </Button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent
                                 align="end"
-                                className="w-52 bg-white border border-slate-200 shadow-md rounded-xl p-1"
+                                className="w-52 bg-card border border-border shadow-md rounded-xl p-1"
                               >
                                 <DropdownMenuItem
                                   onSelect={() => {
@@ -2360,20 +2360,20 @@ export default function EmailServiceAdminPage() {
                                   }}
                                   className="gap-2 py-2 text-xs cursor-pointer rounded-md"
                                 >
-                                  <UserPen className="w-4 h-4 text-slate-400" strokeWidth={1.5} />
+                                  <UserPen className="w-4 h-4 text-muted-foreground" strokeWidth={1.5} />
                                   <span>Update Account Name</span>
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   onSelect={() => setMfaResetTargetUser(u)}
                                   className="gap-2 py-2 text-xs cursor-pointer rounded-md"
                                 >
-                                  <ShieldOff className="w-4 h-4 text-slate-400" strokeWidth={1.5} />
+                                  <ShieldOff className="w-4 h-4 text-muted-foreground" strokeWidth={1.5} />
                                   <span>Remove MFA Settings</span>
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
                                   onSelect={() => handleSuspendOrReactivateUser(u, true)}
-                                  className="gap-2 py-2 text-xs text-amber-700 cursor-pointer rounded-md"
+                                  className="gap-2 py-2 text-xs text-amber-700 dark:text-amber-300 cursor-pointer rounded-md"
                                 >
                                   <Ban className="w-4 h-4" strokeWidth={1.5} />
                                   <span>Suspend Account</span>
@@ -2409,21 +2409,21 @@ export default function EmailServiceAdminPage() {
               TAB 2: GROUPS (Same Styling & Approach as Users Directory Tab)
           ===================================================================== */}
           <TabsContent value="groups" className="mt-0">
-            <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+            <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
               <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
                 <div className="space-y-1">
-                  <h2 className="text-base font-semibold text-zinc-950">Groups</h2>
-                  <p className="text-sm text-zinc-600">Messages to a group address go to each member’s own inbox.</p>
+                  <h2 className="text-base font-semibold text-foreground">Groups</h2>
+                  <p className="text-sm text-muted-foreground">Messages to a group address go to each member’s own inbox.</p>
                 </div>
                 {canManageMailService && (
-                  <Button className="min-h-11 w-full sm:w-auto" onClick={openCreateGroup}>
+                  <Button className="min-h-control-lg w-full sm:w-auto" onClick={openCreateGroup}>
                     <Plus className="mr-2 size-4" aria-hidden="true" /> Create Group
                   </Button>
                 )}
               </div>
-              <div className="p-4 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-50/40">
+              <div className="p-4 border-b border-border/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-background/40">
                 <Select value={selectedGroupOu} onValueChange={setSelectedGroupOu}>
-                  <SelectTrigger aria-label="Filter groups by Organizational Unit" className="min-h-11 w-full text-sm lg:w-52">
+                  <SelectTrigger aria-label="Filter groups by Organizational Unit" className="min-h-control-lg w-full lg:w-52">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -2437,7 +2437,7 @@ export default function EmailServiceAdminPage() {
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1 sm:w-56">
                     <Search
-                      className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                      className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
                       strokeWidth={1.5}
                     />
                     <Input
@@ -2445,7 +2445,7 @@ export default function EmailServiceAdminPage() {
                       onChange={(e) => setGroupSearchQuery(e.target.value)}
                       aria-label="Search groups"
                       placeholder="Search groups"
-                      className="min-h-11 pl-9 text-base sm:text-sm border-slate-200 bg-white rounded-lg"
+                      className="min-h-control-lg pl-9 border-border bg-card rounded-lg"
                     />
                   </div>
                 </div>
@@ -2457,16 +2457,16 @@ export default function EmailServiceAdminPage() {
                   <Skeleton className="h-10 w-full" />
                 </div>
               ) : groupLoadError ? (
-                <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-red-800">
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-red-800 dark:text-red-300">
                   <p>{groupLoadError}</p>
                   <Button variant="outline" onClick={() => loadAllMailData(false)}>Try again</Button>
                 </div>
               ) : filteredGroups.length === 0 ? (
                 <div className="py-16 px-4 text-center space-y-2">
-                  <p className="text-sm font-medium text-slate-900">
+                  <p className="text-sm font-medium text-foreground">
                     {groups.length === 0 ? "No groups yet" : "No matching groups"}
                   </p>
-                  <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  <p className="text-xs text-muted-foreground max-w-sm mx-auto">
                     {groups.length === 0
                       ? `Create shared addresses on @${selectedOrg.domain} that deliver incoming messages to multiple members`
                       : "Try another search or clear the Organizational Unit filter."}
@@ -2476,7 +2476,7 @@ export default function EmailServiceAdminPage() {
                       <Button
                         size="sm"
                         onClick={openCreateGroup}
-                        className="bg-primary hover:bg-primary/95 !text-white text-white font-medium min-h-11 px-4 rounded-lg text-sm"
+                        className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium min-h-control-lg px-4 rounded-lg"
                       >
                         <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
                         Create Group
@@ -2490,20 +2490,20 @@ export default function EmailServiceAdminPage() {
                   <div className="hidden md:block">
                     <Table>
                       <TableHeader>
-                        <TableRow className="bg-white hover:bg-white border-b border-slate-200/80">
-                          <TableHead className="text-xs font-medium py-3 pl-6 text-slate-500">
+                        <TableRow className="bg-card hover:bg-card border-b border-border/80">
+                          <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
                             Group Name
                           </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Group Address
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Members
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Organizational Unit
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
                         Actions
                       </TableHead>
                     </TableRow>
@@ -2512,14 +2512,14 @@ export default function EmailServiceAdminPage() {
                     {paginatedGroups.map((g) => (
                       <TableRow
                         key={g.id}
-                        className="border-b border-slate-100 last:border-0 hover:bg-slate-50/70 transition-colors"
+                        className="border-b border-border last:border-0 hover:bg-background/70 transition-colors"
                       >
                         <TableCell className="pl-6 py-3.5">
-                          <span className="text-xs font-medium text-slate-900">{g.name}</span>
+                          <span className="text-xs font-medium text-foreground">{g.name}</span>
                         </TableCell>
 
                         <TableCell className="py-3.5">
-                          <span className="text-xs font-mono text-slate-700">
+                          <span className="text-xs font-mono text-foreground">
                             {g.groupEmail}
                           </span>
                         </TableCell>
@@ -2531,17 +2531,17 @@ export default function EmailServiceAdminPage() {
                               setMembersTargetGroup(g)
                               setGroupMemberInput("")
                             }}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 hover:bg-slate-200/80 text-slate-700 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-muted hover:bg-muted/80 text-foreground transition-colors cursor-pointer"
                           >
                             <span className="font-mono tabular-nums font-semibold">{g.memberEmails.length}</span>
                             <span>{g.memberEmails.length === 1 ? "Member" : "Members"}</span>
-                            {g.routingStatus === 'pending' && <span className="ml-1 text-amber-800">Sync pending</span>}
-                            {g.routingStatus === 'failed' && <span className="ml-1 text-red-700">Sync failed</span>}
+                            {g.routingStatus === 'pending' && <span className="ml-1 text-amber-800 dark:text-amber-300">Sync pending</span>}
+                            {g.routingStatus === 'failed' && <span className="ml-1 text-red-700 dark:text-red-300">Sync failed</span>}
                           </button>
                         </TableCell>
 
                         <TableCell className="py-3.5">
-                          <span className="text-xs font-mono text-slate-500">
+                          <span className="text-xs font-mono text-muted-foreground">
                             {g.orgUnitPath}
                           </span>
                         </TableCell>
@@ -2553,14 +2553,14 @@ export default function EmailServiceAdminPage() {
                                 variant="ghost"
                                 size="icon"
                                 aria-label="Email item actions"
-                                className="h-8 w-8 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+                                className="h-control-sm w-8 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg"
                               >
                                 <MoreVertical className="w-4 h-4" strokeWidth={1.5} />
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent
                               align="end"
-                              className="w-52 bg-white border border-slate-200 shadow-md rounded-xl p-1"
+                              className="w-52 bg-card border border-border shadow-md rounded-xl p-1"
                             >
                               <DropdownMenuItem
                                 onSelect={() => {
@@ -2570,7 +2570,7 @@ export default function EmailServiceAdminPage() {
                                     orgUnitPath: g.orgUnitPath || "/",
                                   })
                                 }}
-                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-400 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
                               >
                                 <Edit2 className="w-4 h-4" strokeWidth={1.5} />
                                 <span>Update Group Name</span>
@@ -2581,11 +2581,11 @@ export default function EmailServiceAdminPage() {
                                   setMembersTargetGroup(g)
                                   setGroupMemberInput("")
                                 }}
-                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-400 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
                               >
                                 <Users className="w-4 h-4" strokeWidth={1.5} />
                                 <span className="flex-1">Manage Members</span>
-                                <span className="font-mono text-slate-400 group-focus:text-white/80 group-data-[highlighted]:text-white/80 tabular-nums">
+                                <span className="font-mono text-muted-foreground group-focus:text-primary-foreground/80 group-data-[highlighted]:text-primary-foreground/80 tabular-nums">
                                   {g.memberEmails.length}
                                 </span>
                               </DropdownMenuItem>
@@ -2594,7 +2594,7 @@ export default function EmailServiceAdminPage() {
 
                               <DropdownMenuItem
                                 onSelect={() => setDeletingGroup(g)}
-                                className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white cursor-pointer rounded-md"
+                                className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground cursor-pointer rounded-md"
                               >
                                 <Trash2 className="w-4 h-4" strokeWidth={1.5} />
                                 <span>Delete Group</span>
@@ -2609,19 +2609,19 @@ export default function EmailServiceAdminPage() {
                   </div>
 
                   {/* Mobile Groups Card View */}
-                  <div className="md:hidden divide-y divide-slate-100">
+                  <div className="md:hidden divide-y divide-border">
                     {paginatedGroups.map((g) => (
                       <div key={g.id} className="p-4 space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
-                            <div className="text-sm font-semibold text-slate-900 truncate">
+                            <div className="text-sm font-semibold text-foreground truncate">
                               {g.name}
                             </div>
-                            <div className="text-xs font-mono text-slate-600 truncate mt-0.5">
+                            <div className="text-xs font-mono text-muted-foreground truncate mt-0.5">
                               {g.groupEmail}
                             </div>
                           </div>
-                          <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded shrink-0">
+                          <span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded shrink-0">
                             {g.orgUnitPath}
                           </span>
                         </div>
@@ -2634,9 +2634,9 @@ export default function EmailServiceAdminPage() {
                               setMembersTargetGroup(g)
                               setGroupMemberInput("")
                             }}
-                            className="h-8 px-2.5 text-xs font-medium border-slate-200 text-slate-700 rounded-lg"
+                            className="h-control-sm px-2.5 font-medium border-border text-foreground rounded-lg"
                           >
-                            <Users className="w-3.5 h-3.5 mr-1 text-slate-500" strokeWidth={1.5} />
+                            <Users className="w-3.5 h-3.5 mr-1 text-muted-foreground" strokeWidth={1.5} />
                             Members ({g.memberEmails.length})
                           </Button>
                           <Button
@@ -2651,9 +2651,9 @@ export default function EmailServiceAdminPage() {
                                 orgUnitPath: g.orgUnitPath || "/",
                               })
                             }}
-                            className="h-8 px-2.5 text-xs font-medium border-slate-200 text-slate-700 rounded-lg"
+                            className="h-control-sm px-2.5 font-medium border-border text-foreground rounded-lg"
                           >
-                            <Edit2 className="w-3.5 h-3.5 mr-1 text-slate-500" strokeWidth={1.5} />
+                            <Edit2 className="w-3.5 h-3.5 mr-1 text-muted-foreground" strokeWidth={1.5} />
                             Edit
                           </Button>
                           <Button
@@ -2663,7 +2663,7 @@ export default function EmailServiceAdminPage() {
                             aria-label="Delete group"
                             disabled={!canManageMailService}
                             onClick={() => setDeletingGroup(g)}
-                            className="h-8 w-8 ml-auto border-red-200 text-red-600 hover:bg-red-50 rounded-lg"
+                            className="h-control-sm w-8 ml-auto border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg"
                           >
                             <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                           </Button>
@@ -2688,23 +2688,23 @@ export default function EmailServiceAdminPage() {
               TAB 3: SUSPENDED ACCOUNTS & 14-DAY DELETED RECOVERY
           ===================================================================== */}
           <TabsContent value="suspended" className="space-y-6 mt-0">
-            <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
-              <div className="p-4 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/40">
+            <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
+              <div className="p-4 border-b border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-background/40">
                 <div className="space-y-0.5">
-                  <h2 className="text-xs font-medium text-slate-900">
+                  <h2 className="text-xs font-medium text-foreground">
                     Paused accounts
-                    <span className="ml-2 font-mono text-slate-400 tabular-nums">
+                    <span className="ml-2 font-mono text-muted-foreground tabular-nums">
                       {filteredSuspendedUsers.length}
                     </span>
                   </h2>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-muted-foreground">
                     People with paused accounts can sign in again after an administrator restores access.
                   </p>
                 </div>
 
                 <div className="relative w-full sm:w-56">
                   <Search
-                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                    className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
                     strokeWidth={1.5}
                   />
                   <Input
@@ -2712,13 +2712,13 @@ export default function EmailServiceAdminPage() {
                     onChange={(e) => setSuspendedSearchQuery(e.target.value)}
                     aria-label="Search paused and deleted accounts"
                     placeholder="Search paused and deleted accounts"
-                    className="h-9 pl-9 text-xs border-slate-200 bg-white rounded-lg"
+                    className="h-control pl-9 border-border bg-card rounded-lg"
                   />
                 </div>
               </div>
 
               {isLoadingDirectory ? <Skeleton className="m-4 h-12" /> : filteredSuspendedUsers.length === 0 ? (
-                <div className="py-12 text-center text-xs text-slate-400">
+                <div className="py-12 text-center text-xs text-muted-foreground">
                   No paused accounts
                 </div>
               ) : (
@@ -2727,36 +2727,36 @@ export default function EmailServiceAdminPage() {
                   <div className="hidden md:block">
                     <Table>
                       <TableHeader>
-                        <TableRow className="bg-white hover:bg-white border-b border-slate-200/80">
-                          <TableHead className="text-xs font-medium py-3 pl-6 text-slate-500">
+                        <TableRow className="bg-card hover:bg-card border-b border-border/80">
+                          <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
                             Account Name
                           </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Primary Address
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Organizational Unit
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
                         Actions
                       </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {paginatedSuspendedUsers.map((u) => (
-                      <TableRow key={u.id} className="border-b border-slate-100 last:border-0">
+                      <TableRow key={u.id} className="border-b border-border last:border-0">
                         <TableCell className="pl-6 py-3.5">
                           <div className="flex items-center gap-2.5">
                             <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
-                            <span className="text-xs font-medium text-slate-900">
+                            <span className="text-xs font-medium text-foreground">
                               {u.displayName}
                             </span>
                           </div>
                         </TableCell>
-                        <TableCell className="py-3.5 text-xs font-mono text-slate-700">
+                        <TableCell className="py-3.5 text-xs font-mono text-foreground">
                           {u.primaryEmail}
                         </TableCell>
-                        <TableCell className="py-3.5 text-xs font-mono text-slate-500">
+                        <TableCell className="py-3.5 text-xs font-mono text-muted-foreground">
                           {u.orgUnitPath}
                         </TableCell>
                         <TableCell className="text-right pr-6 py-3.5">
@@ -2766,18 +2766,18 @@ export default function EmailServiceAdminPage() {
                                 variant="ghost"
                                 size="icon"
                                 aria-label="Email item actions"
-                                className="h-8 w-8 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
+                                className="h-control-sm w-8 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg"
                               >
                                 <MoreVertical className="w-4 h-4" strokeWidth={1.5} />
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent
                               align="end"
-                              className="w-48 bg-white border border-slate-200 shadow-md rounded-xl p-1"
+                              className="w-48 bg-card border border-border shadow-md rounded-xl p-1"
                             >
                               <DropdownMenuItem
                                 onSelect={() => handleSuspendOrReactivateUser(u, false)}
-                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:text-slate-400 [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white"
+                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
                               >
                                 <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
                                 <span>Reactivate Account</span>
@@ -2785,7 +2785,7 @@ export default function EmailServiceAdminPage() {
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
                                 onSelect={() => setDeletingUser(u)}
-                                className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-white data-[highlighted]:bg-primary data-[highlighted]:text-white [&>svg]:focus:text-white [&>svg]:data-[highlighted]:text-white cursor-pointer rounded-md"
+                                className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground cursor-pointer rounded-md"
                               >
                                 <Trash2 className="w-4 h-4" strokeWidth={1.5} />
                                 <span>Delete Email Account</span>
@@ -2800,22 +2800,22 @@ export default function EmailServiceAdminPage() {
                   </div>
 
                   {/* Mobile Paused accounts Card View */}
-                  <div className="md:hidden divide-y divide-slate-100">
+                  <div className="md:hidden divide-y divide-border">
                     {paginatedSuspendedUsers.map((u) => (
                       <div key={u.id} className="p-4 space-y-3">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
                               <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
-                              <span className="text-sm font-semibold text-slate-900 truncate">
+                              <span className="text-sm font-semibold text-foreground truncate">
                                 {u.displayName}
                               </span>
                             </div>
-                            <div className="text-xs font-mono text-slate-600 truncate mt-0.5">
+                            <div className="text-xs font-mono text-muted-foreground truncate mt-0.5">
                               {u.primaryEmail}
                             </div>
                           </div>
-                          <span className="text-[11px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded shrink-0">
+                          <span className="text-[11px] font-mono text-muted-foreground bg-muted px-2 py-0.5 rounded shrink-0">
                             {u.orgUnitPath}
                           </span>
                         </div>
@@ -2826,9 +2826,9 @@ export default function EmailServiceAdminPage() {
                             size="sm"
                             disabled={!canManageMailService}
                             onClick={() => handleSuspendOrReactivateUser(u, false)}
-                            className="h-8 px-2.5 text-xs font-medium border-slate-200 text-slate-700 rounded-lg"
+                            className="h-control-sm px-2.5 font-medium border-border text-foreground rounded-lg"
                           >
-                            <RotateCcw className="w-3.5 h-3.5 mr-1 text-slate-500" strokeWidth={1.5} />
+                            <RotateCcw className="w-3.5 h-3.5 mr-1 text-muted-foreground" strokeWidth={1.5} />
                             Reactivate
                           </Button>
                           <Button
@@ -2837,7 +2837,7 @@ export default function EmailServiceAdminPage() {
                             size="sm"
                             disabled={!canManageMailService}
                             onClick={() => setDeletingUser(u)}
-                            className="h-8 px-2.5 ml-auto text-xs font-medium border-red-200 text-red-600 hover:bg-red-50 rounded-lg"
+                            className="h-control-sm px-2.5 ml-auto font-medium border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg"
                           >
                             <Trash2 className="w-3.5 h-3.5 mr-1" strokeWidth={1.5} />
                             Delete
@@ -2859,21 +2859,21 @@ export default function EmailServiceAdminPage() {
             </div>
 
             {/* Deleted accounts — 14-day recovery */}
-            <div className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
-              <div className="p-4 border-b border-slate-200/80 bg-slate-50/40 space-y-0.5">
-                <h2 className="text-xs font-medium text-slate-900">
+            <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
+              <div className="p-4 border-b border-border/80 bg-background/40 space-y-0.5">
+                <h2 className="text-xs font-medium text-foreground">
                   Deleted Accounts (14-Day Recovery)
-                  <span className="ml-2 font-mono text-slate-400 tabular-nums">
+                  <span className="ml-2 font-mono text-muted-foreground tabular-nums">
                     {filteredDeletedUsers.length}
                   </span>
                 </h2>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-muted-foreground">
                   Accounts can be restored for 14 days after deletion before permanent removal
                 </p>
               </div>
 
               {isLoadingDirectory ? <Skeleton className="m-4 h-12" /> : filteredDeletedUsers.length === 0 ? (
-                <div className="py-12 text-center text-xs text-slate-400">
+                <div className="py-12 text-center text-xs text-muted-foreground">
                   No deleted accounts in the 14-day recovery window
                 </div>
               ) : (
@@ -2882,17 +2882,17 @@ export default function EmailServiceAdminPage() {
                   <div className="hidden md:block">
                     <Table>
                       <TableHeader>
-                        <TableRow className="bg-white hover:bg-white border-b border-slate-200/80">
-                          <TableHead className="text-xs font-medium py-3 pl-6 text-slate-500">
+                        <TableRow className="bg-card hover:bg-card border-b border-border/80">
+                          <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
                             Account Name
                           </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Primary Address
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                         Recovery Window
                       </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-slate-500">
+                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
                         Actions
                       </TableHead>
                     </TableRow>
@@ -2901,19 +2901,19 @@ export default function EmailServiceAdminPage() {
                     {paginatedDeletedUsers.map((u) => {
                       const daysLeft = getDaysRemaining(u.recoverableUntil)
                       return (
-                        <TableRow key={u.id} className="border-b border-slate-100 last:border-0">
+                        <TableRow key={u.id} className="border-b border-border last:border-0">
                           <TableCell className="pl-6 py-3.5">
                             <div className="flex items-center gap-2.5">
                               <span className="h-1.5 w-1.5 rounded-full bg-rose-600 shrink-0" />
-                              <span className="text-xs font-medium text-slate-900">
+                              <span className="text-xs font-medium text-foreground">
                                 {u.displayName}
                               </span>
                             </div>
                           </TableCell>
-                          <TableCell className="py-3.5 text-xs font-mono text-slate-700">
+                          <TableCell className="py-3.5 text-xs font-mono text-foreground">
                             {u.primaryEmail}
                           </TableCell>
-                          <TableCell className="py-3.5 text-xs font-mono text-slate-500 tabular-nums">
+                          <TableCell className="py-3.5 text-xs font-mono text-muted-foreground tabular-nums">
                             {daysLeft} {daysLeft === 1 ? "Day" : "Days"} Remaining
                           </TableCell>
                           <TableCell className="text-right pr-6 py-3.5">
@@ -2922,7 +2922,7 @@ export default function EmailServiceAdminPage() {
                               variant="outline"
                               disabled={!canManageMailService}
                             onClick={() => handleRecoverDeletedUser(u)}
-                              className="h-8 px-3 text-xs font-medium border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg transition-colors"
+                              className="h-control-sm px-3 font-medium border-border text-foreground hover:bg-background rounded-lg transition-colors"
                             >
                               Recover Account
                             </Button>
@@ -2935,7 +2935,7 @@ export default function EmailServiceAdminPage() {
                   </div>
 
                   {/* Mobile Deleted Accounts Card View */}
-                  <div className="md:hidden divide-y divide-slate-100">
+                  <div className="md:hidden divide-y divide-border">
                     {paginatedDeletedUsers.map((u) => {
                       const daysLeft = getDaysRemaining(u.recoverableUntil)
                       return (
@@ -2944,15 +2944,15 @@ export default function EmailServiceAdminPage() {
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
                                 <span className="h-1.5 w-1.5 rounded-full bg-rose-600 shrink-0" />
-                                <span className="text-sm font-semibold text-slate-900 truncate">
+                                <span className="text-sm font-semibold text-foreground truncate">
                                   {u.displayName}
                                 </span>
                               </div>
-                              <div className="text-xs font-mono text-slate-600 truncate mt-0.5">
+                              <div className="text-xs font-mono text-muted-foreground truncate mt-0.5">
                                 {u.primaryEmail}
                               </div>
                             </div>
-                            <span className="text-[11px] font-mono text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded shrink-0 tabular-nums">
+                            <span className="text-[11px] font-mono text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-2 py-0.5 rounded shrink-0 tabular-nums">
                               {daysLeft}d left
                             </span>
                           </div>
@@ -2961,7 +2961,7 @@ export default function EmailServiceAdminPage() {
                             variant="outline"
                             disabled={!canManageMailService}
                             onClick={() => handleRecoverDeletedUser(u)}
-                            className="h-8 px-3 text-xs font-medium border-slate-200 text-slate-700 hover:bg-slate-50 rounded-lg w-full"
+                            className="h-control-sm px-3 font-medium border-border text-foreground hover:bg-background rounded-lg w-full"
                           >
                             Recover Account
                           </Button>
@@ -2986,34 +2986,34 @@ export default function EmailServiceAdminPage() {
               TAB 4: SETTINGS (Domain Catch-All Routing + Required DNS Records)
           ===================================================================== */}
           <TabsContent value="settings" className="mt-0 space-y-4">
-            <section aria-labelledby="email-domain-heading" className="space-y-4 rounded-xl border border-zinc-200 bg-white p-4 sm:p-6">
+            <section aria-labelledby="email-domain-heading" className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <h2 id="email-domain-heading" className="text-base font-semibold text-zinc-950">Domain Connection</h2>
-                  <p className="text-sm leading-relaxed text-zinc-600">{domainStatus}</p>
+                  <h2 id="email-domain-heading" className="text-base font-semibold text-foreground">Domain Connection</h2>
+                  <p className="text-sm leading-relaxed text-muted-foreground">{domainStatus}</p>
                   {hasDomainRecords && !areCoreRecordsVerified && !isLoadingQuota && (
-                    <p className="text-sm text-zinc-600">{verifiedCoreDnsCount} of {coreDnsRecords.length} required records verified</p>
+                    <p className="text-sm text-muted-foreground">{verifiedCoreDnsCount} of {coreDnsRecords.length} required records verified</p>
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" className="min-h-11" onClick={() => loadAllMailData(true)} disabled={setupBusy}>
+                  <Button variant="outline" className="min-h-control-lg" onClick={() => loadAllMailData(true)} disabled={setupBusy}>
                     <RefreshCw className={cn("mr-2 size-4", isRefreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
                     {isRefreshing ? "Refreshing…" : "Refresh status"}
                   </Button>
                   {canManageMailService && (
-                    <Button className="min-h-11" onClick={handleSyncDnsRecords} disabled={setupBusy}>
+                    <Button className="min-h-control-lg" onClick={handleSyncDnsRecords} disabled={setupBusy}>
                       {isSyncingDns ? "Checking domain…" : dnsServiceActive ? "Add required records" : hasDomainRecords ? "Check my records" : "Prepare records"}
                     </Button>
                   )}
                 </div>
               </div>
-              {setupError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">{setupError}</p>}
+              {setupError && <p role="alert" className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-900 dark:text-red-300">{setupError}</p>}
               <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} />
             </section>
 
-            <section aria-labelledby="email-limits-heading" aria-busy={isLoadingQuota} className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6">
-              <h2 id="email-limits-heading" className="text-base font-semibold text-zinc-950">Sending Limits</h2>
-              <p className="mt-1 text-sm text-zinc-600">These limits are shared by the whole workspace. An email sent to three recipients uses three sends.</p>
+            <section aria-labelledby="email-limits-heading" aria-busy={isLoadingQuota} className="rounded-xl border border-border bg-card p-4 sm:p-6">
+              <h2 id="email-limits-heading" className="text-base font-semibold text-foreground">Sending Limits</h2>
+              <p className="mt-1 text-sm text-muted-foreground">These limits are shared by the whole workspace. An email sent to three recipients uses three sends.</p>
               {isLoadingQuota ? <Skeleton className="mt-4 h-16" /> : lifecycleAccess?.orgId === selectedOrgId ? (
                 <div className="mt-4 grid gap-5 sm:grid-cols-2">
                   <SendingLimit
@@ -3031,15 +3031,15 @@ export default function EmailServiceAdminPage() {
                   />
                 </div>
               ) : (
-                <p className="mt-4 text-sm text-zinc-600">Sending limits are unavailable. Refresh status to try again.</p>
+                <p className="mt-4 text-sm text-muted-foreground">Sending limits are unavailable. Refresh status to try again.</p>
               )}
             </section>
 
-            <section aria-labelledby="email-imap-pop-heading" className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6 space-y-5">
+            <section aria-labelledby="email-imap-pop-heading" className="rounded-xl border border-border bg-card p-4 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <h2 id="email-imap-pop-heading" className="text-base font-semibold text-zinc-950">IMAP &amp; POP Access</h2>
-                  <p className="text-sm text-zinc-600">
+                  <h2 id="email-imap-pop-heading" className="text-base font-semibold text-foreground">IMAP &amp; POP Access</h2>
+                  <p className="text-sm text-muted-foreground">
                     Control organization-wide external mail client access (IMAP, POP3, SMTP) and default sync behavior.
                   </p>
                 </div>
@@ -3047,20 +3047,20 @@ export default function EmailServiceAdminPage() {
                   href="https://revlet.me/docs/mailconfiguration"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-xs font-medium text-zinc-700 hover:text-zinc-950 underline underline-offset-4"
+                  className="text-xs font-medium text-foreground hover:text-foreground underline underline-offset-4"
                 >
                   Configuration docs
                 </a>
               </div>
 
               {externalPolicy?.orgId === selectedOrgId && (
-                <div className="divide-y divide-zinc-100 border-t border-zinc-200">
+                <div className="divide-y divide-border border-t border-border">
                   <div className="flex items-start justify-between gap-4 py-4">
                     <div className="space-y-0.5">
-                      <h3 id="org-external-clients-label" className="text-sm font-medium text-zinc-950">
+                      <h3 id="org-external-clients-label" className="text-sm font-medium text-foreground">
                         Allow external mail clients (IMAP &amp; POP)
                       </h3>
-                      <p className="text-xs text-zinc-600">
+                      <p className="text-xs text-muted-foreground">
                         When disabled, app passwords and external IMAP/POP/SMTP connections are blocked for all accounts in this organization.
                       </p>
                     </div>
@@ -3082,10 +3082,10 @@ export default function EmailServiceAdminPage() {
 
                   <div className="flex items-start justify-between gap-4 py-4">
                     <div className="space-y-0.5">
-                      <h3 id="org-imap-override-label" className="text-sm font-medium text-zinc-950">
+                      <h3 id="org-imap-override-label" className="text-sm font-medium text-foreground">
                         Allow individual accounts to customize IMAP &amp; POP
                       </h3>
-                      <p className="text-xs text-zinc-600">
+                      <p className="text-xs text-muted-foreground">
                         Turn off to lock all accounts in RevletMail to your organization defaults below.
                       </p>
                     </div>
@@ -3108,13 +3108,13 @@ export default function EmailServiceAdminPage() {
                   <div className="py-4 space-y-4">
                     <div className="grid gap-4 sm:grid-cols-2">
                       <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-zinc-700">Default POP download status</Label>
+                        <Label className="text-xs font-medium text-foreground">Default POP download status</Label>
                         <Select
                           value={orgImapPopDefaults.popStatus}
                           disabled={!canManageMailService || !externalPolicy.enabled}
                           onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, popStatus: val as OrgImapPopDefaults['popStatus'] }))}
                         >
-                          <SelectTrigger className="h-9 text-xs">
+                          <SelectTrigger className="h-control">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -3126,13 +3126,13 @@ export default function EmailServiceAdminPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-zinc-700">When messages are accessed with POP</Label>
+                        <Label className="text-xs font-medium text-foreground">When messages are accessed with POP</Label>
                         <Select
                           value={orgImapPopDefaults.popDeleteBehavior}
                           disabled={!canManageMailService || !externalPolicy.enabled || orgImapPopDefaults.popStatus === 'disabled'}
                           onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, popDeleteBehavior: val as OrgImapPopDefaults['popDeleteBehavior'] }))}
                         >
-                          <SelectTrigger className="h-9 text-xs">
+                          <SelectTrigger className="h-control">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -3145,13 +3145,13 @@ export default function EmailServiceAdminPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-zinc-700">Default IMAP access</Label>
+                        <Label className="text-xs font-medium text-foreground">Default IMAP access</Label>
                         <Select
                           value={orgImapPopDefaults.imapEnabled ? 'enabled' : 'disabled'}
                           disabled={!canManageMailService || !externalPolicy.enabled}
                           onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapEnabled: val === 'enabled' }))}
                         >
-                          <SelectTrigger className="h-9 text-xs">
+                          <SelectTrigger className="h-control">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -3162,13 +3162,13 @@ export default function EmailServiceAdminPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-zinc-700">IMAP Auto-Expunge</Label>
+                        <Label className="text-xs font-medium text-foreground">IMAP Auto-Expunge</Label>
                         <Select
                           value={orgImapPopDefaults.imapAutoExpunge ? 'on' : 'off'}
                           disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled}
                           onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapAutoExpunge: val === 'on' }))}
                         >
-                          <SelectTrigger className="h-9 text-xs">
+                          <SelectTrigger className="h-control">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -3179,13 +3179,13 @@ export default function EmailServiceAdminPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-zinc-700">When expunged from last visible IMAP folder</Label>
+                        <Label className="text-xs font-medium text-foreground">When expunged from last visible IMAP folder</Label>
                         <Select
                           value={orgImapPopDefaults.imapExpungeAction}
                           disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled || orgImapPopDefaults.imapAutoExpunge}
                           onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapExpungeAction: val as OrgImapPopDefaults['imapExpungeAction'] }))}
                         >
-                          <SelectTrigger className="h-9 text-xs">
+                          <SelectTrigger className="h-control">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -3197,7 +3197,7 @@ export default function EmailServiceAdminPage() {
                       </div>
 
                       <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-zinc-700">IMAP folder size limit</Label>
+                        <Label className="text-xs font-medium text-foreground">IMAP folder size limit</Label>
                         <Select
                           value={String(orgImapPopDefaults.imapFolderSizeLimit)}
                           disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled}
@@ -3206,7 +3206,7 @@ export default function EmailServiceAdminPage() {
                             imapFolderSizeLimit: val === 'unlimited' ? 'unlimited' : (Number(val) as 1000 | 2000 | 5000 | 10000),
                           }))}
                         >
-                          <SelectTrigger className="h-9 text-xs">
+                          <SelectTrigger className="h-control">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -3245,21 +3245,21 @@ export default function EmailServiceAdminPage() {
               )}
             </section>
 
-            <details className="group rounded-xl border border-zinc-200 bg-white">
-              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-zinc-950 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-6 [&::-webkit-details-marker]:hidden">
+            <details className="group rounded-xl border border-border bg-card">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-6 [&::-webkit-details-marker]:hidden">
                 Advanced email settings
-                <ChevronDown className="size-4 shrink-0 text-zinc-500 group-open:rotate-180" aria-hidden="true" />
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" aria-hidden="true" />
               </summary>
-              <div className="divide-y divide-zinc-100 border-t border-zinc-200">
+              <div className="divide-y divide-border border-t border-border">
                 <section className="space-y-3 p-4 sm:p-6">
-                  <h3 className="text-sm font-semibold text-zinc-950">Mail sent to unknown addresses</h3>
-                  <p className="text-sm text-zinc-600">
+                  <h3 className="text-sm font-semibold text-foreground">Mail sent to unknown addresses</h3>
+                  <p className="text-sm text-muted-foreground">
                     {catchAllEmail
                       ? `Messages to unknown @${selectedOrg.domain} addresses go to ${catchAllEmail}.`
                       : `Messages to unknown @${selectedOrg.domain} addresses are rejected.`}
                   </p>
                   {catchAllSyncStatus !== 'active' && (
-                    <p className="text-xs text-amber-800" role="status">
+                    <p className="text-xs text-amber-800 dark:text-amber-300" role="status">
                       {catchAllSyncStatus === 'pending' ? 'Updating mail routing…' : 'Routing could not be verified. Choose the target again to retry.'}
                     </p>
                   )}
@@ -3268,7 +3268,7 @@ export default function EmailServiceAdminPage() {
                     disabled={!canManageMailService || isUpdatingCatchAll || isLoadingDirectory || !hasLoadedDirectory}
                     onValueChange={(value) => handleCatchAllTargetChange(value === "NONE" ? null : value)}
                   >
-                    <SelectTrigger aria-label="Where to send mail for unknown addresses" className="min-h-11 w-full max-w-md text-left text-sm">
+                    <SelectTrigger aria-label="Where to send mail for unknown addresses" className="min-h-control-lg w-full max-w-md text-left">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3285,8 +3285,8 @@ export default function EmailServiceAdminPage() {
                 {securityPolicy?.orgId === selectedOrgId && (
                   <section className="flex items-start justify-between gap-4 p-4 sm:p-6">
                     <div className="space-y-1">
-                      <h3 id="email-two-step-label" className="text-sm font-semibold text-zinc-950">Require two-step verification</h3>
-                      <p className="text-sm text-zinc-600">Require an extra sign-in check for people in this workspace.</p>
+                      <h3 id="email-two-step-label" className="text-sm font-semibold text-foreground">Require two-step verification</h3>
+                      <p className="text-sm text-muted-foreground">Require an extra sign-in check for people in this workspace.</p>
                     </div>
                     <Switch
                       aria-labelledby="email-two-step-label"
@@ -3298,10 +3298,10 @@ export default function EmailServiceAdminPage() {
                 )}
                 <section className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-6">
                   <div className="space-y-1">
-                    <h3 className="text-sm font-semibold text-zinc-950">Turn off email</h3>
-                    <p className="text-sm text-zinc-600">Pause email for this domain and schedule permanent deletion in 14 days.</p>
+                    <h3 className="text-sm font-semibold text-foreground">Turn off email</h3>
+                    <p className="text-sm text-muted-foreground">Pause email for this domain and schedule permanent deletion in 14 days.</p>
                   </div>
-                  <Button variant="outline" onClick={() => setIsDeactivateConfirmOpen(true)} disabled={!canDeactivateMailService} className="min-h-11 text-destructive hover:text-destructive">
+                  <Button variant="outline" onClick={() => setIsDeactivateConfirmOpen(true)} disabled={!canDeactivateMailService} className="min-h-control-lg text-destructive hover:text-destructive">
                     Deactivate email
                   </Button>
                 </section>
@@ -3426,37 +3426,37 @@ export default function EmailServiceAdminPage() {
 
         {/* 1. Organizational units dialog */}
         <Dialog open={isOuModalOpen} onOpenChange={setIsOuModalOpen}>
-          <DialogContent className="max-w-lg bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
-            <DialogHeader className="p-6 border-b border-slate-100">
-              <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+          <DialogContent className="max-w-lg bg-card p-0 overflow-hidden rounded-xl border border-border">
+            <DialogHeader className="p-6 border-b border-border">
+              <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Organizational Units
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Organize email accounts and groups by organizational unit.
               </DialogDescription>
             </DialogHeader>
 
             <div className="p-6 space-y-4">
-              <div className="space-y-3 bg-slate-50/70 p-4 rounded-lg border border-slate-200/80">
+              <div className="space-y-3 bg-background/70 p-4 rounded-lg border border-border/80">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <Label className="text-xs font-medium text-slate-700">Organizational Unit Name</Label>
+                    <Label className="text-xs font-medium text-foreground">Organizational Unit Name</Label>
                     <Input
                       value={newOuName}
                       onChange={(e) => setNewOuName(e.target.value)}
                       placeholder="Engineering"
-                      className="h-9 text-xs bg-white border-slate-200 rounded-lg"
+                      className="h-control bg-card border-border rounded-lg"
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs font-medium text-slate-700">
+                    <Label className="text-xs font-medium text-foreground">
                       Description (Optional)
                     </Label>
                     <Input
                       value={newOuDescription}
                       onChange={(e) => setNewOuDescription(e.target.value)}
                       placeholder="Product and platform team"
-                      className="h-9 text-xs bg-white border-slate-200 rounded-lg"
+                      className="h-control bg-card border-border rounded-lg"
                     />
                   </div>
                 </div>
@@ -3465,7 +3465,7 @@ export default function EmailServiceAdminPage() {
                     size="sm"
                     onClick={handleCreateOu}
                     disabled={isSavingOu || !newOuName.trim()}
-                    className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-8 px-4 rounded-lg text-xs"
+                    className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control-sm px-4 rounded-lg"
                   >
                     {isSavingOu && (
                       <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -3476,23 +3476,23 @@ export default function EmailServiceAdminPage() {
               </div>
 
               <div className="space-y-2 max-h-60 overflow-y-auto">
-                <div className="flex items-center justify-between p-3 rounded-lg border border-slate-200/80 bg-white">
+                <div className="flex items-center justify-between p-3 rounded-lg border border-border/80 bg-card">
                   <div>
-                    <div className="text-xs font-mono font-medium text-slate-800">General</div>
-                    <div className="text-xs text-slate-400">Default organizational unit for new accounts</div>
+                    <div className="text-xs font-mono font-medium text-foreground">General</div>
+                    <div className="text-xs text-muted-foreground">Default organizational unit for new accounts</div>
                   </div>
-                  <span className="text-xs font-mono text-slate-400">Default</span>
+                  <span className="text-xs font-mono text-muted-foreground">Default</span>
                 </div>
 
                 {orgUnits.map((ou) => (
                   <div
                     key={ou.id}
-                    className="flex items-center justify-between p-3 rounded-lg border border-slate-200/80 bg-white"
+                    className="flex items-center justify-between p-3 rounded-lg border border-border/80 bg-card"
                   >
                     <div>
-                      <div className="text-xs font-mono font-medium text-slate-800">{ou.path}</div>
+                      <div className="text-xs font-mono font-medium text-foreground">{ou.path}</div>
                       {ou.description && (
-                        <div className="text-xs text-slate-500">{ou.description}</div>
+                        <div className="text-xs text-muted-foreground">{ou.description}</div>
                       )}
                     </div>
                     <Button
@@ -3500,7 +3500,7 @@ export default function EmailServiceAdminPage() {
                       size="icon"
                       disabled={isSavingOu}
                       onClick={() => handleDeleteOu(ou)}
-                      className="h-8 w-8 text-slate-400 hover:text-destructive hover:bg-rose-50 rounded-lg"
+                      className="h-control-sm w-8 text-muted-foreground hover:text-destructive hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
                     >
                       <Trash2 className="w-4 h-4" strokeWidth={1.5} />
                     </Button>
@@ -3509,12 +3509,12 @@ export default function EmailServiceAdminPage() {
               </div>
             </div>
 
-            <DialogFooter className="p-4 bg-slate-50 border-t border-slate-100">
+            <DialogFooter className="p-4 bg-background border-t border-border">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setIsOuModalOpen(false)}
-                className="h-8 px-4 text-xs font-medium rounded-lg"
+                className="h-control-sm px-4 font-medium rounded-lg"
               >
                 Close
               </Button>
@@ -3524,12 +3524,12 @@ export default function EmailServiceAdminPage() {
 
         {/* 2. Create user dialog */}
         <Dialog open={isCreateUserOpen} onOpenChange={setIsCreateUserOpen}>
-          <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-0">
-            <DialogHeader className="p-6 border-b border-slate-100">
-              <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+          <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-xl border border-border bg-card p-0">
+            <DialogHeader className="p-6 border-b border-border">
+              <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Add email account
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 This person will use the new address and password to sign in to RevletMail.
               </DialogDescription>
             </DialogHeader>
@@ -3537,7 +3537,7 @@ export default function EmailServiceAdminPage() {
             <div className="p-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="createUserForm-firstName" className="text-sm font-medium text-slate-700">First name</Label>
+                  <Label htmlFor="createUserForm-firstName" className="text-sm font-medium text-foreground">First name</Label>
                   <Input
                     id="createUserForm-firstName"
                     value={createUserForm.firstName}
@@ -3545,11 +3545,11 @@ export default function EmailServiceAdminPage() {
                       setCreateUserForm((prev) => ({ ...prev, firstName: e.target.value }))
                     }
                     placeholder="Alex"
-                    className="min-h-11 text-base sm:text-sm border-slate-200 rounded-lg"
+                    className="min-h-control-lg border-border rounded-lg"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="createUserForm-lastName" className="text-sm font-medium text-slate-700">Last name</Label>
+                  <Label htmlFor="createUserForm-lastName" className="text-sm font-medium text-foreground">Last name</Label>
                   <Input
                     id="createUserForm-lastName"
                     value={createUserForm.lastName}
@@ -3557,13 +3557,13 @@ export default function EmailServiceAdminPage() {
                       setCreateUserForm((prev) => ({ ...prev, lastName: e.target.value }))
                     }
                     placeholder="Morgan"
-                    className="min-h-11 text-base sm:text-sm border-slate-200 rounded-lg"
+                    className="min-h-control-lg border-border rounded-lg"
                   />
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="createUserForm-emailPrefix" className="text-sm font-medium text-slate-700">Email address</Label>
+                <Label htmlFor="createUserForm-emailPrefix" className="text-sm font-medium text-foreground">Email address</Label>
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-0">
                   <Input
                     id="createUserForm-emailPrefix"
@@ -3572,9 +3572,9 @@ export default function EmailServiceAdminPage() {
                       setCreateUserForm((prev) => ({ ...prev, emailPrefix: e.target.value }))
                     }
                     placeholder="alex"
-                    className="min-h-11 text-base sm:text-sm font-mono border-slate-200 rounded-lg sm:rounded-r-none"
+                    className="min-h-control-lg font-mono border-border rounded-lg sm:rounded-r-none"
                   />
-                  <div className="min-h-11 px-3 bg-slate-50 border border-slate-200 rounded-lg sm:rounded-l-none sm:border-l-0 flex items-center text-xs font-mono text-slate-500">
+                  <div className="min-h-11 px-3 bg-background border border-border rounded-lg sm:rounded-l-none sm:border-l-0 flex items-center text-xs font-mono text-muted-foreground">
                     @{selectedOrg.domain}
                   </div>
                 </div>
@@ -3582,7 +3582,7 @@ export default function EmailServiceAdminPage() {
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor="createUserForm-password" className="text-sm font-medium text-slate-700">Password</Label>
+                  <Label htmlFor="createUserForm-password" className="text-sm font-medium text-foreground">Password</Label>
                   <button
                     type="button"
                     onClick={generateStrongPassword}
@@ -3602,12 +3602,12 @@ export default function EmailServiceAdminPage() {
                     onChange={(e) =>
                       setCreateUserForm((prev) => ({ ...prev, password: e.target.value }))
                     }
-                    className="min-h-11 pr-9 text-base sm:text-sm font-mono border-slate-200 rounded-lg"
+                    className="min-h-control-lg pr-9 font-mono border-border rounded-lg"
                   />
                   <button
                     type="button"
                     onClick={() => setShowCreatePassword((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
                     aria-label={showCreatePassword ? "Hide password" : "Show password"}
                   >
                     {showCreatePassword ? (
@@ -3617,22 +3617,22 @@ export default function EmailServiceAdminPage() {
                     )}
                   </button>
                 </div>
-                <p id="mailbox-password-rules" className="text-sm text-zinc-600">Use 8–128 characters, including a letter and a number or symbol.</p>
+                <p id="mailbox-password-rules" className="text-sm text-muted-foreground">Use 8–128 characters, including a letter and a number or symbol.</p>
               </div>
 
               {orgUnits.length > 0 && (
-                <details className="rounded-lg border border-zinc-200 p-3">
-                  <summary className="cursor-pointer text-sm font-medium text-zinc-700">Organizational Unit (Optional)</summary>
+                <details className="rounded-lg border border-border p-3">
+                  <summary className="cursor-pointer text-sm font-medium text-foreground">Organizational Unit (Optional)</summary>
                   <Select
                     value={createUserForm.orgUnitPath}
                     onValueChange={(val) =>
                       setCreateUserForm((prev) => ({ ...prev, orgUnitPath: val }))
                     }
                   >
-                    <SelectTrigger aria-label="Organizational Unit" className="mt-3 min-h-11 text-sm">
+                    <SelectTrigger aria-label="Organizational Unit" className="mt-3 min-h-control-lg">
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent className="bg-white border-slate-200">
+                    <SelectContent className="bg-card border-border">
                       {allOuOptions.map((ouPath) => (
                         <SelectItem key={ouPath} value={ouPath} className="text-xs font-mono">
                           {ouPath === "/" ? "General" : ouPath.slice(1)}
@@ -3644,12 +3644,12 @@ export default function EmailServiceAdminPage() {
               )}
             </div>
 
-            <DialogFooter className="p-4 bg-slate-50 border-t border-slate-100 gap-2">
+            <DialogFooter className="p-4 bg-background border-t border-border gap-2">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setIsCreateUserOpen(false)}
-                className="h-9 px-4 text-xs font-medium rounded-lg"
+                className="h-control px-4 font-medium rounded-lg"
               >
                 Cancel
               </Button>
@@ -3662,7 +3662,7 @@ export default function EmailServiceAdminPage() {
                   !createUserForm.emailPrefix.trim() ||
                   createUserForm.password.length < 8
                 }
-                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
+                className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
               >
                 {isCreatingUser && (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -3680,17 +3680,17 @@ export default function EmailServiceAdminPage() {
             if (!open) setCreatedMailboxHandoff(null)
           }}
         >
-          <DialogContent className="w-[94vw] sm:w-full max-w-md bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
-            <DialogHeader className="p-5 sm:p-6 border-b border-slate-100">
+          <DialogContent className="w-[94vw] sm:w-full max-w-md bg-card p-0 overflow-hidden rounded-xl border border-border">
+            <DialogHeader className="p-5 sm:p-6 border-b border-border">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
                   <Check className="w-4 h-4" strokeWidth={2.25} />
                 </div>
                 <div className="min-w-0">
-                  <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+                  <DialogTitle className="font-headline font-semibold text-base text-foreground">
                     Mailbox Ready for Handoff
                   </DialogTitle>
-                  <DialogDescription className="text-xs text-slate-500 truncate">
+                  <DialogDescription className="text-xs text-muted-foreground truncate">
                     Share these credentials with {createdMailboxHandoff?.displayName}
                   </DialogDescription>
                 </div>
@@ -3699,23 +3699,23 @@ export default function EmailServiceAdminPage() {
 
             {createdMailboxHandoff && (
               <div className="p-5 sm:p-6 space-y-3 text-xs">
-                <div className="rounded-lg border border-slate-200 bg-slate-50/70 divide-y divide-slate-200/70">
+                <div className="rounded-lg border border-border bg-background/70 divide-y divide-border/70">
                   <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <span className="text-slate-500 font-medium shrink-0">Webmail URL</span>
-                    <span className="font-mono text-slate-900 truncate">
+                    <span className="text-muted-foreground font-medium shrink-0">Webmail URL</span>
+                    <span className="font-mono text-foreground truncate">
                       https://mail.revlet.me/login
                     </span>
                   </div>
                   <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <span className="text-slate-500 font-medium shrink-0">Email</span>
-                    <span className="font-mono font-semibold text-slate-950 truncate">
+                    <span className="text-muted-foreground font-medium shrink-0">Email</span>
+                    <span className="font-mono font-semibold text-foreground truncate">
                       {createdMailboxHandoff.email}
                     </span>
                   </div>
                   <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <span className="text-slate-500 font-medium shrink-0">Temp Password</span>
+                    <span className="text-muted-foreground font-medium shrink-0">Temp Password</span>
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono font-semibold text-slate-950 truncate">
+                      <span className="font-mono font-semibold text-foreground truncate">
                         {showHandoffPassword
                           ? createdMailboxHandoff.password
                           : "•".repeat(Math.min(createdMailboxHandoff.password.length, 12))}
@@ -3723,7 +3723,7 @@ export default function EmailServiceAdminPage() {
                       <button
                         type="button"
                         onClick={() => setShowHandoffPassword((v) => !v)}
-                        className="text-slate-400 hover:text-slate-700 shrink-0"
+                        className="text-muted-foreground hover:text-foreground shrink-0"
                         aria-label={showHandoffPassword ? "Hide password" : "Show password"}
                       >
                         {showHandoffPassword ? (
@@ -3735,18 +3735,18 @@ export default function EmailServiceAdminPage() {
                     </div>
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-muted-foreground">
                   The user can sign in immediately and change their password under RevletMail Settings.
                 </p>
               </div>
             )}
 
-            <DialogFooter className="p-4 bg-slate-50 border-t border-slate-100 flex-col sm:flex-row gap-2">
+            <DialogFooter className="p-4 bg-background border-t border-border flex-col sm:flex-row gap-2">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setCreatedMailboxHandoff(null)}
-                className="h-9 px-4 text-xs font-medium rounded-lg w-full sm:w-auto"
+                className="h-control px-4 font-medium rounded-lg w-full sm:w-auto"
               >
                 Done
               </Button>
@@ -3754,7 +3754,7 @@ export default function EmailServiceAdminPage() {
                 <Button
                   size="sm"
                   onClick={() => handleCopyLoginDetails(createdMailboxHandoff)}
-                  className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs w-full sm:w-auto"
+                  className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg w-full sm:w-auto"
                 >
                   {copiedKey === "handoff-login-details" ? (
                     <>
@@ -3780,53 +3780,53 @@ export default function EmailServiceAdminPage() {
             if (!open) setEditingUser(null)
           }}
         >
-          <DialogContent className="max-w-md bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
-            <DialogHeader className="p-6 border-b border-slate-100">
-              <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+          <DialogContent className="max-w-md bg-card p-0 overflow-hidden rounded-xl border border-border">
+            <DialogHeader className="p-6 border-b border-border">
+              <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Update Account Name
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Update name and organizational unit for{" "}
-                <span className="font-mono text-slate-700">{editingUser?.primaryEmail}</span>
+                <span className="font-mono text-foreground">{editingUser?.primaryEmail}</span>
               </DialogDescription>
             </DialogHeader>
 
             <div className="p-6 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-slate-700">First Name</Label>
+                  <Label className="text-xs font-medium text-foreground">First Name</Label>
                   <Input
                     value={editUserForm.firstName}
                     onChange={(e) =>
                       setEditUserForm((prev) => ({ ...prev, firstName: e.target.value }))
                     }
-                    className="h-10 sm:h-9 text-base sm:text-sm border-slate-200 rounded-lg"
+                    className="h-control sm:h-control border-border rounded-lg"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-slate-700">Last Name</Label>
+                  <Label className="text-xs font-medium text-foreground">Last Name</Label>
                   <Input
                     value={editUserForm.lastName}
                     onChange={(e) =>
                       setEditUserForm((prev) => ({ ...prev, lastName: e.target.value }))
                     }
-                    className="h-10 sm:h-9 text-base sm:text-sm border-slate-200 rounded-lg"
+                    className="h-control sm:h-control border-border rounded-lg"
                   />
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-medium text-slate-700">Organizational Unit</Label>
+                <Label className="text-xs font-medium text-foreground">Organizational Unit</Label>
                 <Select
                   value={editUserForm.orgUnitPath}
                   onValueChange={(val) =>
                     setEditUserForm((prev) => ({ ...prev, orgUnitPath: val }))
                   }
                 >
-                  <SelectTrigger className="h-9 text-xs border-slate-200 bg-white rounded-lg">
+                  <SelectTrigger className="h-control border-border bg-card rounded-lg">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="bg-white border-slate-200">
+                  <SelectContent className="bg-card border-border">
                     {allOuOptions.map((ouPath) => (
                       <SelectItem key={ouPath} value={ouPath} className="text-xs font-mono">
                         {ouPath}
@@ -3837,12 +3837,12 @@ export default function EmailServiceAdminPage() {
               </div>
             </div>
 
-            <DialogFooter className="p-4 bg-slate-50 border-t border-slate-100 gap-2">
+            <DialogFooter className="p-4 bg-background border-t border-border gap-2">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setEditingUser(null)}
-                className="h-9 px-4 text-xs font-medium rounded-lg"
+                className="h-control px-4 font-medium rounded-lg"
               >
                 Cancel
               </Button>
@@ -3850,7 +3850,7 @@ export default function EmailServiceAdminPage() {
                 size="sm"
                 onClick={handleUpdateUserAccount}
                 disabled={isUpdatingUser || !editUserForm.firstName.trim()}
-                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
+                className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
               >
                 {isUpdatingUser && (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -3873,21 +3873,21 @@ export default function EmailServiceAdminPage() {
             }
           }}
         >
-          <DialogContent className="max-w-md bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
-            <DialogHeader className="p-6 border-b border-slate-100">
-              <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+          <DialogContent className="max-w-md bg-card p-0 overflow-hidden rounded-xl border border-border">
+            <DialogHeader className="p-6 border-b border-border">
+              <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Reset Password
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Set a new sign-in password for{" "}
-                <span className="font-mono text-slate-700">{passwordTargetUser?.primaryEmail}</span>
+                <span className="font-mono text-foreground">{passwordTargetUser?.primaryEmail}</span>
               </DialogDescription>
             </DialogHeader>
 
             <div className="p-6 space-y-3">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <Label className="text-xs font-medium text-slate-700">New Password</Label>
+                  <Label className="text-xs font-medium text-foreground">New Password</Label>
                   <div className="flex items-center gap-1.5">
                     <Button
                       type="button"
@@ -3916,7 +3916,7 @@ export default function EmailServiceAdminPage() {
                         setNewPasswordValue(pool.join(""))
                         setShowResetPassword(true)
                       }}
-                      className="h-6 px-2 text-[11px] text-slate-600 hover:text-slate-900 gap-1"
+                      className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground gap-1"
                     >
                       <RefreshCw className="w-3 h-3" />
                       Generate
@@ -3931,9 +3931,9 @@ export default function EmailServiceAdminPage() {
                           setCopiedResetPassword(true)
                           setTimeout(() => setCopiedResetPassword(false), 1800)
                         }}
-                        className="h-6 px-2 text-[11px] text-slate-600 hover:text-slate-900 gap-1"
+                        className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground gap-1"
                       >
-                        {copiedResetPassword ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                        {copiedResetPassword ? <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-3 h-3" />}
                         {copiedResetPassword ? "Copied" : "Copy"}
                       </Button>
                     )}
@@ -3945,23 +3945,23 @@ export default function EmailServiceAdminPage() {
                     value={newPasswordValue}
                     onChange={(e) => setNewPasswordValue(e.target.value)}
                     placeholder="8+ chars, letter & number/symbol"
-                    className="h-9 text-xs border-slate-200 rounded-lg pr-9 font-mono"
+                    className="h-control border-border rounded-lg pr-9 font-mono"
                   />
                   <button
                     type="button"
                     onClick={() => setShowResetPassword((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                     aria-label={showResetPassword ? "Hide password" : "Show password"}
                   >
                     {showResetPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
                 </div>
                 <div className="pt-1 space-y-1 text-[11px]">
-                  <div className={cn("flex items-center gap-1.5", newPasswordValue.length >= 8 && newPasswordValue.length <= 128 ? "text-emerald-600" : "text-slate-400")}>
+                  <div className={cn("flex items-center gap-1.5", newPasswordValue.length >= 8 && newPasswordValue.length <= 128 ? "text-emerald-600" : "text-muted-foreground")}>
                     <Check className="w-3 h-3" />
                     <span>8–128 characters</span>
                   </div>
-                  <div className={cn("flex items-center gap-1.5", /[A-Za-z]/.test(newPasswordValue) && /[\d\W_]/.test(newPasswordValue) ? "text-emerald-600" : "text-slate-400")}>
+                  <div className={cn("flex items-center gap-1.5", /[A-Za-z]/.test(newPasswordValue) && /[\d\W_]/.test(newPasswordValue) ? "text-emerald-600" : "text-muted-foreground")}>
                     <Check className="w-3 h-3" />
                     <span>At least one letter and one number or symbol</span>
                   </div>
@@ -3969,12 +3969,12 @@ export default function EmailServiceAdminPage() {
               </div>
             </div>
 
-            <DialogFooter className="p-4 bg-slate-50 border-t border-slate-100 gap-2">
+            <DialogFooter className="p-4 bg-background border-t border-border gap-2">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setPasswordTargetUser(null)}
-                className="h-9 px-4 text-xs font-medium rounded-lg"
+                className="h-control px-4 font-medium rounded-lg"
               >
                 Cancel
               </Button>
@@ -3988,7 +3988,7 @@ export default function EmailServiceAdminPage() {
                   !/[A-Za-z]/.test(newPasswordValue) ||
                   !/[\d\W_]/.test(newPasswordValue)
                 }
-                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
+                className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
               >
                 {isResettingPassword && (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -4006,21 +4006,21 @@ export default function EmailServiceAdminPage() {
             if (!open && !isResettingMfa) setMfaResetTargetUser(null)
           }}
         >
-          <AlertDialogContent className="max-w-md bg-white rounded-xl border border-slate-200">
+          <AlertDialogContent className="max-w-md bg-card rounded-xl border border-border">
             <AlertDialogHeader>
-              <AlertDialogTitle className="font-headline font-semibold text-base text-slate-900">
+              <AlertDialogTitle className="font-headline font-semibold text-base text-foreground">
                 Reset two-step verification?
               </AlertDialogTitle>
-              <AlertDialogDescription className="text-xs text-slate-600 leading-relaxed">
+              <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
                 This will remove all enrolled 2-Step Verification methods (Authenticator App, Passkeys, Secondary Recovery Email, and Backup Codes) for{" "}
-                <span className="font-mono font-semibold text-slate-800">{mfaResetTargetUser?.primaryEmail}</span>.
+                <span className="font-mono font-semibold text-foreground">{mfaResetTargetUser?.primaryEmail}</span>.
                 The user can re-enroll MFA from RevletMail Settings.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="gap-2">
               <AlertDialogCancel
                 disabled={isResettingMfa}
-                className="h-9 px-4 text-xs font-medium rounded-lg"
+                className="h-control px-4 font-medium rounded-lg"
               >
                 Cancel
               </AlertDialogCancel>
@@ -4030,7 +4030,7 @@ export default function EmailServiceAdminPage() {
                   void handleResetUserMfa()
                 }}
                 disabled={isResettingMfa}
-                className="bg-rose-600 hover:bg-rose-700 text-white h-9 px-4 text-xs font-medium rounded-lg"
+                className="bg-rose-600 hover:bg-rose-700 text-white h-control px-4 font-medium rounded-lg"
               >
                 {isResettingMfa && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                 Remove MFA Settings
@@ -4049,29 +4049,29 @@ export default function EmailServiceAdminPage() {
             }
           }}
         >
-          <DialogContent className="max-w-lg bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
-            <DialogHeader className="p-6 border-b border-slate-100">
-              <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+          <DialogContent className="max-w-lg bg-card p-0 overflow-hidden rounded-xl border border-border">
+            <DialogHeader className="p-6 border-b border-border">
+              <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Manage Email Aliases
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Add, update, or remove aliases for{" "}
-                <span className="font-mono text-slate-700">{aliasTargetUser?.primaryEmail}</span>
+                <span className="font-mono text-foreground">{aliasTargetUser?.primaryEmail}</span>
               </DialogDescription>
             </DialogHeader>
 
             <div className="p-6 space-y-4">
               <div className="space-y-1.5">
-                <Label className="text-xs font-medium text-slate-700">New Alias</Label>
+                <Label className="text-xs font-medium text-foreground">New Alias</Label>
                 <div className="flex items-center gap-2">
                   <div className="flex items-center flex-1">
                     <Input
                       value={newAliasPrefix}
                       onChange={(e) => setNewAliasPrefix(e.target.value)}
                       placeholder="alias"
-                      className="h-9 text-xs font-mono border-slate-200 rounded-l-lg rounded-r-none"
+                      className="h-control font-mono border-border rounded-l-lg rounded-r-none"
                     />
-                    <div className="h-9 px-3 bg-slate-50 border border-l-0 border-slate-200 rounded-r-lg flex items-center text-xs font-mono text-slate-500">
+                    <div className="h-9 px-3 bg-background border border-l-0 border-border rounded-r-lg flex items-center text-xs font-mono text-muted-foreground">
                       @{selectedOrg.domain}
                     </div>
                   </div>
@@ -4081,7 +4081,7 @@ export default function EmailServiceAdminPage() {
                     onClick={() =>
                       handleAliasAction("add", { aliasPrefix: newAliasPrefix.trim() })
                     }
-                    className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs shrink-0"
+                    className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg shrink-0"
                   >
                     Add Alias
                   </Button>
@@ -4090,7 +4090,7 @@ export default function EmailServiceAdminPage() {
 
               <div className="space-y-2 max-h-60 overflow-y-auto">
                 {aliasTargetUser?.aliases.length === 0 ? (
-                  <div className="p-6 rounded-lg border border-dashed border-slate-200 text-center text-xs text-slate-400">
+                  <div className="p-6 rounded-lg border border-dashed border-border text-center text-xs text-muted-foreground">
                     No aliases assigned to this account
                   </div>
                 ) : (
@@ -4099,7 +4099,7 @@ export default function EmailServiceAdminPage() {
                     return (
                       <div
                         key={alias}
-                        className="flex items-center justify-between gap-2 p-3 rounded-lg border border-slate-200/80 bg-slate-50/40"
+                        className="flex items-center justify-between gap-2 p-3 rounded-lg border border-border/80 bg-background/40"
                       >
                         {isEditingThis ? (
                           <div className="flex items-center gap-2 flex-1">
@@ -4107,9 +4107,9 @@ export default function EmailServiceAdminPage() {
                               <Input
                                 value={editingAliasPrefix}
                                 onChange={(e) => setEditingAliasPrefix(e.target.value)}
-                                className="h-8 text-xs font-mono bg-white border-slate-200 rounded-l-lg rounded-r-none"
+                                className="h-control-sm font-mono bg-card border-border rounded-l-lg rounded-r-none"
                               />
-                              <div className="h-8 px-2.5 bg-slate-100 border border-l-0 border-slate-200 rounded-r-lg flex items-center text-xs font-mono text-slate-500">
+                              <div className="h-8 px-2.5 bg-muted border border-l-0 border-border rounded-r-lg flex items-center text-xs font-mono text-muted-foreground">
                                 @{selectedOrg.domain}
                               </div>
                             </div>
@@ -4122,7 +4122,7 @@ export default function EmailServiceAdminPage() {
                                   updatedAliasPrefix: editingAliasPrefix.trim(),
                                 })
                               }
-                              className="h-8 px-3 text-xs font-medium bg-primary !text-white text-white rounded-lg"
+                              className="h-control-sm px-3 font-medium bg-primary !text-primary-foreground rounded-lg"
                             >
                               Save
                             </Button>
@@ -4133,14 +4133,14 @@ export default function EmailServiceAdminPage() {
                                 setEditingAliasOriginal(null)
                                 setEditingAliasPrefix("")
                               }}
-                              className="h-8 px-2 text-xs text-slate-500"
+                              className="h-control-sm px-2 text-muted-foreground"
                             >
                               Cancel
                             </Button>
                           </div>
                         ) : (
                           <>
-                            <span className="text-xs font-mono text-slate-800">{alias}</span>
+                            <span className="text-xs font-mono text-foreground">{alias}</span>
                             <div className="flex items-center gap-1">
                               <Button
                                 variant="ghost"
@@ -4150,7 +4150,7 @@ export default function EmailServiceAdminPage() {
                                   setEditingAliasOriginal(alias)
                                   setEditingAliasPrefix(alias.split("@")[0] || "")
                                 }}
-                                className="h-7 w-7 text-slate-400 hover:text-slate-800 rounded-lg"
+                                className="h-7 w-7 text-muted-foreground hover:text-foreground rounded-lg"
                                 title="Update alias"
                               >
                                 <Edit2 className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -4162,7 +4162,7 @@ export default function EmailServiceAdminPage() {
                                 onClick={() =>
                                   handleAliasAction("remove", { targetAlias: alias })
                                 }
-                                className="h-7 w-7 text-slate-400 hover:text-destructive hover:bg-rose-50 rounded-lg"
+                                className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
                                 title="Remove alias"
                               >
                                 <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -4177,12 +4177,12 @@ export default function EmailServiceAdminPage() {
               </div>
             </div>
 
-            <DialogFooter className="p-4 bg-slate-50 border-t border-slate-100">
+            <DialogFooter className="p-4 bg-background border-t border-border">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setAliasTargetUser(null)}
-                className="h-8 px-4 text-xs font-medium rounded-lg"
+                className="h-control-sm px-4 font-medium rounded-lg"
               >
                 Close
               </Button>
@@ -4197,18 +4197,18 @@ export default function EmailServiceAdminPage() {
             if (!open) setDeletingUser(null)
           }}
         >
-          <AlertDialogContent className="bg-white border border-slate-200 rounded-xl max-w-md">
+          <AlertDialogContent className="bg-card border border-border rounded-xl max-w-md">
             <AlertDialogHeader>
-              <AlertDialogTitle className="font-headline font-semibold text-base text-slate-900">
+              <AlertDialogTitle className="font-headline font-semibold text-base text-foreground">
                 Delete Email Account
               </AlertDialogTitle>
-              <AlertDialogDescription className="text-xs text-slate-500 leading-relaxed">
-                <span className="font-mono text-slate-800">{deletingUser?.primaryEmail}</span> will
+              <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
+                <span className="font-mono text-foreground">{deletingUser?.primaryEmail}</span> will
                 be moved to Deleted accounts and remain recoverable for 14 days before permanent removal.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel className="h-9 text-xs font-medium rounded-lg">
+              <AlertDialogCancel className="h-control font-medium rounded-lg">
                 Cancel
               </AlertDialogCancel>
               <AlertDialogAction
@@ -4217,7 +4217,7 @@ export default function EmailServiceAdminPage() {
                   handleConfirmDeleteUser()
                 }}
                 disabled={isDeletingUser}
-                className="h-9 text-xs font-medium bg-destructive text-white hover:bg-destructive/90 rounded-lg"
+                className="h-control font-medium bg-destructive text-white hover:bg-destructive/90 rounded-lg"
               >
                 {isDeletingUser && (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -4230,19 +4230,19 @@ export default function EmailServiceAdminPage() {
 
         {/* 7. Create group dialog */}
         <Dialog open={isCreateGroupOpen} onOpenChange={setIsCreateGroupOpen}>
-          <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-0">
-            <DialogHeader className="p-6 border-b border-slate-100">
-              <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+          <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-xl border border-border bg-card p-0">
+            <DialogHeader className="p-6 border-b border-border">
+              <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Create Group
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Email sent to this address is forwarded to each member. The group has no inbox or sign-in.
               </DialogDescription>
             </DialogHeader>
 
             <div className="p-6 space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="createGroupForm-name" className="text-sm font-medium text-slate-700">Group name</Label>
+                <Label htmlFor="createGroupForm-name" className="text-sm font-medium text-foreground">Group name</Label>
                 <Input
                   id="createGroupForm-name"
                     value={createGroupForm.name}
@@ -4250,12 +4250,12 @@ export default function EmailServiceAdminPage() {
                     setCreateGroupForm((prev) => ({ ...prev, name: e.target.value }))
                   }
                   placeholder="Admissions"
-                  className="min-h-11 text-base sm:text-sm border-slate-200 rounded-lg"
+                  className="min-h-control-lg border-border rounded-lg"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="createGroupForm-emailPrefix" className="text-sm font-medium text-slate-700">Group address</Label>
+                <Label htmlFor="createGroupForm-emailPrefix" className="text-sm font-medium text-foreground">Group address</Label>
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-0">
                   <Input
                     id="createGroupForm-emailPrefix"
@@ -4264,27 +4264,27 @@ export default function EmailServiceAdminPage() {
                       setCreateGroupForm((prev) => ({ ...prev, emailPrefix: e.target.value }))
                     }
                     placeholder="admissions"
-                    className="min-h-11 text-base sm:text-sm font-mono border-slate-200 rounded-lg sm:rounded-r-none"
+                    className="min-h-control-lg font-mono border-border rounded-lg sm:rounded-r-none"
                   />
-                  <div className="min-h-11 px-3 bg-slate-50 border border-slate-200 rounded-lg sm:rounded-l-none sm:border-l-0 flex items-center text-xs font-mono text-slate-500">
+                  <div className="min-h-11 px-3 bg-background border border-border rounded-lg sm:rounded-l-none sm:border-l-0 flex items-center text-xs font-mono text-muted-foreground">
                     @{selectedOrg.domain}
                   </div>
                 </div>
               </div>
 
               {orgUnits.length > 0 && (
-                <details className="rounded-lg border border-zinc-200 p-3">
-                  <summary className="cursor-pointer text-sm font-medium text-zinc-700">Organizational Unit (Optional)</summary>
+                <details className="rounded-lg border border-border p-3">
+                  <summary className="cursor-pointer text-sm font-medium text-foreground">Organizational Unit (Optional)</summary>
                   <Select
                     value={createGroupForm.orgUnitPath}
                     onValueChange={(val) =>
                       setCreateGroupForm((prev) => ({ ...prev, orgUnitPath: val }))
                     }
                   >
-                    <SelectTrigger aria-label="Organizational Unit" className="mt-3 min-h-11 text-sm">
+                    <SelectTrigger aria-label="Organizational Unit" className="mt-3 min-h-control-lg">
                       <SelectValue />
                     </SelectTrigger>
-                    <SelectContent className="bg-white border-slate-200">
+                    <SelectContent className="bg-card border-border">
                       {allOuOptions.map((ouPath) => (
                         <SelectItem key={ouPath} value={ouPath} className="text-xs font-mono">
                           {ouPath === "/" ? "General" : ouPath.slice(1)}
@@ -4296,7 +4296,7 @@ export default function EmailServiceAdminPage() {
               )}
 
               <div className="space-y-2">
-                <Label className="text-xs font-medium text-slate-700">
+                <Label className="text-xs font-medium text-foreground">
                   Members (Optional)
                 </Label>
                 <div className="flex items-center gap-2">
@@ -4304,7 +4304,7 @@ export default function EmailServiceAdminPage() {
                     value={newGroupMemberInput}
                     onChange={(e) => setNewGroupMemberInput(e.target.value)}
                     placeholder="member@example.com"
-                    className="min-h-11 text-base sm:text-sm font-mono border-slate-200 rounded-lg"
+                    className="min-h-control-lg font-mono border-border rounded-lg"
                   />
                   <Button
                     type="button"
@@ -4320,7 +4320,7 @@ export default function EmailServiceAdminPage() {
                         setNewGroupMemberInput("")
                       }
                     }}
-                    className="min-h-11 px-3 text-xs font-medium border-slate-200 rounded-lg"
+                    className="min-h-control-lg px-3 font-medium border-border rounded-lg"
                   >
                     Add
                   </Button>
@@ -4330,7 +4330,7 @@ export default function EmailServiceAdminPage() {
                     {createGroupForm.memberEmails.map((m) => (
                       <span
                         key={m}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-slate-100 text-slate-700"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono bg-muted text-foreground"
                       >
                         {m}
                         <button
@@ -4342,7 +4342,7 @@ export default function EmailServiceAdminPage() {
                             }))
                           }
                         >
-                          <X className="w-3 h-3 text-slate-400 hover:text-slate-700" strokeWidth={1.5} />
+                          <X className="w-3 h-3 text-muted-foreground hover:text-foreground" strokeWidth={1.5} />
                         </button>
                       </span>
                     ))}
@@ -4351,12 +4351,12 @@ export default function EmailServiceAdminPage() {
               </div>
             </div>
 
-            <DialogFooter className="p-4 bg-slate-50 border-t border-slate-100 gap-2">
+            <DialogFooter className="p-4 bg-background border-t border-border gap-2">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setIsCreateGroupOpen(false)}
-                className="h-9 px-4 text-xs font-medium rounded-lg"
+                className="h-control px-4 font-medium rounded-lg"
               >
                 Cancel
               </Button>
@@ -4368,7 +4368,7 @@ export default function EmailServiceAdminPage() {
                   !createGroupForm.name.trim() ||
                   !createGroupForm.emailPrefix.trim()
                 }
-                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
+                className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
               >
                 {isCreatingGroup && (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -4386,41 +4386,41 @@ export default function EmailServiceAdminPage() {
             if (!open) setEditingGroup(null)
           }}
         >
-          <DialogContent className="max-w-md bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
-            <DialogHeader className="p-6 border-b border-slate-100">
-              <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+          <DialogContent className="max-w-md bg-card p-0 overflow-hidden rounded-xl border border-border">
+            <DialogHeader className="p-6 border-b border-border">
+              <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Update Group Name
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Update name and organizational unit for{" "}
-                <span className="font-mono text-slate-700">{editingGroup?.groupEmail}</span>
+                <span className="font-mono text-foreground">{editingGroup?.groupEmail}</span>
               </DialogDescription>
             </DialogHeader>
 
             <div className="p-6 space-y-4">
               <div className="space-y-1.5">
-                <Label className="text-xs font-medium text-slate-700">Group Name</Label>
+                <Label className="text-xs font-medium text-foreground">Group Name</Label>
                 <Input
                   value={editGroupForm.name}
                   onChange={(e) =>
                     setEditGroupForm((prev) => ({ ...prev, name: e.target.value }))
                   }
-                  className="h-9 text-xs border-slate-200 rounded-lg"
+                  className="h-control border-border rounded-lg"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-medium text-slate-700">Organizational Unit</Label>
+                <Label className="text-xs font-medium text-foreground">Organizational Unit</Label>
                 <Select
                   value={editGroupForm.orgUnitPath}
                   onValueChange={(val) =>
                     setEditGroupForm((prev) => ({ ...prev, orgUnitPath: val }))
                   }
                 >
-                  <SelectTrigger className="h-9 text-xs border-slate-200 bg-white rounded-lg">
+                  <SelectTrigger className="h-control border-border bg-card rounded-lg">
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="bg-white border-slate-200">
+                  <SelectContent className="bg-card border-border">
                     {allOuOptions.map((ouPath) => (
                       <SelectItem key={ouPath} value={ouPath} className="text-xs font-mono">
                         {ouPath}
@@ -4431,12 +4431,12 @@ export default function EmailServiceAdminPage() {
               </div>
             </div>
 
-            <DialogFooter className="p-4 bg-slate-50 border-t border-slate-100 gap-2">
+            <DialogFooter className="p-4 bg-background border-t border-border gap-2">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setEditingGroup(null)}
-                className="h-9 px-4 text-xs font-medium rounded-lg"
+                className="h-control px-4 font-medium rounded-lg"
               >
                 Cancel
               </Button>
@@ -4444,7 +4444,7 @@ export default function EmailServiceAdminPage() {
                 size="sm"
                 onClick={handleUpdateGroupDetails}
                 disabled={isUpdatingGroup || !editGroupForm.name.trim()}
-                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs"
+                className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
               >
                 {isUpdatingGroup && (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -4462,20 +4462,20 @@ export default function EmailServiceAdminPage() {
             if (!open) setMembersTargetGroup(null)
           }}
         >
-          <DialogContent className="max-w-lg bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
-            <DialogHeader className="p-6 border-b border-slate-100">
-              <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+          <DialogContent className="max-w-lg bg-card p-0 overflow-hidden rounded-xl border border-border">
+            <DialogHeader className="p-6 border-b border-border">
+              <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Manage Group Members
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Add or remove recipient addresses for{" "}
-                <span className="font-mono text-slate-700">{membersTargetGroup?.groupEmail}</span>
+                <span className="font-mono text-foreground">{membersTargetGroup?.groupEmail}</span>
               </DialogDescription>
             </DialogHeader>
 
             <div className="p-6 space-y-4">
               {canManageMailService && <div className="space-y-2">
-                <Label className="text-xs font-medium text-slate-700">Member Address</Label>
+                <Label className="text-xs font-medium text-foreground">Member Address</Label>
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1">
                     <Input
@@ -4496,7 +4496,7 @@ export default function EmailServiceAdminPage() {
                         }
                       }}
                       placeholder="Search directory user or enter email..."
-                      className="h-9 text-xs font-mono border-slate-200 rounded-lg w-full"
+                      className="h-control font-mono border-border rounded-lg w-full"
                     />
                     {showGroupMemberSuggestions && (() => {
                       const q = groupMemberInput.trim().toLowerCase()
@@ -4512,7 +4512,7 @@ export default function EmailServiceAdminPage() {
                         .slice(0, 6)
                       if (matches.length === 0) return null
                       return (
-                        <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-white border border-slate-200 rounded-lg shadow-lg max-h-44 overflow-y-auto divide-y divide-slate-100">
+                        <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-card border border-border rounded-lg shadow-lg max-h-44 overflow-y-auto divide-y divide-border">
                           {matches.map((u) => (
                             <button
                               key={u.id}
@@ -4526,12 +4526,12 @@ export default function EmailServiceAdminPage() {
                                 handleUpdateGroupMembersList(next)
                                 setShowGroupMemberSuggestions(false)
                               }}
-                              className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2"
+                              className="w-full px-3 py-2 text-left hover:bg-background flex items-center justify-between gap-2"
                             >
-                              <span className="text-xs font-medium text-slate-800 truncate">
+                              <span className="text-xs font-medium text-foreground truncate">
                                 {u.displayName || u.firstName || u.primaryEmail.split("@")[0]}
                               </span>
-                              <span className="text-[11px] font-mono text-slate-500 truncate">
+                              <span className="text-[11px] font-mono text-muted-foreground truncate">
                                 {u.primaryEmail}
                               </span>
                             </button>
@@ -4556,7 +4556,7 @@ export default function EmailServiceAdminPage() {
                       handleUpdateGroupMembersList(next)
                       setShowGroupMemberSuggestions(false)
                     }}
-                    className="bg-primary hover:bg-primary/95 !text-white text-white font-medium h-9 px-4 rounded-lg text-xs shrink-0"
+                    className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg shrink-0"
                   >
                     Add Member
                   </Button>
@@ -4564,7 +4564,7 @@ export default function EmailServiceAdminPage() {
 
                 {activeUsers.length > 0 && (
                   <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                    <span className="text-xs text-slate-400 mr-1">Directory:</span>
+                    <span className="text-xs text-muted-foreground mr-1">Directory:</span>
                     {activeUsers
                       .filter(
                         (u) => !membersTargetGroup?.memberEmails.includes(u.primaryEmail)
@@ -4582,7 +4582,7 @@ export default function EmailServiceAdminPage() {
                               u.primaryEmail,
                             ])
                           }}
-                          className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200/70 text-slate-600 transition-colors"
+                          className="text-xs font-mono px-2 py-0.5 rounded bg-muted hover:bg-muted/70 text-muted-foreground transition-colors"
                         >
                           + {u.primaryEmail}
                         </button>
@@ -4593,16 +4593,16 @@ export default function EmailServiceAdminPage() {
 
               <div className="space-y-2 max-h-60 overflow-y-auto">
                 {membersTargetGroup?.memberEmails.length === 0 ? (
-                  <div className="p-6 rounded-lg border border-dashed border-slate-200 text-center text-xs text-slate-400">
+                  <div className="p-6 rounded-lg border border-dashed border-border text-center text-xs text-muted-foreground">
                     No members assigned to this group
                   </div>
                 ) : (
                   membersTargetGroup?.memberEmails.map((member) => (
                     <div
                       key={member}
-                      className="flex items-center justify-between p-3 rounded-lg border border-slate-200/80 bg-slate-50/40"
+                      className="flex items-center justify-between p-3 rounded-lg border border-border/80 bg-background/40"
                     >
-                      <span className="text-xs font-mono text-slate-800">{member}</span>
+                      <span className="text-xs font-mono text-foreground">{member}</span>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -4613,7 +4613,7 @@ export default function EmailServiceAdminPage() {
                             membersTargetGroup.memberEmails.filter((m) => m !== member)
                           )
                         }}
-                        className="h-7 w-7 text-slate-400 hover:text-destructive hover:bg-rose-50 rounded-lg"
+                        className="h-7 w-7 text-muted-foreground hover:text-destructive hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
                       >
                         <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                       </Button>
@@ -4623,12 +4623,12 @@ export default function EmailServiceAdminPage() {
               </div>
             </div>
 
-            <DialogFooter className="p-4 bg-slate-50 border-t border-slate-100">
+            <DialogFooter className="p-4 bg-background border-t border-border">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setMembersTargetGroup(null)}
-                className="h-8 px-4 text-xs font-medium rounded-lg"
+                className="h-control-sm px-4 font-medium rounded-lg"
               >
                 Close
               </Button>
@@ -4643,19 +4643,19 @@ export default function EmailServiceAdminPage() {
             if (!open) setDeletingGroup(null)
           }}
         >
-          <AlertDialogContent className="bg-white border border-slate-200 rounded-xl max-w-md">
+          <AlertDialogContent className="bg-card border border-border rounded-xl max-w-md">
             <AlertDialogHeader>
-              <AlertDialogTitle className="font-headline font-semibold text-base text-slate-900">
+              <AlertDialogTitle className="font-headline font-semibold text-base text-foreground">
                 Delete Group
               </AlertDialogTitle>
-              <AlertDialogDescription className="text-xs text-slate-500 leading-relaxed">
+              <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
                 Permanently remove the group{" "}
-                <span className="font-mono text-slate-800">{deletingGroup?.groupEmail}</span>.
+                <span className="font-mono text-foreground">{deletingGroup?.groupEmail}</span>.
                 Member accounts will not be deleted.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel className="h-9 text-xs font-medium rounded-lg">
+              <AlertDialogCancel className="h-control font-medium rounded-lg">
                 Cancel
               </AlertDialogCancel>
               <AlertDialogAction
@@ -4664,7 +4664,7 @@ export default function EmailServiceAdminPage() {
                   handleConfirmDeleteGroup()
                 }}
                 disabled={isDeletingGroup}
-                className="h-9 text-xs font-medium bg-destructive text-white hover:bg-destructive/90 rounded-lg"
+                className="h-control font-medium bg-destructive text-white hover:bg-destructive/90 rounded-lg"
               >
                 {isDeletingGroup && (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -4680,18 +4680,18 @@ export default function EmailServiceAdminPage() {
           open={isDeactivateConfirmOpen}
           onOpenChange={setIsDeactivateConfirmOpen}
         >
-          <AlertDialogContent className="bg-white border border-slate-200 rounded-xl max-w-md">
+          <AlertDialogContent className="bg-card border border-border rounded-xl max-w-md">
             <AlertDialogHeader>
-              <AlertDialogTitle className="font-headline font-semibold text-base text-slate-900">
+              <AlertDialogTitle className="font-headline font-semibold text-base text-foreground">
                 Deactivate Email Service
               </AlertDialogTitle>
-              <AlertDialogDescription className="text-xs text-slate-500 leading-relaxed">
+              <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
                 Deactivating Email Service for{" "}
-                <span className="font-mono text-slate-800">{selectedOrg.domain}</span> will immediately pause mail delivery and schedule all mailboxes, aliases, groups, and stored email data for permanent deletion after 14 days. You can reactivate within 14 days to cancel deletion.
+                <span className="font-mono text-foreground">{selectedOrg.domain}</span> will immediately pause mail delivery and schedule all mailboxes, aliases, groups, and stored email data for permanent deletion after 14 days. You can reactivate within 14 days to cancel deletion.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel className="h-9 text-xs font-medium rounded-lg">
+              <AlertDialogCancel className="h-control font-medium rounded-lg">
                 Cancel
               </AlertDialogCancel>
               <AlertDialogAction
@@ -4700,7 +4700,7 @@ export default function EmailServiceAdminPage() {
                   handleDeactivateService()
                 }}
                 disabled={isDeactivating}
-                className="h-9 text-xs font-medium bg-destructive text-white hover:bg-destructive/90 rounded-lg"
+                className="h-control font-medium bg-destructive text-white hover:bg-destructive/90 rounded-lg"
               >
                 {isDeactivating && (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -4713,24 +4713,24 @@ export default function EmailServiceAdminPage() {
 
         {/* 12. Bulk Import Users Dialog */}
         <Dialog open={isBulkImportOpen} onOpenChange={setIsBulkImportOpen}>
-          <DialogContent className="sm:max-w-xl bg-white p-0 overflow-hidden rounded-xl border border-slate-200">
-            <DialogHeader className="p-6 border-b border-slate-100">
-              <DialogTitle className="font-headline font-semibold text-base text-slate-900">
+          <DialogContent className="sm:max-w-xl bg-card p-0 overflow-hidden rounded-xl border border-border">
+            <DialogHeader className="p-6 border-b border-border">
+              <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Bulk Import Email Accounts
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500">
+              <DialogDescription className="text-xs text-muted-foreground">
                 Upload or paste a CSV file with columns:{" "}
-                <span className="font-mono text-slate-700">
+                <span className="font-mono text-foreground">
                   firstName,lastName,emailPrefix,password,orgUnitPath
                 </span>
               </DialogDescription>
             </DialogHeader>
 
             <form onSubmit={handleBulkImportSubmit} className="p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 border border-slate-200/80">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg bg-background border border-border/80">
                 <div className="space-y-0.5">
-                  <p className="text-xs font-medium text-slate-800">CSV Template</p>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-xs font-medium text-foreground">CSV Template</p>
+                  <p className="text-[11px] text-muted-foreground">
                     Includes required <span className="font-mono">password</span> field (min 8 chars, letter + number/symbol).
                   </p>
                 </div>
@@ -4739,15 +4739,15 @@ export default function EmailServiceAdminPage() {
                   variant="outline"
                   size="sm"
                   onClick={handleDownloadCsvTemplate}
-                  className="h-8 px-3 text-xs font-medium border-slate-200 bg-white hover:bg-slate-50 rounded-lg shrink-0"
+                  className="h-control-sm px-3 font-medium border-border bg-card hover:bg-background rounded-lg shrink-0"
                 >
-                  <Download className="w-3.5 h-3.5 mr-1.5 text-slate-400" />
+                  <Download className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" />
                   Download Template
                 </Button>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="bulk-csv-file" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="bulk-csv-file" className="text-xs font-medium text-foreground">
                   Upload CSV File
                 </Label>
                 <Input
@@ -4755,16 +4755,16 @@ export default function EmailServiceAdminPage() {
                   type="file"
                   accept=".csv,text/csv"
                   onChange={handleBulkCsvFileUpload}
-                  className="h-9 text-xs border-slate-200 bg-white rounded-lg cursor-pointer"
+                  className="h-control border-border bg-card rounded-lg cursor-pointer"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <Label htmlFor="bulk-csv-text" className="text-xs font-medium text-slate-700">
+                  <Label htmlFor="bulk-csv-text" className="text-xs font-medium text-foreground">
                     CSV Data
                   </Label>
-                  <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                  <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
                     {parsedBulkRows.length} {parsedBulkRows.length === 1 ? "account" : "accounts"} detected
                   </span>
                 </div>
@@ -4773,17 +4773,17 @@ export default function EmailServiceAdminPage() {
                   value={bulkCsvText}
                   onChange={(e) => setBulkCsvText(e.target.value)}
                   placeholder={"firstName,lastName,emailPrefix,password,orgUnitPath\nAlex,Morgan,alex,TempPass123!,/"}
-                  className="w-full min-h-[140px] rounded-lg border border-slate-200 bg-white p-3 font-mono text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  className="w-full min-h-[140px] rounded-lg border border-border bg-card p-3 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />
               </div>
 
               {bulkImportErrors.length > 0 && (
-                <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3 space-y-1 max-h-32 overflow-y-auto">
-                  <p className="text-xs font-semibold text-rose-900">
+                <div className="rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/40 p-3 space-y-1 max-h-32 overflow-y-auto">
+                  <p className="text-xs font-semibold text-rose-900 dark:text-rose-300">
                     Skipped Rows ({bulkImportErrors.length})
                   </p>
                   {bulkImportErrors.map((err, idx) => (
-                    <p key={idx} className="text-[11px] text-rose-800 font-mono">
+                    <p key={idx} className="text-[11px] text-rose-800 dark:text-rose-300 font-mono">
                       {err}
                     </p>
                   ))}
@@ -4791,7 +4791,7 @@ export default function EmailServiceAdminPage() {
               )}
 
               {parsedBulkRows.length > 200 && (
-                <p className="text-xs font-medium text-rose-700">
+                <p className="text-xs font-medium text-rose-700 dark:text-rose-300">
                   Bulk import is limited to 200 accounts per batch ({parsedBulkRows.length} rows detected). Split your CSV into smaller batches.
                 </p>
               )}
@@ -4801,14 +4801,14 @@ export default function EmailServiceAdminPage() {
                   type="button"
                   variant="outline"
                   onClick={() => setIsBulkImportOpen(false)}
-                  className="h-9 text-xs font-medium rounded-lg"
+                  className="h-control font-medium rounded-lg"
                 >
                   Cancel
                 </Button>
                 <Button
                   type="submit"
                   disabled={isBulkImporting || parsedBulkRows.length === 0 || parsedBulkRows.length > 200}
-                  className="h-9 px-4 bg-primary hover:bg-primary/95 text-white text-xs font-medium rounded-lg"
+                  className="h-control px-4 bg-primary hover:bg-primary/95 text-primary-foreground font-medium rounded-lg"
                 >
                   {isBulkImporting && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
                   {isBulkImporting ? "Importing..." : `Import ${parsedBulkRows.length || ""} Accounts`}

@@ -350,10 +350,10 @@ export default function SignupPage() {
 
   return (
     <AuthFrame>
-      <div className="w-full max-w-[520px] bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6 shadow-sm animate-in fade-in duration-300">
+      <div className="w-full max-w-[520px] bg-card border border-border rounded-xl p-6 sm:p-8 space-y-6 shadow-sm animate-in fade-in duration-300">
         {/* Step Indicator */}
-        <div className="flex items-center justify-between text-xs text-slate-500 border-b border-slate-100 pb-3">
-          <span className="font-medium text-slate-900">
+        <div className="flex items-center justify-between text-xs text-muted-foreground border-b border-border pb-3">
+          <span className="font-medium text-foreground">
             {step === 1 ? "1. Your Account" : "2. Organization Setup"}
           </span>
           <span className="tabular-nums">Step {step} of 2</span>
@@ -363,17 +363,17 @@ export default function SignupPage() {
         {step === 1 && (
           <>
             <div className="space-y-1 text-center sm:text-left">
-              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
                 Create your Revlet Platform account
               </h1>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-muted-foreground">
                 Register as an administrator to manage your organization.
               </p>
             </div>
 
             <form onSubmit={handleUserSignup} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="name" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="name" className="text-xs font-medium text-foreground">
                   Full Name
                 </Label>
                 <Input
@@ -381,14 +381,14 @@ export default function SignupPage() {
                   placeholder="Alex Morgan"
                   required
                   autoComplete="name"
-                  className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg"
+                  className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg"
                   value={userFormData.name}
                   onChange={(e) => setUserFormData({ ...userFormData, name: e.target.value })}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="email" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="email" className="text-xs font-medium text-foreground">
                   Work Email
                 </Label>
                 <Input
@@ -397,14 +397,14 @@ export default function SignupPage() {
                   placeholder="admin@example.com"
                   required
                   autoComplete="email"
-                  className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg"
+                  className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg"
                   value={userFormData.email}
                   onChange={(e) => setUserFormData({ ...userFormData, email: e.target.value })}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="password" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="password" className="text-xs font-medium text-foreground">
                   Password
                 </Label>
                 <div className="relative">
@@ -414,14 +414,14 @@ export default function SignupPage() {
                     placeholder="••••••••••••"
                     required
                     autoComplete="new-password"
-                    className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg pr-10"
+                    className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg pr-10"
                     value={userFormData.password}
                     onChange={(e) => setUserFormData({ ...userFormData, password: e.target.value })}
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 transition-colors"
+                    className="absolute right-3 top-3 text-muted-foreground hover:text-muted-foreground transition-colors"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -442,11 +442,11 @@ export default function SignupPage() {
                   checked={legalAccepted}
                   onChange={(e) => setLegalAccepted(e.target.checked)}
                   required
-                  className="mt-1 h-4 w-4 rounded border-slate-300 text-primary focus:ring-primary"
+                  className="mt-1 h-4 w-4 rounded border-input text-primary focus:ring-primary"
                 />
                 <label
                   htmlFor="legal-accept"
-                  className="text-xs text-slate-600 leading-relaxed cursor-pointer select-none"
+                  className="text-xs text-muted-foreground leading-relaxed cursor-pointer select-none"
                 >
                   I am at least <strong>{MIN_AGE}</strong> years old and I agree to the{' '}
                   <a
@@ -472,7 +472,7 @@ export default function SignupPage() {
 
               <Button
                 type="submit"
-                className="w-full h-10 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg mt-2 shadow-none flex items-center justify-center gap-2"
+                className="w-full h-control bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg mt-2 shadow-none flex items-center justify-center gap-2"
                 disabled={isLoading || !legalAccepted}
               >
                 {isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -480,11 +480,11 @@ export default function SignupPage() {
               </Button>
             </form>
 
-            <div className="pt-4 border-t border-slate-100 text-center text-xs text-slate-500">
+            <div className="pt-4 border-t border-border text-center text-xs text-muted-foreground">
               Already have an account?{" "}
               <Link
                 href="/login"
-                className="text-slate-900 font-medium hover:underline transition-colors"
+                className="text-foreground font-medium hover:underline transition-colors"
               >
                 Sign In
               </Link>
@@ -496,68 +496,68 @@ export default function SignupPage() {
         {step === 2 && (
           <>
             <div className="space-y-1 text-center sm:text-left">
-              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
                 Create Organization
               </h1>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-muted-foreground">
                 Set up your primary organization to activate management tools and domain services.
               </p>
             </div>
 
             <form onSubmit={handleOrgCreation} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="org-name" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="org-name" className="text-xs font-medium text-foreground">
                   Organization Name <span className="text-red-500">*</span>
                 </Label>
                 <Input
                   id="org-name"
                   placeholder="Example Company"
                   required
-                  className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg"
+                  className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg"
                   value={orgFormData.name}
                   onChange={(e) => setOrgFormData({ ...orgFormData, name: e.target.value })}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="org-domain" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="org-domain" className="text-xs font-medium text-foreground">
                   Primary Domain <span className="text-red-500">*</span>
                 </Label>
                 <Input
                   id="org-domain"
                   placeholder="example.com"
                   required
-                  className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg font-mono"
+                  className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg font-mono"
                   value={orgFormData.domain}
                   onChange={(e) => setOrgFormData({ ...orgFormData, domain: e.target.value })}
                 />
-                <p className="text-[11px] text-amber-700 font-medium">
+                <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
                   This domain name cannot be changed later after registration.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="org-phone" className="text-xs font-medium text-slate-700">
+                  <Label htmlFor="org-phone" className="text-xs font-medium text-foreground">
                     Phone (Optional)
                   </Label>
                   <Input
                     id="org-phone"
                     placeholder="+1 555 0100"
-                    className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg"
+                    className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg"
                     value={orgFormData.phone}
                     onChange={(e) => setOrgFormData({ ...orgFormData, phone: e.target.value })}
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label htmlFor="org-address" className="text-xs font-medium text-slate-700">
+                  <Label htmlFor="org-address" className="text-xs font-medium text-foreground">
                     City / Address (Optional)
                   </Label>
                   <Input
                     id="org-address"
                     placeholder="San Francisco, CA"
-                    className="h-10 text-sm border-slate-200 focus-visible:ring-primary/20 bg-white rounded-lg"
+                    className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg"
                     value={orgFormData.address}
                     onChange={(e) => setOrgFormData({ ...orgFormData, address: e.target.value })}
                   />
@@ -566,7 +566,7 @@ export default function SignupPage() {
 
               <Button
                 type="submit"
-                className="w-full h-10 bg-primary hover:bg-primary/90 text-white text-xs font-medium rounded-lg mt-2 shadow-none flex items-center justify-center gap-2"
+                className="w-full h-control bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg mt-2 shadow-none flex items-center justify-center gap-2"
                 disabled={isLoading}
               >
                 {isLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}

@@ -171,7 +171,7 @@ export function OrgSelector({
                       setOpen(false)
                     }}
                     className={cn(
-                      "group text-xs py-2 px-2.5 cursor-pointer transition-colors m-1 rounded-md flex items-center justify-between gap-2 [&:hover_svg]:!text-primary-foreground [&[data-selected='true']_svg]:!text-primary-foreground",
+                      "group text-xs py-2 px-2.5 cursor-pointer transition-colors m-1 rounded-md flex items-center justify-between gap-2",
                       isSelected
                         ? "bg-muted text-foreground data-[selected=true]:bg-muted font-semibold border border-border/80"
                         : "text-foreground hover:bg-background hover:text-foreground data-[selected=true]:bg-background data-[selected=true]:text-foreground"

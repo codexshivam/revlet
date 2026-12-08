@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Mail,
   ExternalLink,
+  LifeBuoy,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 
@@ -194,6 +195,28 @@ export function RecursiveSidebar({
             </Link>
           )
         })}
+
+        <Link
+          href="/support"
+          onClick={onNavigate}
+          aria-current={pathname.startsWith("/support") ? "page" : undefined}
+          className={cn(
+            "w-full flex items-center gap-2 px-2 rounded-lg text-xs transition-colors duration-150 group",
+            mobile ? "h-control-lg" : "h-control",
+            pathname.startsWith("/support")
+              ? "bg-card text-foreground font-semibold border border-border shadow-xs"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground font-medium"
+          )}
+        >
+          <LifeBuoy
+            aria-hidden="true"
+            className={cn(
+              "w-4 h-4 shrink-0 transition-all duration-150",
+              pathname.startsWith("/support") ? "text-foreground stroke-[2]" : "text-muted-foreground group-hover:text-foreground"
+            )}
+          />
+          <span className="truncate">Support</span>
+        </Link>
 
         <a
           href="https://mail.revlet.me"

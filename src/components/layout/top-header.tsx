@@ -38,39 +38,18 @@ export function TopHeader() {
           </SheetContent>
         </Sheet>
 
-        {/* Mobile brand mark */}
-        <Link
-          href="/account/home"
-          className="lg:hidden flex items-center gap-2 pr-1 sm:pr-2 shrink-0 hover:opacity-85 transition-opacity"
-        >
-          <img src="/brand/revlet-mark.svg" alt="Revlet Platform" className="w-6 h-6 shrink-0 dark:invert" />
-          <span className="hidden min-[380px]:inline font-bold text-[18px] tracking-tight text-foreground font-headline">
-            Revlet
-          </span>
-        </Link>
-
         <OrgSelector compact />
       </div>
 
-      {/* 2. Platform Actions */}
-      <div className="flex items-center gap-2 shrink-0">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={() => window.dispatchEvent(new CustomEvent("revlet:open-command-palette"))}
-          aria-label="Open quick navigation command palette"
-          className="md:hidden size-control text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg shrink-0"
-        >
-          <Search className="w-4 h-4" aria-hidden="true" />
-        </Button>
+      {/* 2. Platform Actions (Desktop only) */}
+      <div className="hidden md:flex items-center gap-2 shrink-0">
         <Button
           type="button"
           variant="outline"
           size="sm"
           onClick={() => window.dispatchEvent(new CustomEvent("revlet:open-command-palette"))}
           aria-label="Open quick navigation command palette"
-          className="group hidden md:inline-flex h-control-sm px-4 text-xs font-normal gap-2 text-muted-foreground border-border bg-muted/70 hover:bg-muted hover:text-foreground rounded-lg transition-all duration-150"
+          className="group inline-flex h-control-sm px-4 text-xs font-normal gap-2 text-muted-foreground border-border bg-muted/70 hover:bg-muted hover:text-foreground rounded-lg transition-all duration-150"
         >
           <Search className="size-4 text-muted-foreground group-hover:text-foreground transition-all duration-150" aria-hidden="true" />
           <span>Quick jump</span>
@@ -86,7 +65,7 @@ export function TopHeader() {
         >
           <Link href="/support" aria-label="Help & Support">
             <LifeBuoy className="size-4 text-muted-foreground group-hover:text-foreground transition-all duration-200" aria-hidden="true" />
-            <span className="hidden sm:inline">Support</span>
+            <span>Support</span>
           </Link>
         </Button>
       </div>

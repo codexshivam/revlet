@@ -12,11 +12,13 @@ const StepUpMfaDialog = dynamic(
   { ssr: false }
 )
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { Loader2, LogOut, Info, Download, Trash2, ExternalLink } from "lucide-react"
+import { Loader2, LogOut, Info, Download, Trash2, ExternalLink, Sun, Moon, Monitor, User, Shield, Palette, Lock, Users, Mail } from "lucide-react"
+import { useTheme, type Theme } from "@/components/theme/theme-provider"
 import { exportPersonalAccountData, deletePersonalAccount, syncAccountProfile } from "@/app/actions/account-privacy"
 import { useUser, useAuth, useFirestore } from "@/firebase"
 import { hasTelemetryConsent, setTelemetryConsent } from "@/firebase/telemetry"
@@ -42,7 +44,9 @@ import {
 
 export default function SettingsPage() {
   const router = useRouter()
-  const { user } = useUser()
+  const { user, loading } = useUser()
+  const { theme, setTheme } = useTheme()
+  const [activeSection, setActiveSection] = useState<"profile" | "security" | "appearance" | "privacy">("profile")
   const auth = useAuth()
   const db = useFirestore()
 
@@ -392,13 +396,175 @@ export default function SettingsPage() {
     }
   }
 
+  if (loading) {
+    return (
+      <DashboardShell>
+        <div className="max-w-5xl mx-auto space-y-6">
+          <Skeleton className="h-8 w-48" />
+          <div className="flex flex-col lg:flex-row gap-6">
+            <div className="hidden lg:flex flex-col gap-2 w-56 shrink-0">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <Skeleton key={i} className="h-10 w-full rounded-lg" />
+              ))}
+            </div>
+            <div className="flex-1 space-y-4">
+              {Array.from({ length: 2 }).map((_, i) => (
+                <Card key={i} className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
+                  <CardHeader className="p-6 pb-4 space-y-2">
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-3 w-56" />
+                  </CardHeader>
+                  <CardContent className="p-6 pt-0 space-y-3">
+                    <Skeleton className="h-10 w-full rounded-md" />
+                    <Skeleton className="h-9 w-28 rounded-md" />
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </div>
+        </div>
+      </DashboardShell>
+    )
+  }
+
+  const navItems = [
+    { id: "profile" as const, label: "Profile & Account", icon: User },
+    { id: "security" as const, label: "Security & MFA", icon: Shield },
+    { id: "appearance" as const, label: "Appearance", icon: Palette },
+    { id: "privacy" as const, label: "Data & Privacy", icon: Lock },
+  ]
+
   return (
     <DashboardShell>
-      <div className="max-w-3xl mx-auto space-y-6 animate-in fade-in duration-300">
+      <div className="max-w-5xl mx-auto space-y-6 animate-in fade-in duration-300">
         {/* Header */}
         <PageHeader title="Account Settings" />
 
+        {/* Mobile Pill Navigation */}
+        <div className="lg:hidden flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1" role="tablist" aria-label="Settings sections">
+          {navItems.map(({ id, label, icon: Icon }) => {
+            const active = activeSection === id
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveSection(id)}
+                className={`inline-flex items-center gap-2 px-3 h-10 rounded-lg text-xs font-medium whitespace-nowrap transition-colors shrink-0 ${
+                  active
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-card border border-border text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{label}</span>
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="flex flex-col lg:flex-row gap-6 items-start">
+          {/* Desktop Sticky Sidebar Navigation */}
+          <aside className="hidden lg:flex flex-col gap-1 w-56 shrink-0 sticky top-20">
+            {navItems.map(({ id, label, icon: Icon }) => {
+              const active = activeSection === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveSection(id)}
+                  className={`w-full flex items-center gap-2.5 px-3 h-10 rounded-lg text-xs font-medium transition-colors text-left ${
+                    active
+                      ? "bg-card text-foreground border border-border shadow-xs font-semibold"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              )
+            })}
+
+            <div className="pt-4 mt-4 border-t border-border space-y-1">
+              <div className="px-3 pb-1 text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
+                Workspace
+              </div>
+              <button
+                type="button"
+                onClick={() => router.push("/management/team")}
+                className="w-full flex items-center justify-between px-3 h-10 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Users className="h-4 w-4 shrink-0" />
+                  <span>Team Management</span>
+                </span>
+                <ExternalLink className="h-3 w-3 opacity-60" />
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push("/services/email")}
+                className="w-full flex items-center justify-between px-3 h-10 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Mail className="h-4 w-4 shrink-0" />
+                  <span>Email & DNS</span>
+                </span>
+                <ExternalLink className="h-3 w-3 opacity-60" />
+              </button>
+            </div>
+          </aside>
+
+          {/* Main Content Area */}
+          <div className="flex-1 min-w-0 w-full space-y-6">
+
+        {/* Appearance */}
+        {activeSection === "appearance" && (
+        <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
+          <CardHeader className="p-6 pb-4">
+            <CardTitle className="text-sm font-headline font-semibold text-foreground">
+              Appearance
+            </CardTitle>
+            <CardDescription className="text-xs text-muted-foreground">
+              Choose how Revlet looks on this device
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-6 pt-0">
+            <div className="grid grid-cols-3 gap-3 max-w-md" role="radiogroup" aria-label="Theme mode">
+              {(
+                [
+                  { value: "light", label: "Light", icon: Sun },
+                  { value: "dark", label: "Dark", icon: Moon },
+                  { value: "system", label: "System", icon: Monitor },
+                ] as const
+              ).map(({ value, label, icon: Icon }) => {
+                const isSelected = theme === value
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    onClick={() => setTheme(value as Theme)}
+                    className={`flex flex-col items-center justify-center gap-2 rounded-lg border p-3 text-xs font-medium transition-colors ${
+                      isSelected
+                        ? "border-primary bg-primary/10 text-foreground"
+                        : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </CardContent>
+        </Card>
+        )}
+
         {/* 1. Profile Details */}
+        {activeSection === "profile" && (
+        <>
         <Card className="bg-white border border-slate-200/80 shadow-none rounded-xl overflow-hidden">
           <CardHeader className="p-6 pb-4">
             <CardTitle className="text-sm font-headline font-semibold text-slate-900">
@@ -527,6 +693,10 @@ export default function SettingsPage() {
         </Card>
 
         {/* 3. Password and Security */}
+        </>
+        )}
+        {activeSection === "security" && (
+        <>
         <Card className="bg-white border border-slate-200/80 shadow-none rounded-xl overflow-hidden">
           <CardHeader className="p-6 pb-4">
             <CardTitle className="text-sm font-headline font-semibold text-slate-900">
@@ -605,8 +775,12 @@ export default function SettingsPage() {
 
         {/* 4. Active Session */}
         <MfaEnrollmentCard />
+        </>
+        )}
 
         {/* 5. Data & Privacy (Personal Export & Erasure) */}
+        {activeSection === "privacy" && (
+        <>
         <Card id="privacy" className="rounded-xl border border-slate-200/80 shadow-none bg-white">
           <CardHeader className="pb-3">
             <CardTitle className="text-sm font-headline font-semibold text-slate-900">
@@ -705,8 +879,11 @@ export default function SettingsPage() {
             </div>
           </CardContent>
         </Card>
+        </>
+        )}
 
-        <div className="rounded-xl border border-slate-200/80 bg-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        {activeSection === "profile" && (
+        <div className="rounded-xl border border-border bg-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <h3 className="text-sm font-headline font-semibold text-slate-900">
               Active Session
@@ -725,6 +902,9 @@ export default function SettingsPage() {
             <LogOut className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.5} />
             <span>Sign Out</span>
           </Button>
+        </div>
+        )}
+          </div>
         </div>
       </div>
 

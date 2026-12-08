@@ -392,7 +392,7 @@ function DashboardShellInner({
                 href={item.href}
                 aria-current={item.active ? "page" : undefined}
                 className={cn(
-                  "min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors",
+                  "min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors",
                   item.active ? "text-slate-950 font-semibold" : "text-slate-500 hover:text-slate-900"
                 )}
               >

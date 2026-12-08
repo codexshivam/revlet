@@ -19,6 +19,7 @@ import {
 } from '@/lib/seo';
 import { TelemetryConsentInitializer } from '@/components/privacy/telemetry-consent-initializer';
 import { ThemeProvider } from '@/components/theme/theme-provider';
+import { NetworkStatusGate } from '@/components/layout/network-status-gate';
 import { themeBootstrapScript } from '@/components/theme/theme-preference';
 
 const inter = Inter({
@@ -284,6 +285,7 @@ export default async function RootLayout({
         <PointerEventsGuard />
         <RouteVitalsMonitor />
         <ThemeProvider>
+          <NetworkStatusGate />
           <FirebaseClientProvider>
             <PersistentWorkspaceFrame>{children}</PersistentWorkspaceFrame>
             <Toaster />

@@ -104,7 +104,7 @@ export function RecursiveSidebar({
             aria-current={isActive ? "page" : undefined}
             className={cn(
               "w-full flex items-center justify-between px-2.5 rounded-lg text-xs transition-all duration-150 active:scale-[0.98] group",
-              mobile ? "h-11" : "h-[34px]",
+              mobile ? "h-12" : "h-10",
               isActive
                 ? "bg-white text-slate-950 font-semibold border border-slate-200 shadow-xs"
                 : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium"
@@ -157,7 +157,7 @@ export function RecursiveSidebar({
 
         {/* Services */}
         <div>
-          <div className="px-2.5 pb-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+          <div className="px-2.5 pb-2 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
             Services
           </div>
           {renderNavList(serviceItems)}
@@ -165,7 +165,7 @@ export function RecursiveSidebar({
       </nav>
 
       {/* Bottom Pinned Items */}
-      <div className="p-3 border-t border-slate-200 space-y-1 bg-slate-50 shrink-0 mt-auto">
+      <div className="p-4 border-t border-slate-200 space-y-1 bg-slate-50 shrink-0 mt-auto">
         {bottomNavItems.map((item, idx) => {
           const isActive = isItemActive(item)
 
@@ -177,7 +177,7 @@ export function RecursiveSidebar({
               aria-current={isActive ? "page" : undefined}
               className={cn(
                 "w-full flex items-center gap-2.5 px-2.5 rounded-lg text-xs transition-all duration-150 active:scale-[0.98] group",
-                mobile ? "h-11" : "h-[34px]",
+                mobile ? "h-12" : "h-10",
                 isActive
                   ? "bg-white text-slate-950 font-semibold border border-slate-200 shadow-xs"
                   : "text-slate-700 hover:bg-slate-100 hover:text-slate-950 font-medium"
@@ -202,7 +202,7 @@ export function RecursiveSidebar({
           onClick={onNavigate}
           className={cn(
             "w-full flex items-center justify-between px-2.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-950 transition-all duration-150 active:scale-[0.98] group",
-            mobile ? "h-11" : "h-[34px]"
+            mobile ? "h-12" : "h-10"
           )}
           title="Open RevletMail Webmail"
         >

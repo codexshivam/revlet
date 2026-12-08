@@ -18,6 +18,7 @@ import {
   PAGE_SEO,
 } from '@/lib/seo';
 import { TelemetryConsentInitializer } from '@/components/privacy/telemetry-consent-initializer';
+import { ThemeProvider } from '@/components/theme/theme-provider';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -36,7 +37,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: 'cover',
   themeColor: '#09090b',
-  colorScheme: 'light',
+  colorScheme: 'light dark',
 };
 
 const googleSiteVerification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
@@ -277,7 +278,7 @@ export default async function RootLayout({
   const cspNonce = headersList.get('x-csp-nonce') || undefined;
 
   return (
-    <html lang="en" className={`${inter.variable} ${spaceGrotesk.variable}`}>
+    <html lang="en" className={`${inter.variable} ${spaceGrotesk.variable}`} suppressHydrationWarning>
       <head>
         <JsonLd data={siteSchema} nonce={cspNonce} />
       </head>
@@ -285,11 +286,13 @@ export default async function RootLayout({
         <DevToolsGuard />
         <PointerEventsGuard />
         <RouteVitalsMonitor />
-        <FirebaseClientProvider>
-          <PersistentWorkspaceFrame>{children}</PersistentWorkspaceFrame>
-          <Toaster />
-          <TelemetryConsentInitializer />
-        </FirebaseClientProvider>
+        <ThemeProvider>
+          <FirebaseClientProvider>
+            <PersistentWorkspaceFrame>{children}</PersistentWorkspaceFrame>
+            <Toaster />
+            <TelemetryConsentInitializer />
+          </FirebaseClientProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

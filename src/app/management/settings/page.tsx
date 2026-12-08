@@ -565,38 +565,38 @@ export default function SettingsPage() {
         {/* 1. Profile Details */}
         {activeSection === "profile" && (
         <>
-        <Card className="bg-white border border-slate-200/80 shadow-none rounded-xl overflow-hidden">
+        <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
           <CardHeader className="p-6 pb-4">
-            <CardTitle className="text-sm font-headline font-semibold text-slate-900">
+            <CardTitle className="text-sm font-headline font-semibold text-foreground">
               Profile Details
             </CardTitle>
-            <CardDescription className="text-xs text-slate-500">
+            <CardDescription className="text-xs text-muted-foreground">
               Display name shown across your organizations and administrative activities
             </CardDescription>
           </CardHeader>
           <CardContent className="p-6 pt-0 space-y-4">
             <div className="space-y-1.5 max-w-md">
-              <Label htmlFor="display-name" className="text-xs font-medium text-slate-700">
+              <Label htmlFor="display-name" className="text-xs font-medium text-foreground">
                 Display Name
               </Label>
               <Input
                 id="display-name"
                 placeholder="Alex Morgan"
-                className="h-9 text-xs border-slate-200 rounded-lg"
+                className="h-9 text-xs border-border rounded-lg bg-background"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
 
             <div className="space-y-1.5 max-w-md">
-              <Label htmlFor="readonly-email" className="text-xs font-medium text-slate-700">
+              <Label htmlFor="readonly-email" className="text-xs font-medium text-foreground">
                 Current Account Email
               </Label>
               <Input
                 id="readonly-email"
                 value={user?.email || ""}
                 disabled
-                className="h-9 text-xs font-mono bg-slate-50 border-slate-200 rounded-lg text-slate-500 cursor-not-allowed"
+                className="h-9 text-xs font-mono bg-muted border-border rounded-lg text-muted-foreground cursor-not-allowed"
               />
             </div>
 
@@ -604,7 +604,7 @@ export default function SettingsPage() {
               <Button
                 onClick={handleUpdateName}
                 disabled={isUpdatingName || !name.trim()}
-                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium text-xs h-9 px-4 rounded-lg transition-colors"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-9 px-4 rounded-lg transition-colors"
               >
                 {isUpdatingName && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" strokeWidth={1.5} />
@@ -616,61 +616,61 @@ export default function SettingsPage() {
         </Card>
 
         {/* 2. Administrative Email Change */}
-        <Card className="bg-white border border-slate-200/80 shadow-none rounded-xl overflow-hidden">
+        <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
           <CardHeader className="p-6 pb-4">
-            <CardTitle className="text-sm font-headline font-semibold text-slate-900">
+            <CardTitle className="text-sm font-headline font-semibold text-foreground">
               Administrative Email
             </CardTitle>
-            <CardDescription className="text-xs text-slate-500">
+            <CardDescription className="text-xs text-muted-foreground">
               Update your primary login address. A verification link will be sent to confirm ownership
             </CardDescription>
           </CardHeader>
           <CardContent className="p-6 pt-0 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label htmlFor="new-email" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="new-email" className="text-xs font-medium text-foreground">
                   New Email Address
                 </Label>
                 <Input
                   id="new-email"
                   type="email"
                   placeholder="admin@example.com"
-                  className="h-9 text-xs border-slate-200 rounded-lg"
+                  className="h-9 text-xs border-border rounded-lg bg-background"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="verify-pass" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="verify-pass" className="text-xs font-medium text-foreground">
                   Current Password
                 </Label>
                 <Input
                   id="verify-pass"
                   type="password"
                   placeholder="••••••••"
-                  className="h-9 text-xs border-slate-200 rounded-lg"
+                  className="h-9 text-xs border-border rounded-lg bg-background"
                   value={emailConfirmPass}
                   onChange={(e) => setEmailConfirmPass(e.target.value)}
                 />
               </div>
             </div>
 
-            <div className="flex items-start gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200/80 text-xs text-slate-600">
-              <Info className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" strokeWidth={1.5} />
+            <div className="flex items-start gap-2 p-3 bg-muted/50 rounded-lg border border-border text-xs text-muted-foreground">
+              <Info className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" strokeWidth={1.5} />
               <p className="leading-relaxed">
                 A confirmation link will be delivered to the new address. Your account email remains unchanged until verified.
               </p>
             </div>
 
             {pendingEmailChange && (
-              <div className="flex items-center justify-between gap-2 p-3 bg-amber-50/80 rounded-lg border border-amber-200 text-xs text-amber-950">
+              <div className="flex items-center justify-between gap-2 p-3 bg-yellow-100 dark:bg-yellow-900/30 rounded-lg border border-yellow-200 dark:border-yellow-800 text-xs text-yellow-900 dark:text-yellow-100">
                 <span>
                   Pending verification for <span className="font-mono font-medium">{pendingEmailChange}</span>.
                 </span>
                 <button
                   type="button"
                   onClick={() => setPendingEmailChange(null)}
-                  className="text-amber-800 hover:underline font-medium shrink-0"
+                  className="text-yellow-800 dark:text-yellow-200 hover:underline font-medium shrink-0"
                 >
                   Dismiss
                 </button>
@@ -681,7 +681,7 @@ export default function SettingsPage() {
               <Button
                 onClick={() => void handleUpdateEmail()}
                 disabled={isUpdatingEmail || !newEmail.trim() || !emailConfirmPass}
-                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium text-xs h-9 px-4 rounded-lg transition-colors"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-9 px-4 rounded-lg transition-colors"
               >
                 {isUpdatingEmail && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" strokeWidth={1.5} />
@@ -697,18 +697,18 @@ export default function SettingsPage() {
         )}
         {activeSection === "security" && (
         <>
-        <Card className="bg-white border border-slate-200/80 shadow-none rounded-xl overflow-hidden">
+        <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
           <CardHeader className="p-6 pb-4">
-            <CardTitle className="text-sm font-headline font-semibold text-slate-900">
+            <CardTitle className="text-sm font-headline font-semibold text-foreground">
               Password and Security
             </CardTitle>
-            <CardDescription className="text-xs text-slate-500">
+            <CardDescription className="text-xs text-muted-foreground">
               Protect your administrative account with a strong password of at least 12 characters
             </CardDescription>
           </CardHeader>
           <CardContent className="p-6 pt-0 space-y-4">
             <div className="space-y-1.5 max-w-sm">
-              <Label htmlFor="old-pass" className="text-xs font-medium text-slate-700">
+              <Label htmlFor="old-pass" className="text-xs font-medium text-foreground">
                 Current Password
               </Label>
               <Input
@@ -716,7 +716,7 @@ export default function SettingsPage() {
                 type="password"
                 autoComplete="current-password"
                 placeholder="••••••••••••"
-                className="h-9 text-base sm:text-xs border-slate-200 rounded-lg"
+                className="h-9 text-base sm:text-xs border-border rounded-lg bg-background"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
               />
@@ -724,7 +724,7 @@ export default function SettingsPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label htmlFor="new-pass" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="new-pass" className="text-xs font-medium text-foreground">
                   New Password
                 </Label>
                 <Input
@@ -732,13 +732,13 @@ export default function SettingsPage() {
                   type="password"
                   autoComplete="new-password"
                   placeholder="Minimum 12 characters"
-                  className="h-9 text-base sm:text-xs border-slate-200 rounded-lg"
+                  className="h-9 text-base sm:text-xs border-border rounded-lg bg-background"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="confirm-pass" className="text-xs font-medium text-slate-700">
+                <Label htmlFor="confirm-pass" className="text-xs font-medium text-foreground">
                   Confirm New Password
                 </Label>
                 <Input
@@ -746,7 +746,7 @@ export default function SettingsPage() {
                   type="password"
                   autoComplete="new-password"
                   placeholder="Re-enter password"
-                  className="h-9 text-base sm:text-xs border-slate-200 rounded-lg"
+                  className="h-9 text-base sm:text-xs border-border rounded-lg bg-background"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                 />
@@ -762,7 +762,7 @@ export default function SettingsPage() {
                   newPassword.length < 12 ||
                   newPassword !== confirmPassword
                 }
-                className="bg-primary hover:bg-primary/95 !text-white text-white font-medium text-xs h-9 px-4 rounded-lg transition-colors"
+                className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-9 px-4 rounded-lg transition-colors"
               >
                 {isUpdatingPassword && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" strokeWidth={1.5} />
@@ -781,13 +781,13 @@ export default function SettingsPage() {
         {/* 5. Data & Privacy (Personal Export & Erasure) */}
         {activeSection === "privacy" && (
         <>
-        <Card id="privacy" className="rounded-xl border border-slate-200/80 shadow-none bg-white">
+        <Card id="privacy" className="rounded-xl border border-border shadow-none bg-card">
           <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-headline font-semibold text-slate-900">
+            <CardTitle className="text-sm font-headline font-semibold text-foreground">
               Data &amp; Privacy
             </CardTitle>
-            <CardDescription className="text-xs text-slate-500">
-              Download a machine-readable copy of your personal account data or permanently erase your account. Delete any organizations you own from Account Home first. Read our <a href="https://revlet.me/privacy/" target="_blank" rel="noopener noreferrer" className="underline hover:text-slate-900">Privacy Policy</a>, <a href="https://revlet.me/terms/" target="_blank" rel="noopener noreferrer" className="underline hover:text-slate-900">Terms</a> and <a href="https://revlet.me/cookies/" target="_blank" rel="noopener noreferrer" className="underline hover:text-slate-900">Cookie Policy</a>, or write to <a href="mailto:revlet@shivm.co" className="underline hover:text-slate-900">revlet@shivm.co</a> for other data requests.
+            <CardDescription className="text-xs text-muted-foreground">
+              Download a machine-readable copy of your personal account data or permanently erase your account. Delete any organizations you own from Account Home first. Read our <a href="https://revlet.me/privacy/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Privacy Policy</a>, <a href="https://revlet.me/terms/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Terms</a> and <a href="https://revlet.me/cookies/" target="_blank" rel="noopener noreferrer" className="underline hover:text-primary">Cookie Policy</a>, or write to <a href="mailto:revlet@shivm.co" className="underline hover:text-primary">revlet@shivm.co</a> for other data requests.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -795,7 +795,7 @@ export default function SettingsPage() {
               variant="outline"
               onClick={() => void handleExportAccountData()}
               disabled={isExportingData}
-              className="h-9 text-xs font-medium rounded-lg border-slate-200"
+              className="h-9 text-xs font-medium rounded-lg border-border"
             >
               {isExportingData ? (
                 <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -810,7 +810,7 @@ export default function SettingsPage() {
                 setDeleteConfirmEmail("")
                 setIsDeleteAccountOpen(true)
               }}
-              className="h-9 text-xs font-medium rounded-lg border-rose-200 text-destructive hover:bg-rose-50 hover:text-destructive"
+              className="h-9 text-xs font-medium rounded-lg border-rose-200 dark:border-rose-800 text-destructive hover:bg-rose-50 dark:hover:bg-rose-900/30 hover:text-destructive"
             >
               <Trash2 className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.5} />
               Delete Personal Account
@@ -819,22 +819,22 @@ export default function SettingsPage() {
         </Card>
 
         {/* 6. Legal Policies & Telemetry */}
-        <Card className="rounded-xl border border-slate-200/80 shadow-none bg-white">
+        <Card className="rounded-xl border border-border shadow-none bg-card">
           <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-headline font-semibold text-slate-900">
+            <CardTitle className="text-sm font-headline font-semibold text-foreground">
               Legal Policies &amp; Telemetry
             </CardTitle>
-            <CardDescription className="text-xs text-slate-500">
+            <CardDescription className="text-xs text-muted-foreground">
               Review our platform policies or manage optional diagnostics and telemetry preferences.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-200/80 bg-slate-50/60 p-3.5">
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted/50 p-3.5">
               <div className="space-y-0.5">
-                <Label htmlFor="allow-telemetry-switch" className="text-xs font-semibold text-slate-900 cursor-pointer">
+                <Label htmlFor="allow-telemetry-switch" className="text-xs font-semibold text-foreground cursor-pointer">
                   Allow Telemetry Services
                 </Label>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-muted-foreground">
                   Help improve Revlet reliability with optional performance and crash diagnostics. Essential security storage always stays active.
                 </p>
               </div>
@@ -867,13 +867,13 @@ export default function SettingsPage() {
                   href={item.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-3 rounded-lg border border-slate-200/80 px-3.5 py-2.5 text-left transition-colors hover:bg-slate-50"
+                  className="flex items-center justify-between gap-3 rounded-lg border border-border px-3.5 py-2.5 text-left transition-colors hover:bg-muted"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900">{item.label}</p>
-                    <p className="text-[11px] text-slate-500 truncate">{item.detail}</p>
+                    <p className="text-xs font-semibold text-foreground">{item.label}</p>
+                    <p className="text-[11px] text-muted-foreground truncate">{item.detail}</p>
                   </div>
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 </a>
               ))}
             </div>
@@ -885,19 +885,19 @@ export default function SettingsPage() {
         {activeSection === "profile" && (
         <div className="rounded-xl border border-border bg-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <h3 className="text-sm font-headline font-semibold text-slate-900">
+            <h3 className="text-sm font-headline font-semibold text-foreground">
               Active Session
             </h3>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-muted-foreground">
               Currently signed in as{" "}
-              <span className="font-mono text-slate-700">{user?.email || "Administrator"}</span>
+              <span className="font-mono text-foreground">{user?.email || "Administrator"}</span>
             </p>
           </div>
           <Button
             variant="outline"
             onClick={() => setIsSignOutOpen(true)}
             disabled={isLoggingOut}
-            className="border-slate-200 text-destructive hover:bg-rose-50 hover:text-destructive text-xs font-medium h-9 px-4 rounded-lg transition-colors shrink-0"
+            className="border-border text-destructive hover:bg-destructive/10 hover:text-destructive text-xs font-medium h-9 px-4 rounded-lg transition-colors shrink-0"
           >
             <LogOut className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.5} />
             <span>Sign Out</span>
@@ -910,26 +910,26 @@ export default function SettingsPage() {
 
       {/* Confirmation Dialog for Sign Out */}
       <AlertDialog open={isSignOutOpen} onOpenChange={setIsSignOutOpen}>
-        <AlertDialogContent className="bg-white border border-slate-200 rounded-xl max-w-md">
+        <AlertDialogContent className="bg-card border border-border rounded-xl max-w-md">
           <AlertDialogHeader>
-            <AlertDialogTitle className="font-headline font-semibold text-base text-slate-900">
+            <AlertDialogTitle className="font-headline font-semibold text-base text-foreground">
               Sign Out
             </AlertDialogTitle>
-            <AlertDialogDescription className="text-xs text-slate-500 leading-relaxed">
+            <AlertDialogDescription className="text-xs text-muted-foreground leading-relaxed">
               Are you sure you want to sign out? You will need to sign back in to access your organizations and services.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-2 pt-2">
             <AlertDialogCancel
               disabled={isLoggingOut}
-              className="h-9 text-xs font-medium rounded-lg"
+              className="h-9 text-xs font-medium rounded-lg border-border"
             >
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
               onClick={handleLogout}
               disabled={isLoggingOut}
-              className="h-9 text-xs font-medium bg-destructive hover:bg-destructive/90 text-white rounded-lg"
+              className="h-9 text-xs font-medium bg-destructive hover:bg-destructive/90 text-destructive-foreground rounded-lg"
             >
               {isLoggingOut && (
                 <Loader2 className="w-4 h-4 mr-1.5 animate-spin" strokeWidth={1.5} />
@@ -959,32 +959,32 @@ export default function SettingsPage() {
       />
 
       <AlertDialog open={isDeleteAccountOpen} onOpenChange={setIsDeleteAccountOpen}>
-        <AlertDialogContent className="bg-white border border-slate-200 rounded-xl max-w-md">
+        <AlertDialogContent className="bg-card border border-border rounded-xl max-w-md">
           <AlertDialogHeader>
-            <AlertDialogTitle className="font-headline font-semibold text-base text-slate-900">
+            <AlertDialogTitle className="font-headline font-semibold text-base text-foreground">
               Delete Personal Account
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
-              <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
+              <div className="space-y-3 text-xs text-muted-foreground leading-relaxed">
                 <p>
                   This permanently erases your personal Revlet profile, MFA factors, and memberships in shared workspaces. If you still own any organization, delete it from Account Home first.
                 </p>
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-slate-700">
+                  <Label className="text-xs font-medium text-foreground">
                     Type <span className="font-mono">{user?.email}</span> to confirm:
                   </Label>
                   <Input
                     value={deleteConfirmEmail}
                     onChange={(e) => setDeleteConfirmEmail(e.target.value)}
                     placeholder={user?.email || "you@example.com"}
-                    className="h-9 text-xs"
+                    className="h-9 text-xs border-border bg-background"
                   />
                 </div>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="gap-2 pt-2">
-            <AlertDialogCancel disabled={isDeletingAccount} className="h-9 text-xs font-medium rounded-lg">
+            <AlertDialogCancel disabled={isDeletingAccount} className="h-9 text-xs font-medium rounded-lg border-border">
               Cancel
             </AlertDialogCancel>
             <Button

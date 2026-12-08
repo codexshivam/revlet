@@ -128,7 +128,7 @@ export function OrgSelector({
           disabled={loading}
           className={cn(
             "justify-between h-control font-medium border-border bg-card hover:bg-background hover:border-input hover:text-foreground transition-all shadow-sm rounded-lg text-foreground",
-            compact ? "w-auto min-w-0 max-w-[155px] sm:min-w-[180px] sm:max-w-[280px]" : "w-full max-w-[450px]"
+            compact ? "w-full min-w-0 flex-1 md:flex-none md:w-auto md:min-w-[180px] md:max-w-[280px]" : "w-full max-w-[450px]"
           )}
         >
           <div className="flex items-center gap-2 truncate">

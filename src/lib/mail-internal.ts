@@ -308,13 +308,27 @@ export async function syncStalwartUserPrincipal(params: {
   let existingAcc = params.expectedPrincipalId
     ? await findStalwartAccountById(params.expectedPrincipalId)
     : null;
+  const hasAliasMatch = (acc: any, targetLocal: string, targetDomId: string) => {
+    const aliasesObj = acc?.aliases;
+    if (!aliasesObj || typeof aliasesObj !== 'object') return false;
+    return Object.values(aliasesObj).some((al: any) => {
+      if (!al || typeof al !== 'object') return false;
+      return (
+        String(al.name || '').toLowerCase().trim() === targetLocal &&
+        String(al.domainId || '') === String(targetDomId)
+      );
+    });
+  };
   const matchesTarget = (acc: any) => {
     if (!acc) return false;
     if (String(acc.emailAddress || '').toLowerCase().trim() === cleanEmail) return true;
-    return (
+    if (
       String(acc.name || '').toLowerCase().trim() === localPart &&
       String(acc.domainId || '') === String(domainId)
-    );
+    ) {
+      return true;
+    }
+    return hasAliasMatch(acc, localPart, domainId);
   };
   if (existingAcc && !matchesTarget(existingAcc)) {
     existingAcc = null;
@@ -426,6 +440,39 @@ export async function syncStalwartUserPrincipal(params: {
     const createdId = setResp?.created?.usr0?.id;
     if (typeof createdId !== 'string' || !createdId) {
       const notCreated = setResp?.notCreated?.usr0;
+      // If creation hit primaryKeyViolation on email while aliases were included, retry without aliases
+      // in case one of the aliases is already bound to another principal/group.
+      if (
+        notCreated?.type === 'primaryKeyViolation' &&
+        Object.keys(aliasesMap).length > 0
+      ) {
+        const retryRes = await callStalwartJmap([
+          [
+            'x:Account/set',
+            {
+              accountId: 'b',
+              create: {
+                usr0: {
+                  '@type': 'User',
+                  name: localPart,
+                  domainId,
+                  description: params.displayName || localPart,
+                  aliases: {},
+                  roles: { '@type': 'User' },
+                  permissions: { '@type': 'Inherit' },
+                  credentials: {},
+                },
+              },
+            },
+            'createUsrNoAlias',
+          ],
+        ]);
+        const retryResp = retryRes.find((r) => r[0] === 'x:Account/set' && r[2] === 'createUsrNoAlias')?.[1];
+        const retryId = retryResp?.created?.usr0?.id;
+        if (typeof retryId === 'string' && retryId) {
+          return retryId;
+        }
+      }
       const errDesc = notCreated?.description || notCreated?.type || 'Provider rejected mailbox creation.';
       console.error('[Stalwart syncStalwartUserPrincipal] Create rejected:', {
         type: notCreated?.type,

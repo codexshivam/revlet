@@ -440,39 +440,6 @@ export async function syncStalwartUserPrincipal(params: {
     const createdId = setResp?.created?.usr0?.id;
     if (typeof createdId !== 'string' || !createdId) {
       const notCreated = setResp?.notCreated?.usr0;
-      // If creation hit primaryKeyViolation on email while aliases were included, retry without aliases
-      // in case one of the aliases is already bound to another principal/group.
-      if (
-        notCreated?.type === 'primaryKeyViolation' &&
-        Object.keys(aliasesMap).length > 0
-      ) {
-        const retryRes = await callStalwartJmap([
-          [
-            'x:Account/set',
-            {
-              accountId: 'b',
-              create: {
-                usr0: {
-                  '@type': 'User',
-                  name: localPart,
-                  domainId,
-                  description: params.displayName || localPart,
-                  aliases: {},
-                  roles: { '@type': 'User' },
-                  permissions: { '@type': 'Inherit' },
-                  credentials: {},
-                },
-              },
-            },
-            'createUsrNoAlias',
-          ],
-        ]);
-        const retryResp = retryRes.find((r) => r[0] === 'x:Account/set' && r[2] === 'createUsrNoAlias')?.[1];
-        const retryId = retryResp?.created?.usr0?.id;
-        if (typeof retryId === 'string' && retryId) {
-          return retryId;
-        }
-      }
       const errDesc = notCreated?.description || notCreated?.type || 'Provider rejected mailbox creation.';
       console.error('[Stalwart syncStalwartUserPrincipal] Create rejected:', {
         type: notCreated?.type,
@@ -482,9 +449,6 @@ export async function syncStalwartUserPrincipal(params: {
         expectedPrincipalId: params.expectedPrincipalId,
         allListCount: allList.length,
         aliasCount: Object.keys(aliasesMap).length,
-        sameNameAccounts: allList
-          .filter((a) => String(a.name || '').toLowerCase() === localPart)
-          .map((a) => ({ id: a.id, domainId: a.domainId })),
       });
       throw new Error(String(errDesc));
     }
@@ -492,6 +456,7 @@ export async function syncStalwartUserPrincipal(params: {
   }
 
   const updateFields: Record<string, unknown> = {
+    name: localPart,
     description: params.displayName || existingAcc.description || localPart,
     aliases: aliasesMap,
   };

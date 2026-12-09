@@ -429,7 +429,7 @@ export async function toggleMailUserSuspend(
     const updatedAt = new Date(nowMs).toISOString();
 
     const wasCatchAll = orgData.mailCatchAllUserId === userId;
-    await syncStalwartUserPrincipal({
+    const stalwartAccountId = await syncStalwartUserPrincipal({
       primaryEmail: userData.primaryEmail,
       displayName: userData.displayName || userData.firstName,
       orgUnitPath: userData.orgUnitPath || '/',
@@ -444,6 +444,7 @@ export async function toggleMailUserSuspend(
     lifecycleBatch.update(userRef, {
       status: nextStatus,
       updatedAt,
+      ...(stalwartAccountId && stalwartAccountId !== userData.stalwartAccountId ? { stalwartAccountId } : {}),
       ...(suspend ? { sessionRevokedAt: nowMs, sessionsRevokedAt: nowMs } : {}),
     });
     const deviceJob = enqueueDeviceSync(lifecycleBatch, orgId, [], userId);
@@ -615,7 +616,7 @@ export async function recoverMailUserAccount(idToken: string, orgId: string, use
       deletedAt: null,
       recoverableUntil: null,
       updatedAt,
-      ...(stalwartAccountId && !data.stalwartAccountId ? { stalwartAccountId } : {}),
+      ...(stalwartAccountId && stalwartAccountId !== data.stalwartAccountId ? { stalwartAccountId } : {}),
     });
     const deviceJob = enqueueDeviceSync(lifecycleBatch, orgId, [], userId);
     await lifecycleBatch.commit();

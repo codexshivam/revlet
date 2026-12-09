@@ -196,6 +196,7 @@ export function RecursiveSidebar({
           )
         })}
 
+        {mobile && (
         <Link
           href="/support"
           onClick={onNavigate}
@@ -217,6 +218,7 @@ export function RecursiveSidebar({
           />
           <span className="truncate">Support</span>
         </Link>
+        )}
 
         <a
           href="https://mail.revlet.me"

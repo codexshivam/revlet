@@ -1944,7 +1944,7 @@ export default function EmailServiceAdminPage() {
                       >
                         <Filter className="w-3.5 h-3.5" strokeWidth={1.5} />
                         <span className="hidden sm:inline">
-                          {selectedUserOu === "ALL" ? "Organizational Unit" : selectedUserOu === "/" ? "General" : selectedUserOu.slice(1)}
+                          {selectedUserOu === "ALL" ? "Organizational Unit" : selectedUserOu === "/" ? (selectedOrg?.name || "Organization") : selectedUserOu.slice(1)}
                         </span>
                       </Button>
                     </DropdownMenuTrigger>
@@ -1967,21 +1967,11 @@ export default function EmailServiceAdminPage() {
                             className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground"
                           >
                             <Check className={cn("w-3.5 h-3.5", selectedUserOu === ouPath ? "opacity-100" : "opacity-0")} />
-                            <span className="font-mono flex-1 truncate">{ouPath === "/" ? "General" : ouPath.slice(1)}</span>
+                            <span className="font-mono flex-1 truncate">{ouPath === "/" ? (selectedOrg?.name || "Organization") : ouPath.slice(1)}</span>
                             <span className="font-mono text-[11px] opacity-70">{count}</span>
                           </DropdownMenuItem>
                         )
                       })}
-                      {canManageMailService && <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onSelect={() => setIsOuModalOpen(true)}
-                        className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Manage Organizational Units</span>
-                      </DropdownMenuItem>
-                      </>}
                     </DropdownMenuContent>
                   </DropdownMenu>
 
@@ -1992,7 +1982,7 @@ export default function EmailServiceAdminPage() {
                       className="inline-flex items-center gap-1 text-[11px] font-mono bg-muted hover:bg-muted text-foreground px-2 py-1 rounded-md shrink-0"
                       title="Clear filter"
                     >
-                      <span>{selectedUserOu === "/" ? "General" : selectedUserOu.slice(1)}</span>
+                      <span>{selectedUserOu === "/" ? (selectedOrg?.name || "Organization") : selectedUserOu.slice(1)}</span>
                       <X className="w-3 h-3" />
                     </button>
                   )}
@@ -2265,7 +2255,7 @@ export default function EmailServiceAdminPage() {
 
                               <DropdownMenuItem
                                 onSelect={() => handleSuspendOrReactivateUser(u, true)}
-                                className="group gap-2 py-2 text-xs text-amber-700 dark:text-amber-300 focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground cursor-pointer rounded-md"
+                                className="group gap-2 py-2 text-xs text-amber-700 dark:text-amber-300 focus:bg-amber-500/15 focus:text-amber-700 dark:focus:text-amber-300 data-[highlighted]:bg-amber-500/15 data-[highlighted]:text-amber-700 dark:data-[highlighted]:text-amber-300 cursor-pointer rounded-md"
                               >
                                 <Ban className="w-4 h-4" strokeWidth={1.5} />
                                 <span>Suspend Account</span>
@@ -2429,7 +2419,7 @@ export default function EmailServiceAdminPage() {
                   <SelectContent>
                     <SelectItem value="ALL">All Organizational Units</SelectItem>
                     {allOuOptions.map((path) => (
-                      <SelectItem key={path} value={path}>{path === "/" ? "General" : path.slice(1)}</SelectItem>
+                      <SelectItem key={path} value={path}>{path === "/" ? (selectedOrg?.name || "Organization") : path.slice(1)}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -3635,7 +3625,7 @@ export default function EmailServiceAdminPage() {
                     <SelectContent className="bg-card border-border">
                       {allOuOptions.map((ouPath) => (
                         <SelectItem key={ouPath} value={ouPath} className="text-xs font-mono">
-                          {ouPath === "/" ? "General" : ouPath.slice(1)}
+                          {ouPath === "/" ? (selectedOrg?.name || "Organization") : ouPath.slice(1)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -4287,7 +4277,7 @@ export default function EmailServiceAdminPage() {
                     <SelectContent className="bg-card border-border">
                       {allOuOptions.map((ouPath) => (
                         <SelectItem key={ouPath} value={ouPath} className="text-xs font-mono">
-                          {ouPath === "/" ? "General" : ouPath.slice(1)}
+                          {ouPath === "/" ? (selectedOrg?.name || "Organization") : ouPath.slice(1)}
                         </SelectItem>
                       ))}
                     </SelectContent>

@@ -402,8 +402,15 @@ export async function syncStalwartUserPrincipal(params: {
   const updateFields: Record<string, unknown> = {
     description: params.displayName || existingAcc.description || localPart,
     aliases: aliasesMap,
-    enable: !params.disabled,
   };
+  if (params.disabled === true) {
+    updateFields.permissions = {
+      '@type': 'Merge',
+      disabledPermissions: ['authenticate', 'authenticate-oauth'],
+    };
+  } else if (params.disabled === false) {
+    updateFields.permissions = { '@type': 'Inherit' };
+  }
   const updRes = await callStalwartJmap([
     [
       'x:Account/set',

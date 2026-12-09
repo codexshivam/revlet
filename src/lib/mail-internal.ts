@@ -308,15 +308,26 @@ export async function syncStalwartUserPrincipal(params: {
   let existingAcc = params.expectedPrincipalId
     ? await findStalwartAccountById(params.expectedPrincipalId)
     : null;
-  if (
-    existingAcc &&
-    existingAcc.emailAddress &&
-    String(existingAcc.emailAddress).toLowerCase().trim() !== cleanEmail
-  ) {
+  const matchesTarget = (acc: any) => {
+    if (!acc) return false;
+    if (String(acc.emailAddress || '').toLowerCase().trim() === cleanEmail) return true;
+    return (
+      String(acc.name || '').toLowerCase().trim() === localPart &&
+      String(acc.domainId || '') === String(domainId)
+    );
+  };
+  if (existingAcc && !matchesTarget(existingAcc)) {
     existingAcc = null;
   }
   if (!existingAcc) {
     existingAcc = await findStalwartAccountByEmail(cleanEmail);
+  }
+  if (!existingAcc) {
+    const allRes = await callStalwartJmap([
+      ['x:Account/get', { accountId: 'b', ids: null, properties: ['id', 'emailAddress', 'name', 'domainId', 'aliases', 'description'] }, 'accByDomain'],
+    ]);
+    const allList: any[] = allRes.find((r) => r[0] === 'x:Account/get' && r[2] === 'accByDomain')?.[1]?.list || [];
+    existingAcc = allList.find(matchesTarget) || null;
   }
 
   if (params.requireExisting && !existingAcc) throw new Error('Existing mailbox could not be verified.');
@@ -400,7 +411,13 @@ export async function syncStalwartUserPrincipal(params: {
     const setResp = createRes.find((r) => r[0] === 'x:Account/set' && r[2] === 'createUsr')?.[1];
     const createdId = setResp?.created?.usr0?.id;
     if (typeof createdId !== 'string' || !createdId) {
-      const errDesc = setResp?.notCreated?.usr0?.description || setResp?.notCreated?.usr0?.type || 'Provider rejected mailbox creation.';
+      const notCreated = setResp?.notCreated?.usr0;
+      const errDesc = notCreated?.description || notCreated?.type || 'Provider rejected mailbox creation.';
+      console.error('[Stalwart syncStalwartUserPrincipal] Create rejected:', {
+        type: notCreated?.type,
+        description: notCreated?.description,
+        properties: notCreated?.properties,
+      });
       throw new Error(String(errDesc));
     }
     return createdId;
@@ -437,10 +454,17 @@ export async function syncStalwartUserPrincipal(params: {
   ]);
   const updResp = updRes.find((r) => r[0] === 'x:Account/set' && r[2] === 'updUsr')?.[1];
   if (!Object.prototype.hasOwnProperty.call(updResp?.updated || {}, existingAcc.id)) {
+    const notUpdated = updResp?.notUpdated?.[existingAcc.id];
     const errDesc =
-      updResp?.notUpdated?.[existingAcc.id]?.description ||
-      updResp?.notUpdated?.[existingAcc.id]?.type ||
+      notUpdated?.description ||
+      notUpdated?.type ||
       'Provider rejected mailbox update.';
+    console.error('[Stalwart syncStalwartUserPrincipal] Update rejected:', {
+      id: existingAcc.id,
+      type: notUpdated?.type,
+      description: notUpdated?.description,
+      properties: notUpdated?.properties,
+    });
     throw new Error(String(errDesc));
   }
   return typeof existingAcc.id === 'string' && existingAcc.id ? existingAcc.id : null;

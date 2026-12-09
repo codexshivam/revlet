@@ -606,7 +606,6 @@ export async function recoverMailUserAccount(idToken: string, orgId: string, use
       isCatchAllTarget: false,
       disabled: false,
       expectedPrincipalId: data.stalwartAccountId || null,
-      requireExisting: true,
     });
 
     const updatedAt = new Date().toISOString();

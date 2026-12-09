@@ -308,6 +308,13 @@ export async function syncStalwartUserPrincipal(params: {
   let existingAcc = params.expectedPrincipalId
     ? await findStalwartAccountById(params.expectedPrincipalId)
     : null;
+  if (
+    existingAcc &&
+    existingAcc.emailAddress &&
+    String(existingAcc.emailAddress).toLowerCase().trim() !== cleanEmail
+  ) {
+    existingAcc = null;
+  }
   if (!existingAcc) {
     existingAcc = await findStalwartAccountByEmail(cleanEmail);
   }

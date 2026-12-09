@@ -323,10 +323,24 @@ export async function syncStalwartUserPrincipal(params: {
     existingAcc = await findStalwartAccountByEmail(cleanEmail);
   }
   if (!existingAcc) {
+    const qByName = await callStalwartJmap([
+      ['x:Account/query', { accountId: 'b', filter: { name: localPart, domainId }, limit: 10 }, 'accByNameQ'],
+    ]).catch(() => []);
+    const qIds: string[] = qByName.find((r) => r[0] === 'x:Account/query' && r[2] === 'accByNameQ')?.[1]?.ids || [];
+    if (qIds.length > 0) {
+      const qGet = await callStalwartJmap([
+        ['x:Account/get', { accountId: 'b', ids: qIds }, 'accByNameG'],
+      ]);
+      const qList: any[] = qGet.find((r) => r[0] === 'x:Account/get' && r[2] === 'accByNameG')?.[1]?.list || [];
+      existingAcc = qList.find(matchesTarget) || qList[0] || null;
+    }
+  }
+  let allList: any[] = [];
+  if (!existingAcc) {
     const allRes = await callStalwartJmap([
       ['x:Account/get', { accountId: 'b', ids: null, properties: ['id', 'emailAddress', 'name', 'domainId', 'aliases', 'description'] }, 'accByDomain'],
     ]);
-    const allList: any[] = allRes.find((r) => r[0] === 'x:Account/get' && r[2] === 'accByDomain')?.[1]?.list || [];
+    allList = allRes.find((r) => r[0] === 'x:Account/get' && r[2] === 'accByDomain')?.[1]?.list || [];
     existingAcc = allList.find(matchesTarget) || null;
   }
 
@@ -417,6 +431,13 @@ export async function syncStalwartUserPrincipal(params: {
         type: notCreated?.type,
         description: notCreated?.description,
         properties: notCreated?.properties,
+        domainId,
+        expectedPrincipalId: params.expectedPrincipalId,
+        allListCount: allList.length,
+        aliasCount: Object.keys(aliasesMap).length,
+        sameNameAccounts: allList
+          .filter((a) => String(a.name || '').toLowerCase() === localPart)
+          .map((a) => ({ id: a.id, domainId: a.domainId })),
       });
       throw new Error(String(errDesc));
     }

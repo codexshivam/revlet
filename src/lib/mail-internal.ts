@@ -406,7 +406,12 @@ export async function syncStalwartUserPrincipal(params: {
   if (params.disabled === true) {
     updateFields.permissions = {
       '@type': 'Merge',
-      disabledPermissions: ['authenticate', 'authenticate-oauth'],
+      enabledPermissions: {},
+      disabledPermissions: {
+        authenticate: true,
+        emailReceive: true,
+        emailSend: true,
+      },
     };
   } else if (params.disabled === false) {
     updateFields.permissions = { '@type': 'Inherit' };

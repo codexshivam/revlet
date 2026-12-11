@@ -9,6 +9,7 @@ export interface PrivateMfaState {
   totpSecretEncrypted?: EncryptedPayload | null;
   totpPendingSecret?: string | null;
   totpPendingSecretEncrypted?: EncryptedPayload | null;
+  totpEnrollment?: { authTime: number; expiresAt: number; version: number; stepUpVerified: boolean };
   secondaryEmail?: string;
   pendingSecondaryEmail?: string;
   secondaryEmailVerified?: boolean;

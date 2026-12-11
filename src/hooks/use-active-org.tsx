@@ -23,21 +23,6 @@ export interface Organization {
   memberEmails?: string[]
   memberPermissions?: Record<string, string[]>
   status?: string
-  dnsRequested?: boolean
-  dnsMode?: 'byot' | 'managed'
-  cloudflareZoneId?: string
-  cloudflareZoneName?: string
-  cloudflareTokenMasked?: string
-  cloudflareTokenAudit?: {
-    masked?: string
-    zoneId?: string
-    verifiedAt?: string
-    expiresOn?: string | null
-    connectedBy?: string
-  }
-  cloudflareTokenVerifiedAt?: string
-  cloudflareTokenExpiresOn?: string | null
-  cloudflareTokenScopedZone?: string
   emailServiceActive?: boolean
   mailServiceActive?: boolean
   mailMonthlyLimit?: number

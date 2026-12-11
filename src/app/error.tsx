@@ -32,10 +32,10 @@ export default function ErrorBoundary({
 
         <div className="space-y-2">
           <h2 className="text-xl font-headline font-bold text-foreground tracking-tight">
-            Unexpected System Exception
+            This page could not load
           </h2>
           <p className="text-xs text-muted-foreground leading-relaxed font-medium">
-            An unhandled runtime error occurred while processing this view. You can reload this component or return to the main dashboard.
+            Check your connection and try again, or return to the console.
           </p>
           {error.digest && (
             <p className="text-[10px] font-mono text-muted-foreground bg-background py-1 px-2 rounded border border-border inline-block">

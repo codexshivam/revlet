@@ -1,3 +1,5 @@
+import { emailSlugToTab } from "@/lib/org-routes";
+import { mailAdminPath, mailAdminSection } from "@/lib/admin-routes";
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
@@ -61,6 +63,7 @@ function buildCsp(nonce: string, isProd: boolean): string {
 
   const cspDirectives = [
     "default-src 'self'",
+    "worker-src 'self'",
     `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",
@@ -78,8 +81,28 @@ function buildCsp(nonce: string, isProd: boolean): string {
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const legacyRoutes: Record<string, string> = {
+    "/account/home": "/home",
+    "/services/dns": "/domains",
+    "/management/team": "/invite",
+    "/management/settings": "/settings",
+  };
+  const legacyDestination = pathname === "/services/email"
+    ? mailAdminPath(emailSlugToTab(request.nextUrl.searchParams.get("tab")))
+    : Object.hasOwn(legacyRoutes, pathname) ? legacyRoutes[pathname] : undefined;
+  if (legacyDestination && (request.method === "GET" || request.method === "HEAD")) {
+    const [destination, query] = legacyDestination.split("?");
+    const url = request.nextUrl.clone();
+    url.pathname = destination;
+    if (pathname === "/services/email") url.searchParams.delete("tab");
+    new URLSearchParams(query).forEach((value, name) => url.searchParams.set(name, value));
+    return NextResponse.redirect(url, { status: 307, headers: {
+      "Cache-Control": "private, no-store",
+      "X-Robots-Tag": "noindex, nofollow",
+    } });
+  }
   const isStatic = STATIC_PATH_RE.test(pathname);
-  const isHtml = !isStatic && !pathname.startsWith('/api/');
+  const isHtml = !isStatic && pathname !== '/offline.html' && !pathname.startsWith('/api/');
   const isProd = process.env.NODE_ENV === 'production';
 
   // 1. Prevent Directory Traversal attempts (case-insensitive encoded variants)
@@ -120,6 +143,8 @@ export function middleware(request: NextRequest) {
 
   // Cache / robot headers for private paths
   const isPrivatePath =
+    Boolean(mailAdminSection(pathname)) ||
+    pathname === "/home" || pathname === "/settings" ||
     pathname.startsWith('/orgs') ||
     pathname.startsWith('/account') ||
     pathname.startsWith('/services') ||

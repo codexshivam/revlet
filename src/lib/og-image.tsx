@@ -9,7 +9,7 @@ interface OgImageOptions {
   subline: string;
 }
 
-const PILLARS = ['Business Email', 'DNS Management', 'Team Access'];
+const PILLARS = ['Business Email', 'Verified Domains', 'Team Access'];
 
 /**
  * Shared social preview card (Open Graph + X/Twitter) in Revlet's blue/black brand style.

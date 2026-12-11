@@ -19,6 +19,7 @@ import {
 import { toast } from "@/hooks/use-toast"
 import { useState, useEffect, useRef } from "react"
 import { useAuth, useUser } from "@/firebase"
+import { guardOfflineAction } from "@/lib/network-status"
 import { signInWithEmailAndPassword } from "firebase/auth"
 import { AuthFrame } from "@/components/layout/auth-frame"
 import { TurnstileWidget } from "@/components/security/turnstile-widget"
@@ -52,12 +53,12 @@ function bufToB64u(buf: ArrayBuffer): string {
 export default function LoginPage() {
   const router = useRouter()
   const getSafeNextPath = () => {
-    if (typeof window === "undefined") return "/account/home"
+    if (typeof window === "undefined") return "/home"
     const raw = new URLSearchParams(window.location.search).get("next")
-    if (!raw) return "/account/home"
+    if (!raw) return "/home"
     const trimmed = raw.trim()
     if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\") || trimmed.startsWith("/login")) {
-      return "/account/home"
+      return "/home"
     }
     return trimmed
   }
@@ -138,7 +139,6 @@ export default function LoginPage() {
           setMfaMethod(totpOn ? "totp" : pkCount > 0 ? "passkey" : "secondary_email")
           setMfaStep("verify")
         } else {
-          setMfaStep("enroll")
           // Pre-generate Authenticator QR code for required enrollment
           const setupRes = await fetch("/api/auth/mfa", {
             method: "POST",
@@ -146,14 +146,16 @@ export default function LoginPage() {
             body: JSON.stringify({ action: "totp_setup" }),
           })
           const setupData = await setupRes.json().catch(() => ({}))
-          if (setupData?.ok && setupData.secret) {
-            setEnrollSecret(setupData.secret)
-            if (setupData.otpauthUri) {
-              QRCode.toDataURL(setupData.otpauthUri, { width: 176, margin: 1 })
-                .then(setEnrollQr)
-                .catch(() => {})
-            }
+          if (!setupRes.ok || !setupData?.ok || typeof setupData.secret !== "string") {
+            setMfaGateError("Could not start authenticator setup. Retry verification.")
+            return
           }
+          setEnrollSecret(setupData.secret)
+          setEnrollQr(null)
+          if (typeof setupData.otpauthUri === "string") {
+            setEnrollQr(await QRCode.toDataURL(setupData.otpauthUri, { width: 176, margin: 1 }).catch(() => null))
+          }
+          setMfaStep("enroll")
         }
         return
       }
@@ -229,6 +231,7 @@ export default function LoginPage() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (loginInFlightRef.current || guardOfflineAction("sign in")) return
     if (!email.trim() || !password) {
       toast({
         variant: "destructive",
@@ -257,6 +260,7 @@ export default function LoginPage() {
       })
       const verifyData = await verifyRes.json().catch(() => ({}))
       if (!verifyRes.ok || !verifyData.ok) {
+        setTurnstileToken(null)
         setTurnstileResetKey((k) => k + 1)
         toast({
           variant: "destructive",
@@ -285,6 +289,7 @@ export default function LoginPage() {
 
       await evaluateMfaGate(userCredential.user)
     } catch (error: any) {
+      setTurnstileToken(null)
       setTurnstileResetKey((k) => k + 1)
       // Never redirect to /signup or disclose whether an email address exists on failed sign-in.
       toast({
@@ -300,6 +305,7 @@ export default function LoginPage() {
 
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (guardOfflineAction("request a reset link")) return
     if (!resetEmail.trim()) {
       toast({
         variant: "destructive",
@@ -336,7 +342,7 @@ export default function LoginPage() {
       }
       toast({
         title: "Check your inbox",
-        description: "If an account exists for that email, password reset instructions have been sent from accounts@revlet.me.",
+        description: "If an account exists for that email, look for reset instructions from accounts@revlet.me.",
       })
       setIsResetOpen(false)
       setResetEmail("")

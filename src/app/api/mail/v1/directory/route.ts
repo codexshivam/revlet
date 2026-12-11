@@ -1,3 +1,5 @@
+import { isMailRouteAvailable, sharedInboxAccess } from '@/lib/email/shared-inbox-access';
+import { activeAccountDomains, emailDomain, isMailAccountActive, primaryMailDomain, resolveActiveMailAccount } from '@/lib/email/account-domains';
 import { handleApiError } from '@/lib/security/api-error';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import crypto from 'crypto';
@@ -25,49 +27,26 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const domain = (req.nextUrl.searchParams.get('domain') || '').toLowerCase().trim();
-    if (!domain) {
-      return NextResponse.json(
-        { ok: false, error: 'Missing domain query parameter.' },
-        { status: 400 }
-      );
-    }
-
-    let orgDoc: FirebaseFirestore.DocumentSnapshot | null = null;
-    const bindingSnap = await adminDb.collection('mailDomainBindings').doc(domain).get();
-    if (bindingSnap.exists && typeof bindingSnap.data()?.orgId === 'string') {
-      const boundSnap = await adminDb.collection('organizations').doc(bindingSnap.data()!.orgId).get();
-      if (boundSnap.exists) orgDoc = boundSnap;
-    }
-    if (!orgDoc) {
-      const orgSnap = await adminDb
-        .collection('organizations')
-        .where('domain', '==', domain)
-        .where('mailServiceActive', '==', true)
-        .limit(2)
-        .get();
-      if (orgSnap.size > 1) {
-        return NextResponse.json(
-          { ok: false, error: 'Ambiguous domain binding.' },
-          { status: 409 }
-        );
-      }
-      if (!orgSnap.empty) orgDoc = orgSnap.docs[0];
-    }
-
-    if (!orgDoc || !orgDoc.exists) {
-      return NextResponse.json(
-        { ok: false, error: 'Organization domain not found.' },
-        { status: 404 }
-      );
-    }
-
+    const requestDomain = (req.nextUrl.searchParams.get('domain') || '').toLowerCase().trim();
     const expectedOrgId = req.nextUrl.searchParams.get('orgId');
+    if ((!requestDomain && !expectedOrgId) || (expectedOrgId && !/^[A-Za-z0-9_-]{1,128}$/.test(expectedOrgId))) {
+      return NextResponse.json({ ok: false, error: 'Supply a valid domain or workspace ID.' }, { status: 400 });
+    }
+
+    const orgDoc = requestDomain ? await resolveActiveMailAccount(requestDomain) :
+      await adminDb.collection('organizations').doc(expectedOrgId!).get();
+    if (!orgDoc?.exists) {
+      return NextResponse.json({ ok: false, error: 'Organization domain not found.' }, { status: 404 });
+    }
+
     const orgData = orgDoc.data() || {};
-    if ((expectedOrgId && orgDoc.id !== expectedOrgId) || orgData.mailServiceActive !== true ||
-        String(orgData.status).toLowerCase() === 'suspended') {
+    if ((expectedOrgId && orgDoc.id !== expectedOrgId) || !isMailAccountActive(orgData)) {
       return NextResponse.json({ ok: false, error: 'Organization directory unavailable.' }, { status: 403 });
     }
+    const domain = primaryMailDomain(orgData);
+    const accountDomains = await activeAccountDomains(orgDoc);
+    const activeAddress = (address: unknown): address is string =>
+      typeof address === 'string' && accountDomains.has(emailDomain(address));
 
     const [usersSnap, groupsSnap, ousSnap, sharedSnap] = await Promise.all([
       orgDoc.ref.collection('mailUsers').get(),
@@ -76,14 +55,15 @@ export async function GET(req: NextRequest) {
       orgDoc.ref.collection('mailSharedMailboxes').get(),
     ]);
 
-    type SharedGrant = { id: string; displayName: string; email: string; accessLevel: 'FULL_ACCESS' | 'SEND_AS' | 'READ_ONLY' };
+    type SharedGrant = { id: string; displayName: string; email: string; aliases: string[]; accessLevel: 'FULL_ACCESS' | 'SEND_AS' | 'READ_ONLY' };
     const sharedMailboxes: Array<Omit<SharedGrant, 'accessLevel'> & { delegates: Array<{ email: string; accessLevel: SharedGrant['accessLevel'] }> }> = [];
     const grantsByEmail = new Map<string, SharedGrant[]>();
     for (const doc of sharedSnap.docs) {
       const data = doc.data();
       const mailboxEmail = String(data.email || '').toLowerCase();
+      if (!activeAddress(mailboxEmail) || !isMailRouteAvailable(data.routingStatus)) continue;
       const seen = new Set<string>();
-      const mailbox = { id: doc.id, displayName: String(data.displayName || mailboxEmail), email: mailboxEmail };
+      const mailbox = { id: doc.id, displayName: String(data.displayName || mailboxEmail), email: mailboxEmail, aliases: Array.isArray(data.aliases) ? data.aliases.filter(activeAddress) : [] };
       const validDelegates: (typeof sharedMailboxes)[number]['delegates'] = [];
       const delegates: unknown[] = Array.isArray(data.delegates) ? data.delegates : [];
       for (const delegate of delegates) {
@@ -92,7 +72,7 @@ export async function GET(req: NextRequest) {
         const { accessLevel } = delegate;
         if (accessLevel !== 'FULL_ACCESS' && accessLevel !== 'SEND_AS' && accessLevel !== 'READ_ONLY') continue;
         const member = delegate.email.trim().toLowerCase();
-        if (!member || seen.has(member)) continue;
+        if (!member || seen.has(member) || sharedInboxAccess(delegates, member) !== accessLevel) continue;
         seen.add(member);
         const grant: SharedGrant = { ...mailbox, accessLevel };
         validDelegates.push({ email: member, accessLevel });
@@ -107,7 +87,7 @@ export async function GET(req: NextRequest) {
       .map((doc) => {
         const d = doc.data();
         const primaryEmail = (d.primaryEmail || '').toLowerCase();
-        const aliases: string[] = Array.isArray(d.aliases) ? d.aliases : [];
+        const aliases: string[] = Array.isArray(d.aliases) ? d.aliases.filter(activeAddress) : [];
         const isCatchAllTarget = orgData.mailCatchAllUserId === doc.id;
         const userSharedMailboxes = grantsByEmail.get(primaryEmail) ?? [];
         return {
@@ -120,6 +100,7 @@ export async function GET(req: NextRequest) {
           sharedMailboxes: userSharedMailboxes,
           orgUnitPath: d.orgUnitPath || '/',
           status: d.status || 'active',
+          deleted: d.deleted === true,
           isCatchAllTarget,
           stalwartEmails: buildCanonicalStalwartEmails(
             d.primaryEmail || '',
@@ -129,7 +110,7 @@ export async function GET(req: NextRequest) {
           ),
         };
       })
-      .filter((u) => u.status === 'active');
+      .filter((u) => u.status === 'active' && !u.deleted && activeAddress(u.primaryEmail));
 
     const viewerId = req.nextUrl.searchParams.get('viewerId');
     const viewer = viewerId ? mailboxes.find(mailbox => mailbox.id === viewerId) : undefined;
@@ -141,7 +122,7 @@ export async function GET(req: NextRequest) {
       : []);
     const groups = groupsSnap.docs.flatMap((doc) => {
       const d = doc.data();
-      if (d.routingStatus === 'failed' || d.routingStatus === 'pending') return [];
+      if (d.routingStatus === 'failed' || d.routingStatus === 'pending' || !activeAddress(d.groupEmail)) return [];
       const members = new Set((Array.isArray(d.memberEmails) ? d.memberEmails : [])
         .filter((address: unknown): address is string => typeof address === 'string')
         .map((address: string) => address.trim().toLowerCase()).filter(Boolean));
@@ -149,6 +130,7 @@ export async function GET(req: NextRequest) {
         id: doc.id,
         name: d.name || '',
         groupEmail: d.groupEmail || '',
+        aliases: Array.isArray(d.aliases) ? d.aliases.filter(activeAddress) : [],
         orgUnitPath: d.orgUnitPath || '/',
         memberCount: members.size,
         isMember: [...viewerAddresses].some(address => members.has(address)),
@@ -173,6 +155,7 @@ export async function GET(req: NextRequest) {
         id: orgDoc.id,
         name: orgData.name,
         domain,
+        accountDomains: [...accountDomains].sort(),
         mailServiceActive: Boolean(orgData.mailServiceActive),
         catchAllUserId: orgData.mailCatchAllUserId || null,
         catchAllEmail: orgData.mailCatchAllEmail || null,

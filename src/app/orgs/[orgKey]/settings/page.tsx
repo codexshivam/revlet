@@ -1,1 +1,1 @@
-export { default } from "@/app/management/settings/page"
+export { default } from "@/app/settings/page"

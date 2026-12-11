@@ -388,7 +388,9 @@ export default {
       let endpoint = `${env.APP_URL}/api/cron/schedule-run`;
       let method = 'POST';
 
-      if (target === 'quota-reset') {
+      if (target === 'dispatch-scheduled') {
+        endpoint = `${env.WEBMAIL_URL}/api/cron/dispatch-scheduled`;
+      } else if (target === 'quota-reset') {
         endpoint = `${env.APP_URL}/api/mail/v1/quota/reset`;
       } else if (target === 'purge-expired') {
         endpoint = `${env.APP_URL}/api/mail/v1/purge-expired`;

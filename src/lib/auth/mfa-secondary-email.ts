@@ -40,58 +40,69 @@ export async function handleSecondaryEmail(context: MfaActionContext): Promise<N
       );
     }
 
-    const nowMs = Date.now();
-    const privSnap = await privRef.get();
-    const privData = (privSnap.exists ? privSnap.data() : {}) as PrivateMfaState;
-    if (typeof privData.mfaLockedUntil === 'number' && privData.mfaLockedUntil > nowMs) {
-      return NextResponse.json(
-        { ok: false, error: `Too many failed MFA attempts. Try again in ${Math.ceil((privData.mfaLockedUntil - nowMs) / 60000)} minute(s).` },
-        { status: 429 }
-      );
-    }
-    const lastSentAt = Number(privData.secondaryOtpSentAt) || 0;
-    if (nowMs - lastSentAt < 60_000) {
-      return NextResponse.json(
-        { ok: false, error: 'Please wait 60 seconds before requesting another verification code.' },
-        { status: 429 }
-      );
-    }
+    const claim = { id: crypto.randomUUID(), expiresAt: Date.now() + 90_000 };
+    const claimed = await adminDb.runTransaction(async tx => {
+      const snapshot = await tx.get(privRef);
+      const state = snapshot.data() || {};
+      const now = Date.now();
+      if (Number(state.mfaLockedUntil) > now) {
+        return { error: `Too many failed MFA attempts. Try again in ${Math.ceil((state.mfaLockedUntil - now) / 60_000)} minute(s).`, status: 429 };
+      }
+      if (String(state.secondaryEmail || '').trim().toLowerCase() !== savedEmail) {
+        return { error: 'Your recovery email changed. Try again.', status: 409 };
+      }
+      if (Number(state.secondaryOtpDispatch?.expiresAt) > now || now - (Number(state.secondaryOtpSentAt) || 0) < 60_000) {
+        return { error: 'Please wait before requesting another verification code.', status: 429 };
+      }
+      tx.set(privRef, { secondaryOtpDispatch: claim }, { merge: true });
+      return null;
+    });
+    if (claimed) return NextResponse.json({ ok: false, error: claimed.error }, { status: claimed.status });
 
     const code = String(crypto.randomInt(100000, 1000000));
-    const sendRes = await sendRevletAccountEmail({
-      to: sendTo,
-      subject: `${code} is your Revlet verification code`,
-      title: 'Verification Required',
-      subtitle: 'Use this 6-digit verification code to verify your recovery email or complete 2-Step Verification.',
-      otpCode: code,
-      summaryLines: [
-        'Enter the 6-digit verification code below in your active Revlet session.',
-        'For your security, this one-time code expires in 10 minutes.',
-      ],
-      details: [
-        { label: 'Account', value: email || uid },
-        { label: 'Recovery Email', value: sendTo },
-      ],
-    });
-
-    if (!sendRes.sent) {
-      return NextResponse.json(
-        { ok: false, error: 'Failed to send verification code. Please try again.' },
-        { status: 502 }
-      );
+    let accepted = false;
+    let saved = false;
+    try {
+      const receipt = await sendRevletAccountEmail({
+        to: sendTo,
+        subject: `${code} is your Revlet verification code`,
+        title: 'Verification Required',
+        subtitle: 'Use this 6-digit verification code to verify your recovery email or complete 2-Step Verification.',
+        otpCode: code,
+        summaryLines: [
+          'Enter the 6-digit verification code below in your active Revlet session.',
+          'For your security, this one-time code expires in 10 minutes.',
+        ],
+        details: [
+          { label: 'Account', value: email || uid },
+          { label: 'Recovery Email', value: sendTo },
+        ],
+      });
+      accepted = receipt.sent;
+    } finally {
+      saved = await adminDb.runTransaction(async tx => {
+        const snapshot = await tx.get(privRef);
+        if (snapshot.get('secondaryOtpDispatch.id') !== claim.id) return false;
+        const now = Date.now();
+        tx.set(privRef, {
+          secondaryOtpDispatch: FieldValue.delete(),
+          ...(accepted && {
+            pendingSecondaryEmail: isChangingRecoveryEmail ? sendTo : FieldValue.delete(),
+            secondaryOtpHash: hashOtpCode(uid, code),
+            secondaryOtpExpiresAt: now + 10 * 60_000,
+            secondaryOtpSentAt: now,
+          }),
+        }, { merge: true });
+        return accepted;
+      });
     }
 
-    await privRef.set(
-      {
-        ...(isChangingRecoveryEmail
-          ? { pendingSecondaryEmail: targetEmail }
-          : {}),
-        secondaryOtpHash: hashOtpCode(uid, code),
-        secondaryOtpExpiresAt: nowMs + 10 * 60 * 1000,
-        secondaryOtpSentAt: nowMs,
-      },
-      { merge: true }
-    );
+    if (!saved) {
+      return NextResponse.json(
+        { ok: false, error: 'Could not issue a verification code. Please try again.' },
+        { status: accepted ? 409 : 502 }
+      );
+    }
 
     return NextResponse.json({ ok: true, sentTo: sendTo });
   }
@@ -120,6 +131,7 @@ export async function handleSecondaryEmail(context: MfaActionContext): Promise<N
           secondaryEmail: FieldValue.delete(),
           pendingSecondaryEmail: FieldValue.delete(),
           secondaryEmailVerified: false,
+          secondaryOtpDispatch: FieldValue.delete(),
           secondaryOtpHash: FieldValue.delete(),
           secondaryOtpExpiresAt: FieldValue.delete(),
           mfaSessionVersion: FieldValue.increment(1),
@@ -183,6 +195,7 @@ export async function handleSecondaryEmail(context: MfaActionContext): Promise<N
           ...(promotedEmail ? { secondaryEmail: promotedEmail } : {}),
           pendingSecondaryEmail: FieldValue.delete(),
           secondaryEmailVerified: true,
+          secondaryOtpDispatch: FieldValue.delete(),
           secondaryOtpHash: null,
           secondaryOtpExpiresAt: null,
           mfaFailedAttempts: 0,

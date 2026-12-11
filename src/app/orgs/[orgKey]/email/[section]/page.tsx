@@ -1,1 +1,1 @@
-export { default } from "@/app/services/email/page"
+export { default } from "@/components/services/mail-admin-page"

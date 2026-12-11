@@ -1,18 +1,19 @@
 'use server';
 
-import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { assertStepUpMfa } from './auth-helper';
 import { escapeEmailFieldKey } from '@/lib/team-permissions';
 import { getEnrolledFactorCounts } from '@/lib/mfa-store';
-import { sendRevletAlertEmail } from '@/lib/revlet-alerts';
+import { AppError } from '@/lib/security/api-error';
+import { toIsoSafe } from '@/lib/email/shared';
+import { enqueueAccountErasure, findPersonalSupportTickets, processAccountErasure } from '@/lib/account-erasure';
 
 /**
  * Exports all personal account data held by Revlet for the signed-in user
  * (Firebase Auth profile, safe user profile fields, MFA factor metadata without secrets,
- * workspaces, memberships, support tickets, and attributed crash telemetry).
+ * workspaces, memberships, and support tickets).
  * Requires fresh Step-Up MFA verification.
  */
 export async function exportPersonalAccountData(idToken: string, stepUpToken?: string) {
@@ -31,7 +32,7 @@ export async function exportPersonalAccountData(idToken: string, stepUpToken?: s
       ownedOrgsSnap,
       memberOrgsSnap,
       teamByUidSnap,
-      ticketsSnap,
+      tickets,
     ] = await Promise.all([
       adminAuth.getUser(uid),
       adminDb.collection('users').doc(uid).get(),
@@ -39,7 +40,7 @@ export async function exportPersonalAccountData(idToken: string, stepUpToken?: s
       adminDb.collection('organizations').where('ownerId', '==', uid).get(),
       adminDb.collection('organizations').where('memberIds', 'array-contains', uid).get(),
       adminDb.collection('teamMembers').where('memberUid', '==', uid).get(),
-      adminDb.collection('supportTickets').where('ownerId', '==', uid).get(),
+      findPersonalSupportTickets(uid),
     ]);
 
     const profileData = profileSnap.exists ? profileSnap.data() || {} : {};
@@ -86,10 +87,10 @@ export async function exportPersonalAccountData(idToken: string, stepUpToken?: s
         counts: {
           workspaces: workspaceMap.size,
           memberships: teamByUidSnap.size,
-          supportTickets: ticketsSnap.size,
+          supportTickets: tickets.length,
         },
         retentionNotes:
-          'Organization-owned mail archives, legal holds, and immutable compliance audit logs are retained under organization retention policies.',
+          'This export includes Revlet profile, account security metadata, workspace memberships, and support tickets. Mailbox messages and organization records use their own export and retention workflows.',
       },
       account: {
         uid: authUser.uid,
@@ -117,21 +118,21 @@ export async function exportPersonalAccountData(idToken: string, stepUpToken?: s
           permissions: v.permissions || [],
         };
       }),
-      supportTickets: ticketsSnap.docs.map((d) => {
+      supportTickets: tickets.map((d) => {
         const v = d.data() || {};
         return {
           id: d.id,
           subject: v.subject || '',
           description: v.description || '',
           status: v.status || 'open',
-          createdAt: v.createdAt || v.submittedAt || null,
+          createdAt: toIsoSafe(v.createdAt || v.submittedAt, '') || null,
         };
       }),
     };
 
     return { success: true, data: bundle };
   } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to export account data.' };
+    return { success: false, error: err instanceof AppError ? err.userMessage : 'Failed to export account data.' };
   }
 }
 
@@ -159,124 +160,14 @@ export async function deletePersonalAccount(
 
     assertStepUpMfa(uid, stepUpToken);
 
-    // Block erasure if the user still owns any organization so tenant data is never orphaned
-    const ownedOrgsSnap = await adminDb
-      .collection('organizations')
-      .where('ownerId', '==', uid)
-      .get();
-    if (!ownedOrgsSnap.empty) {
-      const names = ownedOrgsSnap.docs
-        .map((d) => String(d.data()?.name || d.data()?.domain || d.id))
-        .slice(0, 5)
-        .join(', ');
-      return {
-        success: false,
-        error: `You still own ${ownedOrgsSnap.size} organization(s) (${names}). Delete those organizations from Account Home before deleting your personal account.`,
-      };
+    const queued = await enqueueAccountErasure(uid, email);
+    if (!queued.ok) {
+      return { success: false, error: 'Delete or transfer the organizations you own before deleting your account.' };
     }
-
-    // Disable Firebase Auth identity FIRST so a mid-erasure failure can never leave
-    // an active account with its MFA factors stripped.
-    await adminAuth.updateUser(uid, { disabled: true });
-    await adminAuth.revokeRefreshTokens(uid);
-
-    const userRef = adminDb.collection('users').doc(uid);
-    const [memberOrgsSnap, teamSnap, privMfaSnap, passkeysSnap, challengesSnap, ticketsSnap] = await Promise.all([
-      adminDb.collection('organizations').where('memberIds', 'array-contains', uid).get(),
-      adminDb.collection('teamMembers').where('memberUid', '==', uid).get(),
-      userRef.collection('privateMfa').get(),
-      userRef.collection('mfaPasskeys').get(),
-      userRef.collection('mfaChallenges').get(),
-      adminDb.collection('supportTickets').where('ownerId', '==', uid).get(),
-    ]);
-
-    const permKey = `memberPermissions.${escapeEmailFieldKey(email)}`;
-    const ops: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
-
-    for (const orgDoc of memberOrgsSnap.docs) {
-      ops.push((b) =>
-        b.update(orgDoc.ref, {
-          memberIds: FieldValue.arrayRemove(uid),
-          memberEmails: FieldValue.arrayRemove(email),
-          [permKey]: FieldValue.delete(),
-        })
-      );
-      ops.push((b) => b.delete(orgDoc.ref.collection('members').doc(uid)));
-    }
-
-    for (const tDoc of teamSnap.docs) {
-      ops.push((b) => b.delete(tDoc.ref));
-    }
-    for (const d of [...privMfaSnap.docs, ...passkeysSnap.docs, ...challengesSnap.docs]) {
-      ops.push((b) => b.delete(d.ref));
-    }
-
-    // T4: Anonymize support tickets on erasure (keep ticket id/status/timestamps, redact PII)
-    let anonymizedTicketsCount = 0;
-    for (const ticketDoc of ticketsSnap.docs) {
-      ops.push((b) =>
-        b.update(ticketDoc.ref, {
-          ownerId: 'erased',
-          userEmail: FieldValue.delete(),
-          name: FieldValue.delete(),
-          description: FieldValue.delete(),
-          attachments: FieldValue.delete(),
-          subject: '[redacted]',
-          category: FieldValue.delete(),
-          anonymizedAt: new Date().toISOString(),
-          timestamp: FieldValue.serverTimestamp(),
-        })
-      );
-      anonymizedTicketsCount++;
-    }
-    ops.push((b) => b.delete(userRef));
-
-    for (let i = 0; i < ops.length; i += 400) {
-      const batch = adminDb.batch();
-      ops.slice(i, i + 400).forEach((fn) => fn(batch));
-      await batch.commit();
-    }
-
-    await Promise.all(memberOrgsSnap.docs.map((d) => invalidateOrgCache(d.id)));
-
-    // Record anonymized auditable erasure receipt
-    const uidHash = crypto.createHash('sha256').update(uid).digest('hex').slice(0, 24);
-    await adminDb.collection('system').doc('erasureLogs').collection('records').add({
-      uidHash,
-      removedMembershipsCount: memberOrgsSnap.size,
-      removedTeamDocsCount: teamSnap.size,
-      anonymizedTicketsCount,
-      erasedAt: new Date().toISOString(),
-      timestamp: FieldValue.serverTimestamp(),
-    });
-
-    // Permanently delete Firebase Auth user
-    await adminAuth.deleteUser(uid);
-
-    // T5: Erasure confirmation email — captured before Auth deletion, non-sensitive, non-fatal
-    void (async () => {
-      try {
-        await sendRevletAlertEmail({
-          to: email,
-          subject: '[Revlet] Your account erasure is complete',
-          title: 'Account Erasure Confirmed',
-          subtitle: 'Revlet Platform',
-          summaryLines: [
-            'Your personal account data has been erased from Revlet Platform.',
-          ],
-          details: [
-            { label: 'What was erased', value: 'Firebase Auth identity, profile, MFA factors, org memberships, and support ticket PII.' },
-            { label: 'Retained', value: 'Anonymized erasure receipt (no personal data) and org-owned data under your former organization’s retention policy.' },
-          ],
-        });
-      } catch {
-        // Non-fatal: erasure succeeds even if the confirmation email fails
-      }
-    })();
-
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err?.message || 'Failed to delete personal account.' };
+    const completed = await processAccountErasure(queued.ref).catch(() => false);
+    return { success: true, pending: !completed };
+  } catch (err: unknown) {
+    return { success: false, error: err instanceof AppError ? err.userMessage : 'Failed to start account deletion.' };
   }
 }
 

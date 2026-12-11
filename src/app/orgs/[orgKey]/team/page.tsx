@@ -1,1 +1,1 @@
-export { default } from "@/app/management/team/page"
+export { default } from "@/components/services/admin-team"

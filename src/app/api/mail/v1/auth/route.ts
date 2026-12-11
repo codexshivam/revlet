@@ -1,3 +1,5 @@
+import { isMailRouteAvailable, sharedInboxAccess } from '@/lib/email/shared-inbox-access';
+import { activeAccountDomains, emailDomain, primaryMailDomain, resolveActiveMailAccount } from '@/lib/email/account-domains';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { readBoundedJson } from '@/lib/security/request-json';
 import { resolveMailRole } from '@/lib/mail-role';
@@ -55,22 +57,7 @@ export async function POST(req: NextRequest) {
     const atIndex = emailInput.lastIndexOf('@');
     const domain = emailInput.slice(atIndex + 1);
 
-    // Resolve organization authoritatively via mailDomainBindings/{domain} first
-    let orgDoc: FirebaseFirestore.DocumentSnapshot | null = null;
-    const bindingSnap = await adminDb.collection('mailDomainBindings').doc(domain).get();
-    if (bindingSnap.exists && typeof bindingSnap.data()?.orgId === 'string') {
-      const boundSnap = await adminDb.collection('organizations').doc(bindingSnap.data()!.orgId).get();
-      if (boundSnap.exists) orgDoc = boundSnap;
-    }
-    if (!orgDoc) {
-      const orgSnap = await adminDb
-        .collection('organizations')
-        .where('domain', '==', domain)
-        .where('mailServiceActive', '==', true)
-        .limit(1)
-        .get();
-      if (!orgSnap.empty) orgDoc = orgSnap.docs[0];
-    }
+    const orgDoc = await resolveActiveMailAccount(domain);
 
     if (!orgDoc || !orgDoc.exists) {
       return NextResponse.json(
@@ -88,31 +75,26 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Use targeted indexed queries (primaryEmail / aliases) instead of scanning all mailboxes
-    let matchedDoc: FirebaseFirestore.QueryDocumentSnapshot | null = null;
-    const primarySnap = await orgDoc.ref
-      .collection('mailUsers')
-      .where('primaryEmail', '==', emailInput)
-      .limit(1)
-      .get();
-    if (!primarySnap.empty) {
-      matchedDoc = primarySnap.docs[0];
-    } else {
-      const aliasSnap = await orgDoc.ref
-        .collection('mailUsers')
-        .where('aliases', 'array-contains', emailInput)
-        .limit(1)
-        .get();
-      if (!aliasSnap.empty) {
-        matchedDoc = aliasSnap.docs[0];
-      }
-    }
+    // Check both address forms so a stale or duplicated route cannot choose the wrong principal.
+    const mailboxes = orgDoc.ref.collection('mailUsers');
+    const [primaryMatches, aliasMatches] = await Promise.all([
+      mailboxes.where('primaryEmail', '==', emailInput).limit(2).get(),
+      mailboxes.where('aliases', 'array-contains', emailInput).limit(2).get(),
+    ]);
+    const candidates = new Map([...primaryMatches.docs, ...aliasMatches.docs].map(doc => [doc.id, doc]));
+    const matchedDoc = candidates.size === 1 ? candidates.values().next().value : null;
 
     if (!matchedDoc) {
       return NextResponse.json({ ok: false, error: 'Invalid email or password.' }, { status: 401 });
     }
 
     const userData = matchedDoc.data();
+    const accountDomains = await activeAccountDomains(orgDoc);
+    if (!accountDomains.has(domain) || !accountDomains.has(emailDomain(String(userData.primaryEmail || '')))) {
+      return NextResponse.json({ ok: false, error: 'Invalid email or password.' }, { status: 401 });
+    }
+    const activeAddress = (address: unknown): address is string =>
+      typeof address === 'string' && accountDomains.has(emailDomain(address));
     if (parsed.data.webmail) {
       const limit = await enforceRateLimit({
         key: JSON.stringify([orgDoc.id, matchedDoc.id]),
@@ -132,12 +114,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Invalid email or password.' }, { status: 401 });
     }
 
-    const aliases: string[] = Array.isArray(userData.aliases) ? userData.aliases : [];
+    const aliases: string[] = Array.isArray(userData.aliases) ? userData.aliases.filter(activeAddress) : [];
     const isCatchAllTarget = orgData.mailCatchAllUserId === matchedDoc.id;
     const canonicalEmails = buildCanonicalStalwartEmails(
       userData.primaryEmail,
       aliases,
-      domain,
+      primaryMailDomain(orgData),
       isCatchAllTarget
     );
 
@@ -166,21 +148,21 @@ export async function POST(req: NextRequest) {
 
     // Fetch delegated shared mailboxes for this user
     const sharedSnap = await orgDoc.ref.collection('mailSharedMailboxes').get();
-    const sharedMailboxes = sharedSnap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as any) }))
-      .filter((sm) =>
-        Array.isArray(sm.delegates) &&
-        sm.delegates.some((del: any) => (del.email || '').toLowerCase() === primaryLower)
-      )
-      .map((sm) => {
-        const match = sm.delegates.find((del: any) => (del.email || '').toLowerCase() === primaryLower);
-        return {
-          id: sm.id,
-          displayName: sm.displayName,
-          email: sm.email,
-          accessLevel: match?.accessLevel || 'READ_ONLY',
-        };
-      });
+    const sharedMailboxes = sharedSnap.docs.flatMap(doc => {
+      const mailbox = doc.data();
+      const accessLevel = sharedInboxAccess(mailbox.delegates, primaryLower);
+      if (!isMailRouteAvailable(mailbox.routingStatus) || !activeAddress(mailbox.email) || !accessLevel) return [];
+      return [{
+        id: doc.id, displayName: mailbox.displayName, email: mailbox.email,
+        aliases: Array.isArray(mailbox.aliases) ? mailbox.aliases.filter(activeAddress) : [],
+        accessLevel,
+      }];
+    });
+
+    const sendAsIdentities = [...new Set([
+      ...identities.map(identity => String(identity.email)),
+      ...sharedMailboxes.flatMap(mailbox => mailbox.accessLevel === 'READ_ONLY' ? [] : [String(mailbox.email), ...mailbox.aliases]),
+    ])];
 
     const mfaData = await mailboxMfa(orgDoc.ref, matchedDoc.id, primaryLower) || {};
     const enrolledMethods: string[] = [];
@@ -193,7 +175,8 @@ export async function POST(req: NextRequest) {
       organization: {
         id: orgDoc.id,
         name: orgData.name,
-        domain,
+        domain: primaryMailDomain(orgData),
+        accountDomains: [...accountDomains].sort(),
         enforceMfa: Boolean(orgData.enforceMfa),
         monthlyOutboundLimit: orgData.mailMonthlyLimit ?? 1000,
         dailyOutboundLimit: orgData.mailDailyLimit ?? 100,
@@ -221,6 +204,7 @@ export async function POST(req: NextRequest) {
             ? userData.stalwartAccountId.trim()
             : null,
         canonicalStalwartEmails: canonicalEmails,
+        sendAsIdentities,
         identities,
       },
     });

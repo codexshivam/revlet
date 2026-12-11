@@ -1,21 +1,13 @@
-// RevletMail PWA Service Worker
-const CACHE_NAME = 'revletmail-static-v5';
+// Revlet PWA Service Worker
+const CACHE_NAME = 'revlet-static-v1';
 const STATIC_ASSETS = [
   '/offline.html',
-  '/brand/revletmail-mark.svg',
+  '/offline-reconnect.js',
+  '/brand/revlet-mark.svg',
   '/favicon.ico',
   '/favicon.svg',
   '/manifest.json',
 ];
-
-function sanitizeNotificationUrl(rawUrl) {
-  if (typeof rawUrl !== 'string') return '/mail/inbox';
-  const trimmed = rawUrl.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
-    return '/mail/inbox';
-  }
-  return trimmed;
-}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -25,12 +17,12 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  // Delete only obsolete RevletMail cache versions, preserving the active static cache
+  // Preserve the active static cache.
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((key) => key !== CACHE_NAME && key.startsWith('revletmail-'))
+          .filter((key) => key !== CACHE_NAME && (key.startsWith('revlet-static-') || key === 'revletmail-static-v5'))
           .map((key) => caches.delete(key))
       )
     )
@@ -54,7 +46,7 @@ self.addEventListener('fetch', (event) => {
     }
     event.respondWith(
       fetch(event.request).catch(async () => {
-        const cached = await caches.match('/offline.html');
+        const cached = await caches.match('/offline.html', { cacheName: CACHE_NAME });
         return cached || Response.error();
       })
     );
@@ -71,35 +63,6 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
-  );
-});
-
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const targetUrl = sanitizeNotificationUrl(
-    event.notification.data && event.notification.data.url
-  );
-  const fullTargetUrl = new URL(targetUrl, self.location.origin).href;
-
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientsArr) => {
-      for (const client of clientsArr) {
-        if ('focus' in client) {
-          try {
-            if ('navigate' in client && client.url !== fullTargetUrl) {
-              await client.navigate(fullTargetUrl);
-            }
-          } catch {
-            // Focus even if navigate is unsupported by the browser
-          }
-          return client.focus();
-        }
-      }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
-      }
-      return undefined;
-    })
+    caches.match(event.request, { cacheName: CACHE_NAME }).then((cached) => cached || fetch(event.request))
   );
 });

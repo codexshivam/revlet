@@ -1,6 +1,7 @@
 "use client"
 
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import { toast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -20,15 +21,20 @@ const sharedAccessLabels: Record<SharedMailboxDelegate["accessLevel"], string> =
 
 interface SharedMailboxSectionProps extends GovernanceSectionProps {
   domain: string
+  canManage: boolean
   sharedMailboxes: SharedMailboxRecord[]
   domainUsers: Array<{ email: string; displayName: string }>
 }
 
-export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailboxes, domainUsers, runWithStepUp, busy }: SharedMailboxSectionProps) {
+export function SharedMailboxSection({ visible, user, orgId, domain, canManage, sharedMailboxes, domainUsers, runWithStepUp, busy }: SharedMailboxSectionProps) {
   // Shared Mailbox modal & search state
   const [isAddSharedOpen, setIsAddSharedOpen] = useState(false)
   const [sharedSearchQuery, setSharedSearchQuery] = useState("")
+  const pageSearch = useSearchParams().get("q") ?? ""
+  useEffect(() => setSharedSearchQuery(pageSearch), [pageSearch])
   const [smDisplayName, setSmDisplayName] = useState("")
+  const [newAliases, setNewAliases] = useState("")
+  const [editingAliases, setEditingAliases] = useState("")
   const [smLocalPart, setSmLocalPart] = useState("")
   const [smDelegateEmail, setSmDelegateEmail] = useState("")
   const [smDelegateAccess, setSmDelegateAccess] = useState<"FULL_ACCESS" | "SEND_AS" | "READ_ONLY">("FULL_ACCESS")
@@ -45,17 +51,14 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
     const clean = rawEmail.trim().toLowerCase()
     if (!clean) return null
     if (!clean.includes("@")) return "Enter a valid email address."
-    if (domain && !clean.endsWith(`@${domain.toLowerCase()}`)) {
-      return `Must belong to @${domain}.`
-    }
     if (selfEmail && clean === selfEmail.toLowerCase()) {
       return "Shared mailbox cannot be its own delegate."
     }
     if (domainUsers.length > 0 && !activeDomainUserSet.has(clean)) {
-      return `No active user found with this email in @${domain || "your domain"}.`
+      return "No active mailbox found with this address."
     }
     return null
-  }, [activeDomainUserSet, domain, domainUsers.length])
+  }, [activeDomainUserSet, domainUsers.length])
   const filterDomainUserSuggestions = useCallback((query: string, excludedEmails: string[] = []) => {
     const q = query.trim().toLowerCase()
     const excluded = new Set(excludedEmails.map((e) => e.toLowerCase()))
@@ -83,6 +86,7 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
   const openCreateInbox = () => {
     setSmDisplayName("")
     setSmLocalPart("")
+    setNewAliases("")
     setSmDelegateEmail("")
     setSmDelegateAccess("FULL_ACCESS")
     setIsAddSharedOpen(true)
@@ -119,7 +123,7 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
                 className="min-h-control-lg pl-9 border-border bg-card rounded-lg"
               />
             </div>
-            <Button onClick={openCreateInbox} className="min-h-control-lg w-full sm:w-auto"
+            <Button disabled={!canManage} onClick={openCreateInbox} className="min-h-control-lg w-full sm:w-auto"
             >
               <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
               Add shared inbox
@@ -141,7 +145,7 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
               <div className="pt-2">
                 <Button
                   size="sm"
-                  onClick={openCreateInbox}
+                  disabled={!canManage} onClick={openCreateInbox}
                   className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
                 >
                   <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
@@ -166,16 +170,18 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
                   <Button
                     variant="outline"
                     className="min-h-control-lg"
+                    disabled={!canManage}
                     onClick={() => {
                       setEditingSharedMailbox(mailbox)
                       setEditingDelegates([...mailbox.delegates])
+                      setEditingAliases(mailbox.aliases?.join(", ") ?? "")
                       setNewDelegateEmail("")
                       setNewDelegateAccess("FULL_ACCESS")
                     }}
                   >
                     Manage access
                   </Button>
-                  <Button variant="ghost" size="icon" className="size-11 text-destructive" aria-label={`Delete ${mailbox.email}`} onClick={() => setDeletingSharedMailbox(mailbox)}>
+                  <Button variant="ghost" size="icon" className="size-11 text-destructive" aria-label={`Delete ${mailbox.email}`} disabled={!canManage} onClick={() => setDeletingSharedMailbox(mailbox)}>
                     <Trash2 className="size-4" aria-hidden="true" />
                   </Button>
                 </div>
@@ -250,6 +256,10 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
                 </span>
               </div>
             </div>
+            <div className="space-y-1">
+              <Label htmlFor="shared-inbox-aliases">Aliases (comma-separated)</Label>
+              <Input id="shared-inbox-aliases" value={newAliases} onChange={event => setNewAliases(event.target.value)} />
+            </div>
             <div className="relative">
               <Label htmlFor="shared-inbox-person" className="text-sm">First person with access</Label>
               <Input
@@ -261,7 +271,7 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
                   setSmDelegateEmail(e.target.value)
                   setShowSmDelegateSuggestions(true)
                 }}
-                placeholder={`Search user in @${domain || "domain.com"}...`}
+                placeholder="Search active mailboxes"
                 className="mt-1 min-h-control-lg"
               />
               {showSmDelegateSuggestions && (() => {
@@ -337,6 +347,7 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
                     {
                       displayName: smDisplayName,
                       localPart: smLocalPart,
+                      aliases: newAliases.split(","),
                       delegates: smDelegateEmail.trim()
                         ? [{ email: smDelegateEmail.trim(), accessLevel: smDelegateAccess }]
                         : [],
@@ -384,6 +395,10 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
           </DialogHeader>
 
           <div className="space-y-4 py-2">
+            <div className="space-y-1">
+              <Label htmlFor="edit-shared-inbox-aliases">Aliases (comma-separated)</Label>
+              <Input id="edit-shared-inbox-aliases" value={editingAliases} onChange={event => setEditingAliases(event.target.value)} />
+            </div>
             <div className="space-y-2">
               <Label className="text-xs font-medium">Add delegate</Label>
               <div className="flex flex-col sm:flex-row gap-2">
@@ -564,7 +579,8 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
                       orgId,
                       targetMailbox.id,
                       editingDelegates,
-                      tok
+                      tok,
+                      editingAliases.split(",")
                     )
                     if (res.success) {
                       setEditingSharedMailbox(null)

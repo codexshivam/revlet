@@ -1,3 +1,4 @@
+import { isActiveAccountDomain, isMailAccountActive } from '@/lib/email/account-domains';
 import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { log } from '@/lib/observability/logger';
 import { readSesSubmissionMarker } from '@/lib/ses-submission';
@@ -79,20 +80,19 @@ function resolveSafeSnsUrl(rawUrl: string, requirePem: boolean): string | null {
   }
 }
 
-function buildSnsStringToSign(msg: Record<string, any>): string {
+function buildSnsStringToSign(msg: Record<string, any>): string | null {
   const type = msg.Type;
   const fields =
     type === 'Notification'
-      ? msg.Subject
+      ? Object.hasOwn(msg, 'Subject')
         ? ['Message', 'MessageId', 'Subject', 'Timestamp', 'TopicArn', 'Type']
         : ['Message', 'MessageId', 'Timestamp', 'TopicArn', 'Type']
       : ['Message', 'MessageId', 'SubscribeURL', 'Timestamp', 'Token', 'TopicArn', 'Type'];
 
   let canonical = '';
   for (const field of fields) {
-    if (typeof msg[field] === 'string') {
-      canonical += `${field}\n${msg[field]}\n`;
-    }
+    if (typeof msg[field] !== 'string') return null;
+    canonical += `${field}\n${msg[field]}\n`;
   }
   return canonical;
 }
@@ -107,12 +107,14 @@ async function verifyAwsSnsSignature(msg: Record<string, any>): Promise<boolean>
     return false;
   }
 
+  const canonical = buildSnsStringToSign(msg);
+  if (!canonical || !Number.isFinite(Date.parse(msg.Timestamp))) return false;
   const safeCertUrl = resolveSafeSnsUrl(msg.SigningCertURL, true);
   if (!safeCertUrl) {
     return false;
   }
 
-  const sigVersion = String(msg.SignatureVersion || '1');
+  const sigVersion = String(msg.SignatureVersion || '');
   if (sigVersion !== '1' && sigVersion !== '2') {
     return false;
   }
@@ -133,7 +135,7 @@ async function verifyAwsSnsSignature(msg: Record<string, any>): Promise<boolean>
 
   const algorithm = sigVersion === '2' ? 'RSA-SHA256' : 'RSA-SHA1';
   const verifier = crypto.createVerify(algorithm);
-  verifier.update(buildSnsStringToSign(msg), 'utf8');
+  verifier.update(canonical, 'utf8');
   return verifier.verify(pem, msg.Signature, 'base64');
 }
 
@@ -197,10 +199,14 @@ export async function POST(req: NextRequest) {
     // 1. Handle AWS SNS SubscriptionConfirmation automatically (strictly allowlisted SNS regional host)
     if (body.Type === 'SubscriptionConfirmation' && typeof body.SubscribeURL === 'string') {
       const safeSubUrl = resolveSafeSnsUrl(body.SubscribeURL, false);
-      if (!safeSubUrl || new URL(safeSubUrl).searchParams.get('TopicArn') !== incomingTopicArn) {
+      const subscription = safeSubUrl ? new URL(safeSubUrl) : null;
+      const topicRegion = incomingTopicArn.split(':')[3];
+      if (!subscription || subscription.hostname !== `sns.${topicRegion}.amazonaws.com` ||
+          subscription.searchParams.get('TopicArn') !== incomingTopicArn ||
+          subscription.searchParams.get('Token') !== body.Token) {
         return NextResponse.json({ ok: false, error: 'Invalid SubscribeURL' }, { status: 400 });
       }
-      const subRes = await fetch(safeSubUrl, {
+      const subRes = await fetch(subscription, {
         method: 'GET',
         cache: 'no-store',
         redirect: 'error',
@@ -234,10 +240,13 @@ export async function POST(req: NextRequest) {
       ? /^(?:arn:aws:ses:[a-z0-9-]+:\d{12}:identity\/)(?:[^@/]+@)?([a-z0-9.-]+)$/i.exec(sesEvent.mail.sourceArn)?.[1]?.toLowerCase()
       : undefined;
     const submissionHeader = Array.isArray(sesEvent.mail?.headers)
-      ? sesEvent.mail.headers.find((header: { name?: string }) => header.name?.toLowerCase() === 'x-revlet-submission')?.value
+      ? sesEvent.mail.headers.find((header: { name?: string }) => typeof header?.name === 'string' && header.name.toLowerCase() === 'x-revlet-submission')?.value
       : undefined;
-    const secret = (await loadRuntimeSecret('REVLET_MAIL_INTERNAL_SECRET')).current || '';
-    const marker = readSesSubmissionMarker(submissionHeader, secret);
+    const secrets = await loadRuntimeSecret('REVLET_MAIL_INTERNAL_SECRET');
+    const readMarker = (legacyOrg?: string) =>
+      readSesSubmissionMarker(submissionHeader, secrets.current || '', legacyOrg) ||
+      readSesSubmissionMarker(submissionHeader, secrets.previous || '', legacyOrg);
+    const marker = readMarker();
     let orgRef: FirebaseFirestore.DocumentReference | null = marker
       ? adminDb.collection('organizations').doc(marker.orgId) : null;
     let legacyMarker = null;
@@ -247,15 +256,20 @@ export async function POST(req: NextRequest) {
         const binding = await adminDb.collection('mailDomainBindings').doc(domain).get();
         let candidate: FirebaseFirestore.DocumentReference | undefined;
         const boundOrg = binding.data()?.orgId;
-        if (typeof boundOrg === 'string') candidate = adminDb.collection('organizations').doc(boundOrg);
-        else {
+        if (binding.exists) {
+          if (typeof boundOrg !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(boundOrg)) continue;
+          const bound = await adminDb.collection('organizations').doc(boundOrg).get();
+          if (await isActiveAccountDomain(bound, domain, binding)) candidate = bound.ref;
+        } else {
           const orgs = await adminDb.collection('organizations').where('domain', '==', domain)
             .where('mailServiceActive', '==', true).limit(2).get();
-          if (orgs.size === 1) candidate = orgs.docs[0].ref;
+          if (orgs.size === 1 && !orgs.docs[0].get('primaryDomainId') && isMailAccountActive(orgs.docs[0].data())) {
+            candidate = orgs.docs[0].ref;
+          }
         }
         if (!candidate) continue;
         orgRef ||= candidate;
-        legacyMarker = readSesSubmissionMarker(submissionHeader, secret, candidate.id);
+        legacyMarker = readMarker(candidate.id);
         if (legacyMarker) {
           orgRef = candidate;
           break;
@@ -397,6 +411,7 @@ export async function POST(req: NextRequest) {
         autoPaused: shouldAutoPause,
         wasAlreadyPaused,
         orgData: d,
+        noticeEmail: submission?.ownerEmail || sourceEmail,
         noticeRecipients,
         hasExpandedNotice: groupNotices.length > 0,
       };
@@ -410,18 +425,16 @@ export async function POST(req: NextRequest) {
     if (
       isPermanentBounce &&
       result.noticeRecipients.length > 0 &&
-      sourceEmail &&
-      sourceEmail !== 'mailer-daemon@revlet.me' &&
-      !sourceEmail.startsWith('mailer-daemon@')
+      result.noticeEmail &&
+      !result.noticeEmail.startsWith('mailer-daemon@')
     ) {
       try {
         const diagnosticCode = result.hasExpandedNotice ? 'One or more group deliveries failed' :
-          sesEvent.bounce?.bouncedRecipients?.[0]?.diagnosticCode ||
           sesEvent.bounce?.bounceSubType ||
           'Permanent delivery failure';
 
         await sendRevletMailerDaemonEmail({
-          to: sourceEmail,
+          to: result.noticeEmail,
           subject: 'Delivery Status Notification (Failure)',
           title: 'Delivery Status Notification (Failure)',
           subtitle: 'Mail Delivery Subsystem · mailer-daemon@revlet.me',
@@ -473,7 +486,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { orgData: _orgData, wasAlreadyPaused: _wasAlreadyPaused, ...publicResult } = result;
+    const { orgData: _orgData, wasAlreadyPaused: _wasAlreadyPaused, noticeEmail: _noticeEmail, ...publicResult } = result;
     return NextResponse.json({ ok: true, ...publicResult });
   } catch (err: any) {
     log('error', '[sns-bounce] Processing error:', { action: 'sns-bounce', error: err });

@@ -20,7 +20,6 @@ import {
   MAIL_CAPABILITY_MATRIX,
   REVENUECAT_PACKAGES,
   REVLET_MAIL_PLANS,
-  resolvePlanFromLimits,
   type RevletBillingInterval,
   type RevletMailPlanTier,
 } from '@/lib/revenuecat-plans';
@@ -39,8 +38,9 @@ interface EmailBillingPanelProps {
   monthlySent: number;
   monthlyLimit: number;
   monthlyOverageSent?: number;
+  paidPlan: boolean;
   canManage: boolean;
-  onPlanSynced?: (limits: { dailyLimit: number; monthlyLimit: number; tier: RevletMailPlanTier }) => void;
+  onPlanSynced?: (limits: { dailyLimit: number; monthlyLimit: number; tier: RevletMailPlanTier; overagesEnabled: boolean }) => void;
 }
 
 export function EmailBillingPanel({
@@ -51,6 +51,7 @@ export function EmailBillingPanel({
   monthlySent,
   monthlyLimit,
   monthlyOverageSent = 0,
+  paidPlan,
   canManage,
   onPlanSynced,
 }: EmailBillingPanelProps) {
@@ -85,7 +86,7 @@ export function EmailBillingPanel({
   }, [loadSnapshot]);
 
   const syncWithServer = useCallback(
-    async (currentSnap: OrgBillingSnapshot, silent = false) => {
+    async () => {
       if (!user || !orgId) return;
       setSyncing(true);
       try {
@@ -96,12 +97,7 @@ export function EmailBillingPanel({
             'Content-Type': 'application/json',
             Authorization: `Bearer ${idToken}`,
           },
-          body: JSON.stringify({
-            orgId,
-            activeEntitlements: currentSnap.activeEntitlements,
-            productId: currentSnap.activeProductIds[0] || null,
-            expirationDate: currentSnap.expirationDate,
-          }),
+          body: JSON.stringify({ orgId }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) {
@@ -111,21 +107,18 @@ export function EmailBillingPanel({
           dailyLimit: Number(data.dailyLimit),
           monthlyLimit: Number(data.monthlyLimit),
           tier: data.tier as RevletMailPlanTier,
+          overagesEnabled: data.overagesEnabled === true,
         });
-        if (!silent) {
-          toast({
-            title: 'Plan synchronized',
-            description: `${data.planName} quotas (${Number(data.monthlyLimit).toLocaleString()}/mo, ${Number(data.dailyLimit).toLocaleString()}/day) are now active for ${orgName}.`,
-          });
-        }
+        toast({
+          title: 'Plan synchronized',
+          description: `${data.planName} quotas are active for ${orgName}.`,
+        });
       } catch (err: unknown) {
-        if (!silent) {
-          toast({
-            title: 'Sync failed',
-            description: err instanceof Error ? err.message : 'Could not update organization quotas.',
-            variant: 'destructive',
-          });
-        }
+        toast({
+          title: 'Sync failed',
+          description: err instanceof Error ? err.message : 'Could not update organization quotas.',
+          variant: 'destructive',
+        });
       } finally {
         setSyncing(false);
       }
@@ -133,19 +126,11 @@ export function EmailBillingPanel({
     [user, orgId, orgName, onPlanSynced]
   );
 
-  const effectiveTier: RevletMailPlanTier = useMemo(() => {
-    const limitTier = resolvePlanFromLimits(monthlyLimit);
-    if (snapshot?.configured && snapshot.tier === 'pro') return 'pro';
-    return limitTier;
-  }, [snapshot, monthlyLimit]);
-
+  const effectiveTier = paidPlan ? 'pro' : 'free';
   const activePlan = REVLET_MAIL_PLANS[effectiveTier];
 
   const monthlyPct = Math.min(100, Math.round((monthlySent / Math.max(1, monthlyLimit)) * 100));
   const dailyPct = Math.min(100, Math.round((dailySent / Math.max(1, dailyLimit)) * 100));
-  const effectiveMonthlyOverage =
-    effectiveTier === 'pro' ? Math.max(monthlyOverageSent, Math.max(0, monthlySent - monthlyLimit)) : 0;
-  const estimatedOverageUsd = ((effectiveMonthlyOverage / 1000) * 0.2).toFixed(2);
 
   const isIndiaLocale = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -222,7 +207,7 @@ export function EmailBillingPanel({
         toast({ title: 'Checkout cancelled' });
         return;
       }
-      await syncWithServer(updatedSnap, false);
+      await syncWithServer();
     } catch (err: unknown) {
       toast({
         title: 'Checkout failed',
@@ -274,12 +259,7 @@ export function EmailBillingPanel({
               variant="outline"
               size="sm"
               disabled={!canManage || loading || syncing}
-              onClick={async () => {
-                const fresh = await loadSnapshot();
-                if (fresh?.configured) {
-                  await syncWithServer(fresh, false);
-                }
-              }}
+              onClick={() => void syncWithServer()}
               className="h-control-sm"
             >
               <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', (loading || syncing) && 'animate-spin')} />
@@ -301,19 +281,19 @@ export function EmailBillingPanel({
               <div
                 className={cn(
                   'h-full rounded-full transition-all duration-300',
-                  effectiveMonthlyOverage > 0 ? 'bg-amber-600' : 'bg-primary'
+                  monthlyOverageSent > 0 ? 'bg-amber-600' : 'bg-primary'
                 )}
                 style={{ width: `${monthlyPct}%` }}
               />
             </div>
-            {effectiveTier === 'pro' && effectiveMonthlyOverage > 0 ? (
+            {monthlyOverageSent > 0 ? (
               <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                Overage This Month: {effectiveMonthlyOverage.toLocaleString()} extra emails (${estimatedOverageUsd} estimated at $0.20 / 1,000).
+                {monthlyOverageSent.toLocaleString()} sends counted above the monthly limit.
               </p>
             ) : (
               <p className="text-[11px] text-muted-foreground">
                 {activePlan.overagePer1kUsd !== null
-                  ? `Includes 25,000 sends/month, plus seamless overages at $${activePlan.overagePer1kUsd.toFixed(2)} per 1,000 extra emails.`
+                  ? `Includes ${monthlyLimit.toLocaleString()} sends per calendar month (UTC).`
                   : 'Upgrade to Paid for 25,000 monthly sends, unlimited aliases, compliance tools, and priority support.'}
               </p>
             )}

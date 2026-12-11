@@ -10,7 +10,7 @@ let auth: Auth;
 let db: Firestore;
 
 export function initializeFirebase() {
-  if (!getApps().length) {
+  if (!getApps().some(existing => existing.name === '[DEFAULT]')) {
     app = initializeApp(firebaseConfig);
   } else {
     app = getApp();

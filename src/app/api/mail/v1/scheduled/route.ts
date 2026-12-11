@@ -40,6 +40,7 @@ export async function GET(req: NextRequest) {
           tx.update(ref, {
             status: 'failed',
             claimId: FieldValue.delete(),
+            ...(d.status === 'dispatching' ? { deliveryState: 'unknown' } : {}),
             error: 'Max dispatch attempts exceeded',
             updatedAt: nowIso,
           });
@@ -268,6 +269,8 @@ export async function PATCH(req: NextRequest) {
       }
       tx.update(docRef, {
         status: 'scheduled',
+        ...(d.status === 'failed' && ['failed', 'not_submitted'].includes(d.deliveryState)
+          ? { submissionId: crypto.randomUUID() } : {}),
         sendAt: sendAt.toISOString(),
         requestedSendAt: sendAt.toISOString(),
         attempts: 0,

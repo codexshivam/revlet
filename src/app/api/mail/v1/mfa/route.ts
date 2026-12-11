@@ -15,16 +15,18 @@ function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
 const secret = z.string().regex(/^[A-Z2-7]{16,128}$/).nullable();
 const recordSchema = z.object({
   totpEnabled: z.boolean(), totpSecret: secret, totpPendingSecret: secret,
+  totpEnrollment: z.object({ sessionId: z.string().min(1).max(128), expiresAt: z.number() }).nullable().optional(),
   lastTotpStep: z.number().int().nonnegative().nullable(),
   passkeys: z.array(z.object({
     id: z.string().min(1).max(2048), label: z.string().max(256), createdAt: z.string().max(64),
     publicKeySpki: z.string().max(8192).optional(), publicKeyAlgorithm: z.number().optional(),
     coseKey: z.string().max(8192).optional(), signCount: z.number().int().nonnegative().optional(),
   })).max(64),
-  pendingChallenge: z.object({ challenge: z.string().max(128), type: z.enum(['get', 'create']), expiresAt: z.number() }).nullable(),
+  pendingChallenge: z.object({ challenge: z.string().max(128), type: z.enum(['get', 'create']), sessionId: z.string().min(1).max(128).optional(), expiresAt: z.number() }).nullable(),
   secondaryEmail: z.string().email().max(254).nullable(), secondaryEmailVerified: z.boolean(),
   pendingEmail: z.string().email().max(254).nullable(),
   secondaryOtpHash: z.string().max(128).nullable(), secondaryOtpExpiresAt: z.number().nullable(),
+  secondaryOtpSessionId: z.string().min(1).max(128).nullable().optional(),
   backupCodes: z.array(z.object({ hash: z.string().max(128), usedAt: z.string().max(64).optional() })).max(32),
 });
 

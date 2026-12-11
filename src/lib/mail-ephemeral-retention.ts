@@ -67,11 +67,13 @@ export async function reconcileEphemeralMail() {
             ]);
             const query = responses.find(([method, , call]) => method === 'Email/query' && call === 'q')?.[1];
             const details = responses.find(([method, , call]) => method === 'Email/get' && call === 'g')?.[1];
-            if (!Array.isArray(query?.ids) || !Array.isArray(details?.list) || typeof details.state !== 'string') {
+            if (query?.accountId !== accountId || details?.accountId !== accountId ||
+                !Array.isArray(query.ids) || !Array.isArray(details.list) || !details.state) {
               return { status: 'error' as const };
             }
+            const queriedIds = new Set(query.ids);
             const eligibleIds = details.list.filter((item: any) =>
-              typeof item.id === 'string' && !item.keywords?.$flagged && !item.keywords?.$draft &&
+              typeof item?.id === 'string' && queriedIds.has(item.id) && !item.keywords?.$flagged && !item.keywords?.$draft &&
               typeof item.receivedAt === 'string' && Date.parse(item.receivedAt) < Date.parse(cutoff)
             ).map((item: any) => item.id);
             const hasMore = query.total > query.ids.length || query.ids.length === MAX_MESSAGES_PER_MAILBOX;
@@ -99,7 +101,9 @@ export async function reconcileEphemeralMail() {
               return { status: 'stateMismatch' as const };
             }
             const result = removal.find(([method, , call]) => method === 'Email/set' && call === 'd')?.[1];
-            const destroyed = Array.isArray(result?.destroyed) ? result.destroyed.length : 0;
+            const destroyedIds = result?.accountId === accountId && Array.isArray(result.destroyed)
+              ? new Set(result.destroyed) : new Set();
+            const destroyed = eligibleIds.filter((id: string) => destroyedIds.has(id)).length;
             return {
               status: destroyed === eligibleIds.length ? ('done' as const) : ('partial' as const),
               candidates: eligibleIds.length,

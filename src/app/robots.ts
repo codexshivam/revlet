@@ -1,8 +1,13 @@
+import { MAIL_ADMIN_SECTIONS } from '@/lib/admin-routes';
 import { MetadataRoute } from 'next';
 import { SITE_URL } from '@/lib/seo';
 
 export default function robots(): MetadataRoute.Robots {
   const privateDisallowed = [
+    '/home',
+    '/settings',
+    '/invite',
+    ...Object.keys(MAIL_ADMIN_SECTIONS),
     '/services/',
     '/account/',
     '/management/',

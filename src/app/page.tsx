@@ -13,5 +13,5 @@ export default async function RootPage() {
     redirect("/login")
   }
 
-  redirect("/account/home")
+  redirect("/home")
 }

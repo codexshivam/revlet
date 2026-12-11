@@ -301,7 +301,7 @@ function DashboardShellInner({
               <div className="min-w-0 flex-1 space-y-6">
                 {orgsError && (routeOrgKey || pathname === "/home" || pathname.startsWith("/services/")) ? (
                   <div role="alert" className="mx-auto my-12 max-w-lg space-y-3 rounded-xl border border-border bg-card p-6 text-center">
-                    <h1 className="text-base font-semibold text-foreground">Organizations unavailable</h1>
+                    <h1 className="text-base font-semibold text-foreground">Workspace unavailable</h1>
                     <p className="text-sm text-muted-foreground">{orgsError}</p>
                     <button
                       type="button"

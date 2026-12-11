@@ -1874,7 +1874,7 @@ export default function EmailServiceAdminPage() {
                   <Button variant="outline" className="min-h-control-lg" onClick={() => loadAllMailData(true)} disabled={setupBusy}>Try Again</Button>
                 )}
               </div>
-              <EmailDomainRecords key={selectedOrgId} records={coreDnsRecords} domain={selectedOrg.domain} defaultOpen={!areCoreRecordsVerified} />
+              <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} defaultOpen={!areCoreRecordsVerified} />
             </div>
           </section>
         </div>

@@ -493,8 +493,15 @@ export async function getMailServiceState(idToken: string, orgId: string) {
     const canManagePrimaryDns = primaryInScope && hasOrgPermission(permissions, ['Email: Admin', 'Domains: Manage']);
     const canManageMailService = domainScope.mode === 'all' && canManagePrimaryDns;
     const canViewBilling = domainScope.mode === 'all' && hasOrgPermission(permissions, ['Email: Admin', 'Billing: Read', 'Billing: Manage']);
-    const dkimConfig = readOrgDkimConfig(orgData);
-    const domainRecord = domain ? (await adminDb.collection('organizations').doc(orgId).collection('domains').doc(domain).get()).data() : undefined;
+    let dkimConfig = readOrgDkimConfig(orgData);
+    if (!dkimConfig && domain && canManagePrimaryDns) {
+      dkimConfig = await prepareOrgDkimConfig(orgId, orgData);
+    }
+    let domainRecord = domain ? (await adminDb.collection('organizations').doc(orgId).collection('domains').doc(domain).get()).data() : undefined;
+    if (!domainRecord?.verificationToken && !orgData.mailServiceActive && domain && canManagePrimaryDns) {
+      const verificationToken = await preparePrimaryDomain(orgId, domain);
+      domainRecord = { ...domainRecord, verificationToken };
+    }
     const ownershipRecord: MailRequiredDnsRecord | undefined = !orgData.mailServiceActive && canManagePrimaryDns && domainRecord?.verificationToken
       ? { id: 'txt-ownership', purpose: 'Domain ownership', type: 'TXT', name: `_revlet-verify.${domain}`,
           content: `revlet-verify=${domainRecord.verificationToken}`, ttl: 'Auto', verified: !!domainRecord.ownershipVerifiedAt, required: true }

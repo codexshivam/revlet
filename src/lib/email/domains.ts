@@ -129,7 +129,7 @@ async function resolvePublicDnsRecords(
 
   const records: Array<{ type: string; name: string; content: string; priority?: number }> = [];
 
-  const withTimeout = <T>(promise: Promise<T>, ms = 2500): Promise<T | null> =>
+  const withTimeout = <T>(promise: Promise<T>, ms = 5000): Promise<T | null> =>
     Promise.race([
       promise,
       new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),

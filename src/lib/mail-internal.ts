@@ -227,7 +227,7 @@ export async function ensureStalwartDomainId(
   if (!Array.isArray(domList)) throw new Error('Could not verify Stalwart domains.');
   const existing = domList.find((d) => (d.name || '').toLowerCase() === cleanDomain);
   if (existing?.id) {
-    if (options?.disableAutoDkim && existing.dkimManagement?.['@type'] !== 'Disabled') {
+    if (options?.disableAutoDkim && existing.dkimManagement?.['@type'] !== 'Manual') {
       const changes = await callStalwartJmap([
         [
           'x:Domain/set',
@@ -235,7 +235,7 @@ export async function ensureStalwartDomainId(
             accountId: 'b',
             update: {
               [existing.id]: {
-                dkimManagement: { '@type': 'Disabled' },
+                dkimManagement: { '@type': 'Manual' },
               },
             },
           },
@@ -257,7 +257,7 @@ export async function ensureStalwartDomainId(
   }
 
   const dkimManagement = options?.disableAutoDkim
-    ? { '@type': 'Disabled' }
+    ? { '@type': 'Manual' }
     : {
         '@type': 'Automatic',
         algorithms: { Dkim1RsaSha256: true },

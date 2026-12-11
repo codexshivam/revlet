@@ -54,6 +54,7 @@ export async function POST(req: NextRequest) {
     const expected = Buffer.from((process.env.STALWART_MTA_HOOK_SECRET || '').trim());
     const provided = Buffer.from(supplied);
     if (!expected.length || expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
+      log('warn', 'Unauthorized rspamd-webhook request', { requestId: traceId, action: 'mail.rspamd' });
       return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -103,10 +104,19 @@ export async function POST(req: NextRequest) {
 
     if (isStalwartHook) {
       const { context, envelope, message } = payload;
-      if (context?.stage !== 'data' || !Array.isArray(envelope?.to) || !envelope.to.length
+      const stage = String(context?.stage || '').toLowerCase();
+      if (stage && stage !== 'data') {
+        return NextResponse.json({ action: 'accept' });
+      }
+      if (stage !== 'data' || !Array.isArray(envelope?.to) || !envelope.to.length
         || !envelope.to.every((recipient: { address?: unknown } | null) =>
           typeof recipient?.address === 'string' && recipient.address.length > 0)
-        || !Array.isArray(message?.headers) || typeof message.contents !== 'string') {
+        || !Array.isArray(message?.headers)
+        || (message.contents !== undefined && message.contents !== null && typeof message.contents !== 'string')) {
+        log('warn', `Invalid Stalwart DATA hook payload (stage=${stage}, recipients=${Array.isArray(envelope?.to) ? envelope.to.length : 0}, hasHeaders=${Array.isArray(message?.headers)}, contentsType=${typeof message?.contents})`, {
+          requestId: traceId,
+          action: 'mail.rspamd',
+        });
         return NextResponse.json({ ok: false, error: 'Invalid Stalwart DATA hook payload.' }, { status: 400 });
       }
       if (!action) {

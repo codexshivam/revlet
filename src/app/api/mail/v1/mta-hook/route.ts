@@ -1,3 +1,4 @@
+import { log } from '@/lib/observability/logger';
 import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { createSesSubmissionMarker, MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
 import sanitizeHtml from 'sanitize-html';
@@ -44,11 +45,14 @@ async function inspectParts(mail: ParsedMail, depth = 0, budget = { count: 0, by
 }
 
 export async function POST(req: Request) {
-  if (!matchesBearer(req.headers.get('authorization'), process.env.STALWART_MTA_HOOK_SECRET)) return new Response(null, { status: 401 });
+  if (!matchesBearer(req.headers.get('authorization'), process.env.STALWART_MTA_HOOK_SECRET)) {
+    log('warn', 'Unauthorized mta-hook request', { action: 'mail.mta-hook' });
+    return new Response(null, { status: 401 });
+  }
   try {
     const { context, envelope, message } = await req.json();
     const ports = (process.env.STALWART_SUBMISSION_PORTS || '465').split(',').filter(Boolean).map(Number);
-    if (context?.stage !== 'data') return Response.json({ action: 'accept' });
+    if (String(context?.stage || '').toLowerCase() !== 'data') return Response.json({ action: 'accept' });
     if (!ports.includes(context.server?.port)) return context.sasl?.login ? unavailable() : Response.json({ action: 'accept' });
     const proxyPorts = (process.env.STALWART_TLS_TERMINATED_PORTS || '').split(',').filter(Boolean).map(Number);
     if (!context.sasl?.login || (!context.tls && !proxyPorts.includes(context.server.port)))

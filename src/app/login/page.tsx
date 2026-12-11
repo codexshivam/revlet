@@ -676,6 +676,16 @@ export default function LoginPage() {
     )
   }
 
+  if (authLoading || (user && mfaStep === "none" && !mfaGateError)) {
+    return (
+      <AuthFrame>
+        <div className="flex items-center justify-center py-12">
+          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        </div>
+      </AuthFrame>
+    )
+  }
+
   return (
     <AuthFrame>
       <div className="w-full max-w-[520px] bg-card border border-border rounded-xl p-6 sm:p-8 space-y-6 shadow-sm animate-in fade-in duration-300">

@@ -88,6 +88,19 @@ async function provisionAwsSesByoDkim(
   });
   if (created.ok) {
     await binding.update({ sesIdentityCreated: true });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const check = await callAwsSesV2Api('GET', identityPath);
+      if (
+        check.ok &&
+        check.data?.DkimAttributes?.SigningAttributesOrigin === 'EXTERNAL' &&
+        check.data?.DkimAttributes?.SigningEnabled === true &&
+        check.data?.VerifiedForSendingStatus === true &&
+        check.data?.DkimAttributes?.Status === 'SUCCESS'
+      ) {
+        return true;
+      }
+    }
   } else {
     log('error', '[BYODKIM] Could not create sending identity:', { action: 'domains' });
   }

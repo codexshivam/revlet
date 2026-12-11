@@ -49,6 +49,7 @@ export function OrgSelector({
   const [isAddOrgOpen, setIsAddOrgOpen] = React.useState(false)
   const [newOrgName, setNewOrgName] = React.useState("")
   const [newOrgDomain, setNewOrgDomain] = React.useState("")
+  const [legalAccepted, setLegalAccepted] = React.useState(false)
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [formError, setFormError] = React.useState("")
   const submittingRef = React.useRef(false)
@@ -83,6 +84,11 @@ export function OrgSelector({
       return
     }
 
+    if (!legalAccepted) {
+      setFormError("You must accept the Terms of Service and Privacy Policy to continue.")
+      return
+    }
+
     submittingRef.current = true
     setFormError("")
     setIsSubmitting(true)
@@ -92,6 +98,7 @@ export function OrgSelector({
       const res = await createOrganizationWorkspace(idToken, {
         name: cleanName,
         domain: domainCheck.domain,
+        legalAccepted,
       })
       if (!res.success || !res.data?.id) {
         throw new Error(res.error || "Failed to create organization.")
@@ -288,6 +295,44 @@ export function OrgSelector({
                   Domain name cannot be edited again.
                 </p>
               </div>
+
+              <div className="flex items-start gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  id="add-org-legal-accept"
+                  checked={legalAccepted}
+                  onChange={(e) => {
+                    setLegalAccepted(e.target.checked)
+                    if (formError) setFormError("")
+                  }}
+                  required
+                  className="mt-0.5 h-4 w-4 rounded border-input text-primary focus:ring-primary"
+                />
+                <label
+                  htmlFor="add-org-legal-accept"
+                  className="text-xs text-muted-foreground leading-relaxed cursor-pointer select-none"
+                >
+                  I agree to the{" "}
+                  <a
+                    href="https://revlet.me/terms/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary hover:underline font-medium"
+                  >
+                    Terms of Service
+                  </a>{" "}
+                  and{" "}
+                  <a
+                    href="https://revlet.me/privacy/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-primary hover:underline font-medium"
+                  >
+                    Privacy Policy
+                  </a>
+                  .
+                </label>
+              </div>
             </div>
 
             <DialogFooter className="bg-background/80 p-4 border-t border-border flex items-center justify-end gap-2">
@@ -301,7 +346,7 @@ export function OrgSelector({
               </Button>
               <Button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || !legalAccepted}
                 className="h-control px-4 font-bold rounded-lg bg-primary hover:bg-primary/95 text-primary-foreground shadow-sm"
               >
                 {isSubmitting ? (

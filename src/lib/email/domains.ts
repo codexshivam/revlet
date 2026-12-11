@@ -535,7 +535,11 @@ export async function getMailServiceState(idToken: string, orgId: string) {
   try {
     const { orgData, permissions, isOwner } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Read', 'Email: Add', 'Email: Admin']);
     const domain = (orgData.domain || '').toLowerCase().trim();
-    const dkimConfig = readOrgDkimConfig(orgData);
+    const canManageMailService = hasOrgPermission(permissions, "Email: Admin");
+    let dkimConfig = readOrgDkimConfig(orgData);
+    if (!dkimConfig && domain && canManageMailService) {
+      dkimConfig = await prepareOrgDkimConfig(orgId, orgData);
+    }
     const dnsServiceActive = Boolean(orgData.cloudflareZoneId);
     const liveRecords = dkimConfig && domain ? await resolvePublicDnsRecords(domain, dkimConfig) : [];
     const requiredDnsRecords = dkimConfig ? buildRequiredDnsRecords(domain, dkimConfig, liveRecords) : [];

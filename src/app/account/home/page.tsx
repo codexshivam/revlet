@@ -124,6 +124,7 @@ export default function AccountHomePage() {
   const [isSignOutOpen, setIsSignOutOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [editingOrg, setEditingOrg] = useState<Organization | null>(null)
+  const [legalAccepted, setLegalAccepted] = useState(false)
   const [deleteConfirmName, setDeleteConfirmName] = useState("")
   const [errors, setErrors] = useState<Record<string, string>>({})
 
@@ -239,6 +240,7 @@ export default function AccountHomePage() {
 
   const handleOpenCreate = () => {
     setEditingOrg(null)
+    setLegalAccepted(false)
     setErrors({})
     setFormData({
       name: "",
@@ -300,6 +302,7 @@ export default function AccountHomePage() {
           contactPhone: formData.contactPhone.trim(),
           contactEmail: formData.contactEmail.trim(),
           description: formData.description.trim(),
+          legalAccepted,
         })
         if (!createRes.success || !createRes.data?.id) {
           throw new Error(createRes.error || "Failed to register organization.")
@@ -1035,6 +1038,42 @@ export default function AccountHomePage() {
                       </div>
                     </div>
                   )}
+                  {!editingOrg && (
+                    <div className="flex items-start gap-2 pt-2">
+                      <input
+                        type="checkbox"
+                        id="register-org-legal-accept"
+                        checked={legalAccepted}
+                        onChange={(e) => setLegalAccepted(e.target.checked)}
+                        required
+                        className="mt-0.5 h-4 w-4 rounded border-input text-primary focus:ring-primary"
+                      />
+                      <label
+                        htmlFor="register-org-legal-accept"
+                        className="text-xs text-muted-foreground leading-relaxed cursor-pointer select-none"
+                      >
+                        I agree to the{" "}
+                        <a
+                          href="https://revlet.me/terms/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-primary hover:underline font-medium"
+                        >
+                          Terms of Service
+                        </a>{" "}
+                        and{" "}
+                        <a
+                          href="https://revlet.me/privacy/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-primary hover:underline font-medium"
+                        >
+                          Privacy Policy
+                        </a>
+                        .
+                      </label>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1048,7 +1087,7 @@ export default function AccountHomePage() {
                 </Button>
                 <Button
                   onClick={handleSaveOrg}
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || (!editingOrg && !legalAccepted)}
                   className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-5 rounded-lg"
                 >
                   {isSubmitting ? (

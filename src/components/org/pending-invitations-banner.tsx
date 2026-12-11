@@ -86,8 +86,10 @@ export function PendingInvitationsBanner() {
       await loadPending()
       const perms = Array.isArray(res.data?.primaryPerms) ? res.data.primaryPerms : []
       if (key !== "ALL" && perms.length > 0) {
-        if (perms.every((p: string) => p.startsWith("Email:"))) {
-          router.push("/accounts")
+        if (perms.every((p: string) => p.startsWith("DNS:"))) {
+          router.push("/services/dns")
+        } else if (perms.every((p: string) => p.startsWith("Email:"))) {
+          router.push("/services/email")
         }
       }
     } catch (err: any) {

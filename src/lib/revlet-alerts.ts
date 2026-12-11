@@ -16,10 +16,9 @@ function awsSha256Hex(data: string): string {
 const awsCredentialProvider = defaultProvider();
 
 export async function callAwsSesV2Api(
-  method: 'POST' | 'GET' | 'PUT' | 'DELETE',
+  method: 'POST' | 'GET' | 'PUT',
   path: string,
-  bodyObj?: Record<string, unknown>,
-  query: Record<string, string> = {},
+  bodyObj?: Record<string, unknown>
 ): Promise<{ ok: boolean; status: number; data: any; fallbackSafe?: boolean }> {
   const region = (process.env.REVLET_AWS_REGION || process.env.AWS_REGION || '').trim()
     || (process.env.NODE_ENV === 'production' ? '' : 'ap-south-1');
@@ -48,15 +47,10 @@ export async function callAwsSesV2Api(
     `x-amz-date:${amzDate}\n` +
     (sessionToken ? `x-amz-security-token:${sessionToken}\n` : '');
   const signedHeaders = 'content-type;host;x-amz-date' + (sessionToken ? ';x-amz-security-token' : '');
-  const encode = (value: string) => encodeURIComponent(value).replace(/[!'()*]/g, character =>
-    `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
-  const canonicalQuery = Object.entries(query)
-    .map(([key, value]) => `${encode(key)}=${encode(value)}`)
-    .sort().join('&');
   const canonicalRequest = [
     method,
     path,
-    canonicalQuery,
+    '',
     canonicalHeaders,
     signedHeaders,
     payloadHash,
@@ -84,7 +78,7 @@ export async function callAwsSesV2Api(
     `SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
   try {
-    const res = await fetch(`https://${host}${path}${canonicalQuery ? `?${canonicalQuery}` : ''}`, {
+    const res = await fetch(`https://${host}${path}`, {
       method,
       headers: {
         'content-type': 'application/json',
@@ -94,7 +88,6 @@ export async function callAwsSesV2Api(
       },
       body: method === 'POST' || method === 'PUT' ? bodyStr : undefined,
       cache: 'no-store',
-      redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
     const data = await res.json().catch(() => ({}));
@@ -653,7 +646,7 @@ async function dispatchRevletSesEmail(params: {
   fromAddress: string;
   senderBadge: string;
   defaultCta?: { url: string; label: string };
-}): Promise<{ sent: boolean; status: number; messageId?: string }> {
+}): Promise<{ sent: boolean; status: number }> {
   const recipients = (Array.isArray(params.payload.to) ? params.payload.to : [params.payload.to])
     .map((addr) => stripHeaderInjection(addr).toLowerCase())
     .filter((addr) => addr.length <= 254 && STRICT_EMAIL_RE.test(addr));
@@ -693,12 +686,7 @@ async function dispatchRevletSesEmail(params: {
   });
 
   if (apiRes.ok) {
-    const messageId = apiRes.data?.MessageId;
-    if (typeof messageId === 'string' && messageId.trim()) {
-      return { sent: true, status: apiRes.status, messageId };
-    }
-    console.error('[revlet-alerts] SES response did not confirm message acceptance.');
-    return { sent: false, status: 502 };
+    return { sent: true, status: apiRes.status };
   }
 
   console.error('[revlet-alerts] SES v2 API failed:', {
@@ -717,7 +705,10 @@ async function dispatchRevletSesEmail(params: {
   });
 
   if (!smtpOk) {
-    console.error('[revlet-alerts] SES SMTP fallback also failed:', { recipientCount: recipients.length });
+    console.error('[revlet-alerts] SES SMTP fallback also failed:', {
+      from: safeFromAddress,
+      to: recipients,
+    });
   }
 
   return { sent: smtpOk, status: smtpOk ? 200 : apiRes.status || 502 };
@@ -763,7 +754,7 @@ export async function sendRevletAlertEmail(params: {
  */
 export async function sendRevletAccountEmail(
   params: RevletEmailPayload & { from?: string; senderBadge?: string }
-): Promise<{ sent: boolean; status: number; messageId?: string }> {
+): Promise<{ sent: boolean; status: number }> {
   const fromAddress = (
     params.from ||
     process.env.REVLET_ACCOUNTS_FROM ||

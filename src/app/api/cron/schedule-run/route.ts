@@ -1,5 +1,3 @@
-import { reconcileMailQuota } from '@/lib/mail-quota-window';
-import { retryPendingAccountErasures } from '@/lib/account-erasure';
 import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
@@ -46,15 +44,6 @@ async function executeScheduledRun(request: NextRequest) {
   const results: Record<string, unknown> = {};
   let hasFailure = false;
 
-  try {
-    const erasures = await retryPendingAccountErasures();
-    results.accountErasures = erasures;
-    if (erasures.failed > 0) hasFailure = true;
-  } catch {
-    results.accountErasures = { error: 'Account erasure reconciliation failed' };
-    hasFailure = true;
-  }
-
   // 1. Purge expired organization mail data & 14-day Spam/Trash retention
   try {
     results.purgeExpired = await purgeExpiredMailData();
@@ -75,7 +64,10 @@ async function executeScheduledRun(request: NextRequest) {
   try {
     const forceQuotaReset = request.nextUrl.searchParams.get('forceQuotaReset') === 'true';
     const now = new Date();
+    const nowMs = now.getTime();
+    const oneDayAgo = nowMs - 24 * 60 * 60 * 1000;
     const todayUtc = now.toISOString().slice(0, 10);
+    const currentMonthKey = now.toISOString().slice(0, 7);
     const stateRef = adminDb.collection('system').doc('schedulerState');
     const stateSnap = await stateRef.get();
     const lastQuotaResetDay = stateSnap.data()?.lastQuotaResetDay;
@@ -91,10 +83,41 @@ async function executeScheduledRun(request: NextRequest) {
       for (const orgDoc of orgsSnap.docs) {
         const rolled = await adminDb.runTransaction(async (tx) => {
           const freshSnap = await tx.get(orgDoc.ref);
-          if (!freshSnap.exists || freshSnap.get('mailServiceActive') !== true) return false;
-          const { update, rolledMonth } = reconcileMailQuota(freshSnap.data() || {}, new Date(), true);
-          tx.update(orgDoc.ref, { ...update, mailQuotaLastResetAt: FieldValue.serverTimestamp() });
-          return rolledMonth;
+          if (!freshSnap.exists) return false;
+          const orgData = freshSnap.data() || {};
+          const existingHourly: Record<string, number> = orgData.mailHourlyBuckets || {};
+          const activeHourly: Record<string, number> = {};
+          let rollingDailySent = 0;
+          for (const [key, count] of Object.entries(existingHourly)) {
+            const bucketTime = new Date(key + ':00:00.000Z').getTime();
+            if (!isNaN(bucketTime) && bucketTime >= oneDayAgo) {
+              const val = typeof count === 'number' ? count : 0;
+              activeHourly[key] = val;
+              rollingDailySent += val;
+            }
+          }
+
+          const isNewMonth = Boolean(
+            orgData.mailMonthlyBucket && orgData.mailMonthlyBucket !== currentMonthKey
+          );
+          const updatePayload: Record<string, unknown> = {
+            mailHourlyBuckets: activeHourly,
+            mailDailySent: rollingDailySent,
+            mailQuotaSentToday: rollingDailySent,
+            mailDailyBucket: todayUtc,
+            mailQuotaLastResetAt: FieldValue.serverTimestamp(),
+          };
+          if (isNewMonth) {
+            updatePayload.mailMonthlySent = 0;
+            updatePayload.mailMonthlyOverageSent = 0;
+            updatePayload.mailDailyBuckets = {};
+            updatePayload.mailMonthlyBucket = currentMonthKey;
+          } else if (!orgData.mailMonthlyBucket) {
+            updatePayload.mailMonthlyBucket = currentMonthKey;
+          }
+
+          tx.set(orgDoc.ref, updatePayload, { merge: true });
+          return isNewMonth;
         });
         if (rolled) monthlyRolloverCount++;
         reconciledOrgsCount++;
@@ -144,16 +167,13 @@ async function executeScheduledRun(request: NextRequest) {
       signal: AbortSignal.timeout(45000),
     });
     const schedBody = await schedRes.json().catch(() => ({}));
-    const dispatched = schedRes.ok && schedBody.ok === true;
-    if (!dispatched) hasFailure = true;
+    if (!schedRes.ok) {
+      hasFailure = true;
+    }
     results.scheduledMailDispatch = {
       status: schedRes.status,
-      ok: dispatched,
-      claimed: schedBody.claimed,
-      sentCount: schedBody.sentCount,
-      failedCount: schedBody.failedCount,
-      retriedCount: schedBody.retriedCount,
-      transitionFailures: schedBody.transitionFailures,
+      ok: schedRes.ok,
+      ...schedBody,
     };
   } catch (err: any) {
     hasFailure = true;

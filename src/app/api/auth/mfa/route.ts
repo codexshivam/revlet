@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
       readPrivateMfaState(decoded.uid),
       userRef.collection('mfaPasskeys').get(),
       checkUserEnforceMfa(decoded.uid),
-      adminAuth.getUser(decoded.uid),
+      adminAuth.getUser(decoded.uid).catch(() => null),
     ]);
 
     const passkeys = passkeysSnap.docs.map((d) => ({

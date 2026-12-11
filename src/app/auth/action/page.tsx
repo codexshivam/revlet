@@ -1,6 +1,6 @@
 "use client"
 
-import React, { Suspense, useEffect, useRef, useState } from "react"
+import React, { Suspense, useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import {
@@ -12,6 +12,7 @@ import {
 import { useAuth } from "@/firebase"
 import { syncAccountProfile } from "@/app/actions/account-privacy"
 
+const processedOobCodes = new Set<string>()
 import { AuthFrame } from "@/components/layout/auth-frame"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -36,7 +37,6 @@ function AuthActionContent() {
   const oobCode = searchParams.get("oobCode") || ""
   const continueUrl = searchParams.get("continueUrl") || "/login"
 
-  const verification = useRef<{ code: string; promise: ReturnType<typeof checkActionCode> } | null>(null)
   const [status, setStatus] = useState<"verifying" | "ready" | "submitting" | "success" | "error">("verifying")
   const [accountEmail, setAccountEmail] = useState<string>("")
   const [newPassword, setNewPassword] = useState("")
@@ -55,18 +55,6 @@ function AuthActionContent() {
 
     let cancelled = false
 
-    const applyCode = () => {
-      if (verification.current?.code === oobCode) return verification.current.promise
-      const promise = checkActionCode(auth, oobCode).then(async info => {
-        await applyActionCode(auth, oobCode)
-        return info
-      }).catch(error => {
-        if (verification.current?.promise === promise) verification.current = null
-        throw error
-      })
-      verification.current = { code: oobCode, promise }
-      return promise
-    }
     const processCode = async () => {
       try {
         if (mode === "resetPassword") {
@@ -78,20 +66,16 @@ function AuthActionContent() {
         }
 
         if (mode === "verifyEmail" || mode === "verifyAndChangeEmail") {
-          const info = await applyCode()
+          const actionKey = `${mode}:${oobCode}`
+          if (processedOobCodes.has(actionKey)) return
+          processedOobCodes.add(actionKey)
+          const info = await checkActionCode(auth, oobCode)
+          await applyActionCode(auth, oobCode)
           if (cancelled) return
           if (auth.currentUser) {
             try {
               await auth.currentUser.reload()
               const freshToken = await auth.currentUser.getIdToken(true)
-              if (mode === "verifyEmail") {
-                void fetch("/api/auth/action-email", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json", Authorization: `Bearer ${freshToken}` },
-                  body: JSON.stringify({ type: "welcome" }),
-                  keepalive: true,
-                }).catch(() => {});
-              }
               await syncAccountProfile(freshToken)
             } catch {
               // Non-blocking profile sync
@@ -114,7 +98,11 @@ function AuthActionContent() {
         }
 
         if (mode === "recoverEmail") {
-          const info = await applyCode()
+          const actionKey = `${mode}:${oobCode}`
+          if (processedOobCodes.has(actionKey)) return
+          processedOobCodes.add(actionKey)
+          const info = await checkActionCode(auth, oobCode)
+          await applyActionCode(auth, oobCode)
           if (cancelled) return
           if (auth.currentUser) {
             try {

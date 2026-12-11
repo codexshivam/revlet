@@ -1,5 +1,3 @@
-import { readMailQuota } from '@/lib/mail-quota-window';
-import { isActiveAccountDomain } from './email/account-domains';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
 import { adminDb } from '@/firebase/admin';
@@ -116,13 +114,8 @@ export async function callStalwartJmap(
   });
 
   const { ok, data } = await stalwartJsonRequest(`${baseUrl}/jmap/`, authHeader, bodyStr, 6000);
-  if (!ok || !Array.isArray(data?.methodResponses) ||
-      !data.methodResponses.every((response: unknown) =>
-        Array.isArray(response) && response.length === 3 && typeof response[0] === 'string' &&
-        response[1] && typeof response[1] === 'object' && typeof response[2] === 'string')) {
-    throw new Error('Stalwart JMAP request failed.');
-  }
-  return data.methodResponses;
+  if (!ok || !Array.isArray(data?.methodResponses)) throw new Error('Stalwart JMAP request failed.');
+  return Array.isArray(data?.methodResponses) ? data.methodResponses : [];
 }
 
 export async function findStalwartAccountById(accountId: string): Promise<any | null> {
@@ -131,18 +124,11 @@ export async function findStalwartAccountById(accountId: string): Promise<any | 
   const getRes = await callStalwartJmap([
     ['x:Account/get', { accountId: 'b', ids: [cleanId] }, 'accById'],
   ]);
-  const result = getRes.find(([method, , tag]) => method === 'x:Account/get' && tag === 'accById')?.[1];
-  if (!Array.isArray(result?.list)) throw new Error('Could not verify the Stalwart principal.');
-  return result.list.find((account: any) => account?.id === cleanId) || null;
+  const list: any[] = getRes.find((r) => r[0] === 'x:Account/get' && r[2] === 'accById')?.[1]?.list || [];
+  return list.find((a) => a?.id === cleanId) || null;
 }
 
 export async function findStalwartAccountByEmail(cleanEmail: string): Promise<any | null> {
-  const selectPrimary = (accounts: any[]) => {
-    const matches = accounts.filter(account =>
-      typeof account?.emailAddress === 'string' && account.emailAddress.trim().toLowerCase() === cleanEmail);
-    if (matches.length > 1) throw new Error('Stalwart returned ambiguous mailbox principals.');
-    return matches[0] || null;
-  };
   const queryRes = await callStalwartJmap([
     ['x:Account/query', { accountId: 'b', filter: { text: cleanEmail }, limit: 10 }, 'accQuery'],
   ]);
@@ -152,7 +138,7 @@ export async function findStalwartAccountByEmail(cleanEmail: string): Promise<an
       ['x:Account/get', { accountId: 'b', ids: queriedIds }, 'accGet'],
     ]);
     const list: any[] = getRes.find((r) => r[0] === 'x:Account/get')?.[1]?.list || [];
-    const matched = selectPrimary(list);
+    const matched = list.find((a) => (a.emailAddress || '').toLowerCase() === cleanEmail);
     if (matched) return matched;
   }
 
@@ -162,13 +148,13 @@ export async function findStalwartAccountByEmail(cleanEmail: string): Promise<an
   ]);
   const accList = fallbackRes.find((r) => r[0] === 'x:Account/get')?.[1]?.list;
   if (!Array.isArray(accList)) throw new Error('Could not verify mailbox principals.');
-  return selectPrimary(accList);
+  return accList.find((a) => (a.emailAddress || '').toLowerCase() === cleanEmail) || null;
 }
 
 export async function dispatchStalwartApi(
   method: 'POST' | 'PATCH' | 'DELETE' | 'GET',
   endpoint: string,
-  expectedPrincipalId?: string
+  _body?: unknown
 ): Promise<{ ok: boolean; status: number }> {
   const { enabled } = getStalwartConfig();
   if (!enabled) {
@@ -181,11 +167,7 @@ export async function dispatchStalwartApi(
       .toLowerCase()
       .trim();
     try {
-      const matched = expectedPrincipalId
-        ? await findStalwartAccountById(expectedPrincipalId) : await findStalwartAccountByEmail(emailTarget);
-      if (matched && String(matched.emailAddress || '').trim().toLowerCase() !== emailTarget) {
-        return { ok: false, status: 409 };
-      }
+      const matched = await findStalwartAccountByEmail(emailTarget);
       if (!matched?.id) {
         return { ok: true, status: 200 };
       }
@@ -210,7 +192,7 @@ export async function dispatchStalwartApi(
     }
   }
 
-  return { ok: false, status: 405 };
+  return { ok: true, status: 200 };
 }
 
 export async function ensureStalwartDomainId(
@@ -223,19 +205,18 @@ export async function ensureStalwartDomainId(
   const responses = await callStalwartJmap([
     ['x:Domain/get', { accountId: 'b', ids: null }, 'domList'],
   ]);
-  const domList = responses.find(([method, , tag]) => method === 'x:Domain/get' && tag === 'domList')?.[1]?.list;
-  if (!Array.isArray(domList)) throw new Error('Could not verify Stalwart domains.');
+  const domList: any[] = responses.find((r) => r[0] === 'x:Domain/get')?.[1]?.list || [];
   const existing = domList.find((d) => (d.name || '').toLowerCase() === cleanDomain);
   if (existing?.id) {
-    if (options?.disableAutoDkim && existing.dkimManagement?.['@type'] !== 'Manual') {
-      const changes = await callStalwartJmap([
+    if (options?.disableAutoDkim && existing.dkimManagement?.['@type'] !== 'Disabled') {
+      await callStalwartJmap([
         [
           'x:Domain/set',
           {
             accountId: 'b',
             update: {
               [existing.id]: {
-                dkimManagement: { '@type': 'Manual' },
+                dkimManagement: { '@type': 'Disabled' },
               },
             },
           },
@@ -250,14 +231,12 @@ export async function ensureStalwartDomainId(
           'reloadDom',
         ],
       ]);
-      const updated = changes.find(([method, , tag]) => method === 'x:Domain/set' && tag === 'updDomDkim')?.[1]?.updated;
-      if (!Object.hasOwn(updated || {}, existing.id)) throw new Error('Could not disable Stalwart DKIM for this domain.');
     }
     return existing.id;
   }
 
   const dkimManagement = options?.disableAutoDkim
-    ? { '@type': 'Manual' }
+    ? { '@type': 'Disabled' }
     : {
         '@type': 'Automatic',
         algorithms: { Dkim1RsaSha256: true },
@@ -302,9 +281,7 @@ export async function syncStalwartDomainPrincipal(
   domain: string,
   options?: { disableAutoDkim?: boolean }
 ) {
-  const domainId = await ensureStalwartDomainId(domain, options);
-  if (!domainId) throw new Error("Could not provision the mail domain.");
-  return domainId;
+  await ensureStalwartDomainId(domain, options);
 }
 
 export async function syncStalwartUserPrincipal(params: {
@@ -315,11 +292,9 @@ export async function syncStalwartUserPrincipal(params: {
   domain: string;
   isCatchAllTarget: boolean;
   requireExisting?: boolean;
-  allowInactiveAccount?: boolean;
   isCreate?: boolean;
   expectedPrincipalId?: string | null;
   disabled?: boolean;
-  paused?: boolean;
 }) {
   const cleanEmail = params.primaryEmail.toLowerCase().trim();
   const [localPart, domainPart] = cleanEmail.split('@');
@@ -333,20 +308,30 @@ export async function syncStalwartUserPrincipal(params: {
   let existingAcc = params.expectedPrincipalId
     ? await findStalwartAccountById(params.expectedPrincipalId)
     : null;
-  const matchesTarget = (account: any) => {
-    const primary = String(account?.emailAddress || '').toLowerCase().trim();
-    if (primary) return primary === cleanEmail;
-    return String(account?.name || '').toLowerCase().trim() === localPart &&
-      String(account?.domainId || '') === String(domainId);
+  const hasAliasMatch = (acc: any, targetLocal: string, targetDomId: string) => {
+    const aliasesObj = acc?.aliases;
+    if (!aliasesObj || typeof aliasesObj !== 'object') return false;
+    return Object.values(aliasesObj).some((al: any) => {
+      if (!al || typeof al !== 'object') return false;
+      return (
+        String(al.name || '').toLowerCase().trim() === targetLocal &&
+        String(al.domainId || '') === String(targetDomId)
+      );
+    });
   };
-  const selectPrimary = (accounts: any[]) => {
-    const matches = accounts.filter(matchesTarget);
-    if (matches.length > 1) throw new Error('Stalwart returned ambiguous mailbox principals.');
-    return matches[0] ?? null;
+  const matchesTarget = (acc: any) => {
+    if (!acc) return false;
+    if (String(acc.emailAddress || '').toLowerCase().trim() === cleanEmail) return true;
+    if (
+      String(acc.name || '').toLowerCase().trim() === localPart &&
+      String(acc.domainId || '') === String(domainId)
+    ) {
+      return true;
+    }
+    return hasAliasMatch(acc, localPart, domainId);
   };
-  if (params.expectedPrincipalId && (!existingAcc || !matchesTarget(existingAcc))) {
-    if (!existingAcc && !params.requireExisting && (params.disabled || params.paused)) return null;
-    throw new Error('Existing mailbox could not be verified.');
+  if (existingAcc && !matchesTarget(existingAcc)) {
+    existingAcc = null;
   }
   if (!existingAcc) {
     existingAcc = await findStalwartAccountByEmail(cleanEmail);
@@ -361,7 +346,7 @@ export async function syncStalwartUserPrincipal(params: {
         ['x:Account/get', { accountId: 'b', ids: qIds }, 'accByNameG'],
       ]);
       const qList: any[] = qGet.find((r) => r[0] === 'x:Account/get' && r[2] === 'accByNameG')?.[1]?.list || [];
-      existingAcc = selectPrimary(qList);
+      existingAcc = qList.find(matchesTarget) || qList[0] || null;
     }
   }
   let allList: any[] = [];
@@ -369,16 +354,14 @@ export async function syncStalwartUserPrincipal(params: {
     const allRes = await callStalwartJmap([
       ['x:Account/get', { accountId: 'b', ids: null, properties: ['id', 'emailAddress', 'name', 'domainId', 'aliases', 'description'] }, 'accByDomain'],
     ]);
-    const accounts = allRes.find((r) => r[0] === 'x:Account/get' && r[2] === 'accByDomain')?.[1]?.list;
-    if (!Array.isArray(accounts)) throw new Error('Could not verify mailbox principals.');
-    allList = accounts;
-    existingAcc = selectPrimary(allList);
+    allList = allRes.find((r) => r[0] === 'x:Account/get' && r[2] === 'accByDomain')?.[1]?.list || [];
+    existingAcc = allList.find(matchesTarget) || null;
   }
 
   if (params.requireExisting && !existingAcc) throw new Error('Existing mailbox could not be verified.');
   // Never create a brand-new Stalwart mailbox when suspending or deleting an account
   // that no longer exists on the mail server.
-  if (!existingAcc && (params.disabled || params.paused)) {
+  if (!existingAcc && params.disabled) {
     return null;
   }
 
@@ -395,8 +378,7 @@ export async function syncStalwartUserPrincipal(params: {
             [domainPart, aDomain].map(name => adminDb.collection('mailDomainBindings').doc(name).get())
           );
           const orgId = primaryBinding.get('orgId');
-          const account = typeof orgId === 'string' ? await adminDb.collection('organizations').doc(orgId).get() : null;
-          if (!account || !await isActiveAccountDomain(account, aDomain, aliasBinding, false, params.allowInactiveAccount)) {
+          if (!orgId || aliasBinding.get('orgId') !== orgId) {
             throw new Error('Alias domain is not owned by this mailbox organization.');
           }
         }
@@ -478,13 +460,13 @@ export async function syncStalwartUserPrincipal(params: {
     description: params.displayName || existingAcc.description || localPart,
     aliases: aliasesMap,
   };
-  if (params.disabled === true || params.paused === true) {
+  if (params.disabled === true) {
     updateFields.permissions = {
       '@type': 'Merge',
       enabledPermissions: {},
       disabledPermissions: {
         authenticate: true,
-        ...(params.disabled && { emailReceive: true }),
+        emailReceive: true,
         emailSend: true,
       },
     };
@@ -521,27 +503,14 @@ export async function syncStalwartUserPrincipal(params: {
   return typeof existingAcc.id === 'string' && existingAcc.id ? existingAcc.id : null;
 }
 
-export async function buildStalwartMailingAliasMap(aliases: string[]) {
-  const entries = await Promise.all(aliases.map(async (email, index) => {
-    const [name, domain] = email.split('@');
-    const domainId = await ensureStalwartDomainId(domain);
-    if (!domainId) throw new Error('The alias domain is unavailable.');
-    return [String(index), { name, domainId, enable: true }] as const;
-  }));
-  return Object.fromEntries(entries);
-}
-
 export async function syncStalwartSharedMailboxPrincipal(params: {
   email: string;
-  aliases?: string[];
-  isCreate?: boolean;
-  expectedPrincipalId?: string;
   displayName: string;
   delegates: Array<{ email: string; accessLevel: 'FULL_ACCESS' | 'SEND_AS' | 'READ_ONLY' }>;
 }) {
   const cleanEmail = (params.email || '').toLowerCase().trim();
   const [localPart, domainPart] = cleanEmail.split('@');
-  if (!localPart || !domainPart) throw new Error('Invalid shared mailbox address.');
+  if (!localPart || !domainPart) return;
 
   const domainId = await ensureStalwartDomainId(domainPart);
   if (!domainId) {
@@ -551,15 +520,10 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
   const mlResponses = await callStalwartJmap([
     ['x:MailingList/get', { accountId: 'b', ids: null }, 'mlList'],
   ]);
-  const routes = mlResponses.find(([method, , tag]) => method === 'x:MailingList/get' && tag === 'mlList')?.[1]?.list;
-  if (!Array.isArray(routes)) throw new Error('Could not verify mailing list routes.');
-  const matches = routes.filter(route => typeof route?.emailAddress === 'string' && route.emailAddress.trim().toLowerCase() === cleanEmail);
-  if (matches.length > 1) throw new Error('The shared mailbox route is ambiguous.');
-  const existingMl = matches[0];
-  if (params.isCreate && existingMl) throw new Error('A provider route already exists for this address.');
-  if (params.expectedPrincipalId && existingMl?.id !== params.expectedPrincipalId) {
-    throw new Error('The shared mailbox provider route could not be verified.');
-  }
+  const mlList: any[] = mlResponses.find((r) => r[0] === 'x:MailingList/get')?.[1]?.list || [];
+  const existingMl = mlList.find(
+    (m) => (m.emailAddress || '').toLowerCase() === cleanEmail
+  );
 
   // Inbound mail to a Shared Mailbox is delivered to FULL_ACCESS and READ_ONLY delegates
   const recipientsEntries = new Map<string, boolean>();
@@ -575,7 +539,6 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
       recipientsEntries.set(cleanMem, true);
     }
   }
-  const aliasMap = params.aliases === undefined ? {} : { aliases: await buildStalwartMailingAliasMap(params.aliases) };
   const recipientsMap: Record<string, boolean> = Object.fromEntries(recipientsEntries);
 
   if (!existingMl) {
@@ -590,7 +553,6 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
               domainId,
               description: params.displayName || localPart,
               recipients: recipientsMap,
-              ...aliasMap,
             },
           },
         },
@@ -598,14 +560,13 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
       ],
     ]);
     const setResp = createRes.find((r) => r[0] === 'x:MailingList/set' && r[2] === 'createSharedMl')?.[1];
-    if (typeof setResp?.created?.ml0?.id !== 'string' || !setResp.created.ml0.id) {
+    if (setResp?.notCreated?.ml0 || !setResp?.created?.ml0) {
       const errDesc =
         setResp?.notCreated?.ml0?.description ||
         setResp?.notCreated?.ml0?.type ||
         'Provider rejected shared mailbox creation.';
       throw new Error(String(errDesc));
     }
-    return setResp.created.ml0.id as string;
   } else {
     const updRes = await callStalwartJmap([
       [
@@ -616,7 +577,6 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
             [existingMl.id]: {
               description: params.displayName || existingMl.description || localPart,
               recipients: recipientsMap,
-              ...aliasMap,
             },
           },
         },
@@ -631,11 +591,10 @@ export async function syncStalwartSharedMailboxPrincipal(params: {
         'Provider rejected shared mailbox update.';
       throw new Error(String(errDesc));
     }
-    return String(existingMl.id);
   }
 }
 
-export async function deleteStalwartSharedMailboxPrincipal(email: string, expectedPrincipalId?: string, ownershipUnconfirmed = false) {
+export async function deleteStalwartSharedMailboxPrincipal(email: string) {
   const cleanEmail = (email || '').toLowerCase().trim();
   if (!cleanEmail) return;
   try {
@@ -644,11 +603,9 @@ export async function deleteStalwartSharedMailboxPrincipal(email: string, expect
     ]);
     const mlList = mlRes.find((r) => r[0] === 'x:MailingList/get')?.[1]?.list;
     if (!Array.isArray(mlList)) throw new Error('Could not list shared mailbox principals.');
-    const matches = mlList.filter(route => typeof route?.emailAddress === 'string' && route.emailAddress.trim().toLowerCase() === cleanEmail);
-    if (matches.length > 1 || (matches.length === 1 && (ownershipUnconfirmed || (expectedPrincipalId && matches[0].id !== expectedPrincipalId)))) {
-      throw new Error('The shared mailbox provider route could not be verified.');
-    }
-    const targetMl = matches[0];
+    const targetMl = mlList.find(
+      (m) => (m.emailAddress || '').toLowerCase() === cleanEmail
+    );
     if (targetMl?.id) {
       const response = await callStalwartJmap([
         ['x:MailingList/set', { accountId: 'b', destroy: [targetMl.id] }, 'delSharedMl'],
@@ -663,15 +620,57 @@ export async function deleteStalwartSharedMailboxPrincipal(email: string, expect
 }
 
 export async function calculateRollingQuota(orgData: any) {
-  const quota = readMailQuota(orgData, new Date());
-  const existing = orgData.mailHourlyBuckets || {};
+  const now = new Date();
+  const nowMs = now.getTime();
+  const oneDayAgo = nowMs - 24 * 60 * 60 * 1000;
+  const currentMonthKey = now.toISOString().slice(0, 7);
+
+  // 1. Calculate 24-hour rolling window from hourly buckets
+  let dailySentCount = 0;
+  const hourlyBuckets: Record<string, number> = orgData.mailHourlyBuckets || {};
+  const cleanedHourlyMap = new Map<string, number>();
+  let hasHourlyChanges = false;
+
+  for (const [key, count] of Object.entries(hourlyBuckets)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    const bucketTime = new Date(key + ':00:00.000Z').getTime();
+    if (!isNaN(bucketTime) && bucketTime >= oneDayAgo) {
+      const val = typeof count === 'number' ? count : 0;
+      dailySentCount += val;
+      cleanedHourlyMap.set(key, val);
+    } else {
+      hasHourlyChanges = true;
+    }
+  }
+  const cleanedHourly: Record<string, number> = Object.fromEntries(cleanedHourlyMap);
+
+  // Fallback for legacy format before hourly buckets
+  if (Object.keys(hourlyBuckets).length === 0 && orgData.mailDailyBucket) {
+    const legacyDayTime = new Date(orgData.mailDailyBucket + 'T00:00:00.000Z').getTime();
+    if (!isNaN(legacyDayTime) && legacyDayTime >= oneDayAgo) {
+      dailySentCount = orgData.mailDailySent ?? 0;
+    } else {
+      dailySentCount = 0; // Expired 24-hour window
+    }
+  }
+
+  // 2. Calculate Monthly Sent Count for Current Calendar Month
+  let monthlySentCount = 0;
+  const isCurrentMonth = !orgData.mailMonthlyBucket || orgData.mailMonthlyBucket === currentMonthKey;
+
+  if (isCurrentMonth) {
+    monthlySentCount = Math.max(0, Number(orgData.mailMonthlySent ?? 0));
+  } else {
+    // New calendar month rollover
+    monthlySentCount = 0;
+  }
+
   return {
-    dailySentCount: quota.daily,
-    monthlySentCount: quota.monthly,
-    cleanedHourly: quota.hourly,
+    dailySentCount,
+    monthlySentCount,
+    cleanedHourly,
     cleanedDaily: orgData.mailDailyBuckets || {},
-    hasChanges: Object.keys(existing).length !== Object.keys(quota.hourly).length ||
-      Object.entries(quota.hourly).some(([key, count]) => existing[key] !== count),
+    hasChanges: hasHourlyChanges,
   };
 }
 
@@ -1001,8 +1000,7 @@ export async function purgeExpiredMailData(): Promise<{
 
             // Remove Stalwart principal before deleting Firestore record so failed cleanups retry next run
             if (userEmail) {
-              const delRes = await dispatchStalwartApi('DELETE', `/api/principal/${encodeURIComponent(userEmail)}`,
-                typeof uData.stalwartAccountId === 'string' ? uData.stalwartAccountId : undefined);
+              const delRes = await dispatchStalwartApi('DELETE', `/api/principal/${encodeURIComponent(userEmail)}`);
               if (!delRes.ok && delRes.status !== 404) {
                 continue;
               }
@@ -1161,8 +1159,7 @@ export async function isEmailAddressTakenInOrg(
   for (const doc of groupsSnap.docs) {
     if (excludeGroupId && doc.id === excludeGroupId) continue;
     const d = doc.data();
-    if ((d.groupEmail || '').toLowerCase() === normalized || [...(Array.isArray(d.aliases) ? d.aliases : []), ...(Array.isArray(d.routingPendingAliases) ? d.routingPendingAliases : [])]
-      .some(alias => typeof alias === 'string' && alias.trim().toLowerCase() === normalized)) {
+    if ((d.groupEmail || '').toLowerCase() === normalized) {
       return `Address "${normalized}" is already used by a group address.`;
     }
   }
@@ -1176,8 +1173,7 @@ export async function isEmailAddressTakenInOrg(
   for (const doc of sharedSnap.docs) {
     if (excludeSharedMailboxId && doc.id === excludeSharedMailboxId) continue;
     const d = doc.data();
-    if ((d.email || '').toLowerCase() === normalized || [...(Array.isArray(d.aliases) ? d.aliases : []), ...(Array.isArray(d.routingPendingAliases) ? d.routingPendingAliases : [])]
-      .some(alias => typeof alias === 'string' && alias.trim().toLowerCase() === normalized)) {
+    if ((d.email || '').toLowerCase() === normalized) {
       return `Address "${normalized}" is already used by a shared mailbox.`;
     }
   }

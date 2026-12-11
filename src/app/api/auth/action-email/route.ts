@@ -7,7 +7,6 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { verifyStepUpToken } from '@/lib/mfa';
 import { getEnrolledFactorCounts, getPrivateMfaRef, readPrivateMfaState } from '@/lib/mfa-store';
-import { sendWelcomeEmail } from '@/lib/auth/welcome-email';
 import { sendRevletAccountEmail } from '@/lib/revlet-alerts';
 import { isTurnstileConfigured, verifyTurnstileToken } from '@/lib/turnstile';
 
@@ -114,10 +113,6 @@ export async function POST(req: NextRequest) {
       if (!reserved) return NextResponse.json({ ok: true, sent: true });
 
       try {
-        const account = await adminAuth.getUserByEmail(email);
-        const profile = await adminDb.collection('users').doc(account.uid).get();
-        const savedRecovery = profile.get('recoveryEmail');
-        const recovery = typeof savedRecovery === 'string' && STRICT_EMAIL_REGEX.test(savedRecovery) ? savedRecovery : email;
         const rawLink = await adminAuth.generatePasswordResetLink(email, {
           url: `${baseUrl}/login`,
           handleCodeInApp: false,
@@ -125,7 +120,7 @@ export async function POST(req: NextRequest) {
         const actionUrl = rewriteFirebaseActionLink(rawLink, baseUrl, 'resetPassword', '/login');
 
         const sendResult = await sendRevletAccountEmail({
-          to: recovery,
+          to: email,
           subject: 'Reset your Revlet account password',
           title: 'Password Reset Request',
           subtitle: `A password reset was requested for your Revlet administrative account (${email}).`,
@@ -149,24 +144,19 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Acknowledge both known and unknown recipients without exposing delivery state.
-      return NextResponse.json({ ok: true });
+      // Always return 200 to prevent account enumeration
+      return NextResponse.json({ ok: true, sent: true });
     }
 
     // 1b. Password Updated Confirmation Email (Requires recent auth_time or recent password reset, deduplicated)
     if (type === 'password_updated') {
       const authHeader = req.headers.get('authorization') || '';
-      const idToken = authHeader.match(/^Bearer +([^\s]+)$/i)?.[1];
+      const idToken = authHeader.replace(/^Bearer\s+/i, '').trim();
       let targetEmail = '';
       let targetUid = '';
 
       if (idToken) {
-        let decoded;
-        try {
-          decoded = await adminAuth.verifyIdToken(idToken, true);
-        } catch {
-          return NextResponse.json({ ok: false, error: 'Could not verify your session. Sign in again.' }, { status: 401 });
-        }
+        const decoded = await adminAuth.verifyIdToken(idToken, true);
         const authAgeSec = Math.floor(Date.now() / 1000) - Number(decoded.auth_time || 0);
         if (authAgeSec > 600) {
           return NextResponse.json(
@@ -261,16 +251,11 @@ export async function POST(req: NextRequest) {
 
     // Authenticated actions below require a revocation-checked Firebase ID token
     const authHeader = req.headers.get('authorization') || '';
-    const idToken = authHeader.match(/^Bearer +([^\s]+)$/i)?.[1];
+    const idToken = authHeader.replace(/^Bearer\s+/i, '').trim();
     if (!idToken) {
       return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
     }
-    let decoded;
-    try {
-      decoded = await adminAuth.verifyIdToken(idToken, true);
-    } catch {
-      return NextResponse.json({ ok: false, error: 'Could not verify your session. Sign in again.' }, { status: 401 });
-    }
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
     const currentEmail = (decoded.email || '').trim().toLowerCase();
 
     // 2a. Welcome Email on Account Creation (one-time per UID, strictly bound to verified token email)
@@ -283,24 +268,49 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      if (decoded.email_verified !== true) {
-        return NextResponse.json({ ok: false, sent: false, error: 'Verify your email first.' }, { status: 403 });
-      }
-      const createdAt = Date.parse((await adminAuth.getUser(decoded.uid)).metadata.creationTime);
-      if (!Number.isFinite(createdAt) || Date.now() - createdAt > 7 * 86_400_000) {
-        return NextResponse.json({ ok: true, sent: false, skipped: true });
+      const privRef = getPrivateMfaRef(decoded.uid);
+      const privSnap = await privRef.get();
+      if (privSnap.data()?.welcomeEmailSentAt) {
+        return NextResponse.json({ ok: true, sent: true, deduplicated: true });
       }
 
-      const outcome = await sendWelcomeEmail({
-        uid: decoded.uid,
+      const displayName = (
+        (typeof body.displayName === 'string' && body.displayName.trim()) ||
+        (typeof decoded.name === 'string' && decoded.name.trim()) ||
+        targetEmail
+      ).slice(0, 120);
+
+      const sendResult = await sendRevletAccountEmail({
         to: targetEmail,
-        displayName: body.displayName?.trim() || decoded.name,
-        baseUrl,
+        subject: 'Welcome to Revlet (app.revlet.me)',
+        title: 'Welcome to Revlet',
+        subtitle: `Your Revlet administrative account (${targetEmail}) has been created on app.revlet.me.`,
+        summaryLines: [
+          `Hi ${displayName},`,
+          'Welcome to Revlet! Your account on app.revlet.me is now active. You can register your organization, configure DNS and email routing, and manage team security from your control plane.',
+        ],
+        ctaLabel: 'Open Revlet Console',
+        ctaUrl: `${baseUrl}/account/home`,
+        regards: 'Regards, Revlet Account Team',
+        securityNote:
+          'An account was registered using this email address on app.revlet.me. If you did not create this account, contact hello@revlet.me immediately so we can secure or close it.',
+        details: [
+          { label: 'Account Email', value: targetEmail },
+          { label: 'Portal', value: 'app.revlet.me' },
+          { label: 'Action Type', value: 'Account Created' },
+        ],
       });
-      if (outcome === 'already_sent') return NextResponse.json({ ok: true, sent: true, deduplicated: true });
-      if (outcome === 'in_progress') return NextResponse.json({ ok: true, sent: false, inProgress: true }, { status: 202 });
-      if (outcome === 'accepted') return NextResponse.json({ ok: true, sent: true });
-      return NextResponse.json({ ok: false, sent: false, error: 'Failed to dispatch welcome email.' }, { status: 502 });
+
+      if (sendResult.sent) {
+        await privRef.set({ welcomeEmailSentAt: Date.now() }, { merge: true });
+      }
+
+      return NextResponse.json(
+        sendResult.sent
+          ? { ok: true, sent: true }
+          : { ok: false, sent: false, error: 'Failed to dispatch welcome email.' },
+        { status: sendResult.sent ? 200 : 502 }
+      );
     }
 
     // 2. Verify Primary Account Email (always bound to verified token email, rate-limited per UID)
@@ -476,7 +486,8 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     const code = err?.errorInfo?.code || err?.code || '';
     if (code === 'auth/user-not-found') {
-      return NextResponse.json({ ok: false, error: 'Account unavailable.' }, { status: 404 });
+      // Return generic success on password reset / recovery to prevent account enumeration
+      return NextResponse.json({ ok: true, sent: true });
     }
     if (code === 'auth/email-already-exists') {
       return NextResponse.json(
@@ -485,8 +496,8 @@ export async function POST(req: NextRequest) {
       );
     }
     return NextResponse.json(
-      { ok: false, error: 'Could not process authentication email request.' },
-      { status: 500 }
+      { ok: false, error: 'Could not process authentication email request.', code },
+      { status: 400 }
     );
   }
 }

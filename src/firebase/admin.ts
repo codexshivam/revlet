@@ -17,21 +17,15 @@ const serviceAccountKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
 const googleAppCredsPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
 const firebaseClientEmail = process.env.FIREBASE_CLIENT_EMAIL;
 const firebasePrivateKey = process.env.FIREBASE_PRIVATE_KEY;
-const adminProject = process.env.FIREBASE_PROJECT_ID?.trim();
-const clientProject = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim();
-if (adminProject && clientProject && adminProject !== clientProject) {
-  throw new Error('Firebase Admin and the Revlet client must target the same project.');
-}
-const configuredProject = adminProject || clientProject;
-const firebaseProjectId = configuredProject || 'revlet';
+const firebaseProjectId =
+  process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'revlet';
 
-const defaultApp = getApps().find(existing => existing.name === '[DEFAULT]');
-const devAppName = 'revlet-without-admin-credentials';
+const apps = getApps();
 const supportsManagedCredentials = Boolean(process.env.K_SERVICE || process.env.FIREBASE_CONFIG) && !googleAppCredsPath;
-let app = defaultApp;
-let initializedWithCredentials = Boolean(defaultApp);
+let app;
+let initializedWithCredentials = Boolean(apps.length);
 
-if (!app) {
+if (!apps.length) {
   if (serviceAccountKey) {
     try {
       // Support both raw JSON and base64 encoded
@@ -48,7 +42,7 @@ if (!app) {
       const credentials = JSON.parse(jsonStr);
       app = initializeApp({
         credential: cert(credentials),
-        projectId: configuredProject || credentials.project_id || firebaseProjectId,
+        projectId: credentials.project_id || firebaseProjectId,
       });
       initializedWithCredentials = true;
     } catch {
@@ -61,7 +55,7 @@ if (!app) {
       const credentials = JSON.parse(fs.readFileSync(googleAppCredsPath, 'utf-8'));
       app = initializeApp({
         credential: cert(credentials),
-        projectId: configuredProject || credentials.project_id || firebaseProjectId,
+        projectId: credentials.project_id || firebaseProjectId,
       });
       initializedWithCredentials = true;
     } catch {
@@ -94,12 +88,10 @@ if (!app) {
     if (process.env.NODE_ENV === 'production') {
       throw new Error('Firebase Admin credentials are required in production.');
     }
-    app = getApps().find(existing => existing.name === devAppName) ??
-      initializeApp({ projectId: firebaseProjectId }, devAppName);
+    app = initializeApp({ projectId: firebaseProjectId });
   }
-}
-if (configuredProject && app.options.projectId !== configuredProject) {
-  throw new Error('The initialized Firebase Admin app targets a different project.');
+} else {
+  app = apps[0];
 }
 
 export const isFirebaseAdminConfigured =

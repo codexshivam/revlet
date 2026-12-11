@@ -81,11 +81,14 @@ export default function JoinWorkspaceInvitePage() {
       if (typeof window !== "undefined") {
         window.dispatchEvent(new Event("revlet-orgs-refresh"))
       }
+      const onlyDns = perms.length > 0 && perms.every((p) => p.startsWith("DNS:"))
       const onlyEmail = perms.length > 0 && perms.every((p) => p.startsWith("Email:"))
-      if (onlyEmail) {
-        router.replace("/accounts")
+      if (onlyDns) {
+        router.replace("/services/dns")
+      } else if (onlyEmail) {
+        router.replace("/services/email")
       } else {
-        router.replace("/home")
+        router.replace("/account/home")
       }
     },
     [router, setActiveOrgId]
@@ -113,12 +116,6 @@ export default function JoinWorkspaceInvitePage() {
           throw new Error(res.error || "Could not accept invitation.")
         }
         if (!res.data) throw new Error("Could not accept invitation.")
-        void fetch("/api/auth/action-email", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
-          body: JSON.stringify({ type: "welcome" }),
-          keepalive: true,
-        }).catch(() => {});
         toast({
           title: "Joined workspace",
           description: `Opening ${offer.orgs.map((o) => o.name).join(", ")}.`,
@@ -352,7 +349,7 @@ export default function JoinWorkspaceInvitePage() {
               <p className="text-xs text-muted-foreground">Sign in to open your workspace.</p>
             </div>
             <Button asChild className="h-control bg-primary text-primary-foreground">
-              <Link href="/home">Open Workspace</Link>
+              <Link href="/account/home">Open Workspace</Link>
             </Button>
           </div>
         ) : offer.state === "valid" ? (

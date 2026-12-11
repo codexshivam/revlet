@@ -1,5 +1,3 @@
-import { isMailRouteAvailable, sharedInboxAccess } from '@/lib/email/shared-inbox-access';
-import { activeAccountDomains, emailDomain, isMailAccountActive, primaryMailDomain } from '@/lib/email/account-domains';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { resolveMailRole } from '@/lib/mail-role';
 import crypto from 'crypto';
@@ -23,12 +21,9 @@ export async function GET(req: NextRequest) {
   try {
     const orgId = (req.nextUrl.searchParams.get('orgId') || '').trim();
     const userId = (req.nextUrl.searchParams.get('userId') || '').trim();
-    const jti = req.nextUrl.searchParams.get('jti');
     const emailParam = (req.nextUrl.searchParams.get('email') || '').toLowerCase().trim();
 
-    const validId = /^[A-Za-z0-9_-]{1,128}$/;
-    if (!validId.test(orgId) || (userId ? !validId.test(userId) : !emailParam) ||
-        (jti !== null && (!userId || !validId.test(jti)))) {
+    if (!orgId || (!userId && !emailParam)) {
       return NextResponse.json(
         { ok: false, error: 'orgId and userId (or email) are required.' },
         { status: 400 }
@@ -36,11 +31,10 @@ export async function GET(req: NextRequest) {
     }
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
-    const [orgSnap, userSnapDirect, sharedSnap, revokedSession] = await Promise.all([
+    const [orgSnap, userSnapDirect, sharedSnap] = await Promise.all([
       orgRef.get(),
       userId ? orgRef.collection('mailUsers').doc(userId).get() : Promise.resolve(null),
       orgRef.collection('mailSharedMailboxes').get(),
-      jti && userId ? orgRef.collection('mailUsers').doc(userId).collection('revokedMailSessions').doc(jti).get() : null,
     ]);
 
     if (!orgSnap.exists) {
@@ -49,9 +43,9 @@ export async function GET(req: NextRequest) {
 
     const orgData = orgSnap.data() || {};
     if (orgData.status && String(orgData.status).toLowerCase() === 'suspended') {
-      return NextResponse.json({ ok: false, active: false, status: 'suspended', error: 'Organization is suspended.' }, { status: 403 });
+      return NextResponse.json({ ok: false, active: false, error: 'Organization is suspended.' }, { status: 403 });
     }
-    if (!isMailAccountActive(orgData)) {
+    if (orgData.mailServiceActive !== true) {
       return NextResponse.json(
         { ok: false, active: false, status: 'paused', error: 'Organization Email Service is paused.' },
         { status: 403 }
@@ -74,39 +68,39 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: false, active: false, error: 'Mailbox not found.' }, { status: 404 });
     }
 
-    if (revokedSession?.exists) {
-      return NextResponse.json({ ok: false, active: false, status: 'revoked' }, { status: 403 });
-    }
-
     const d = userDoc.data() || {};
     const status = String(d.status || 'active').toLowerCase();
-    if (status !== 'active' || d.deleted === true) {
+    if (status !== 'active') {
       return NextResponse.json(
-        { ok: false, active: false, status: d.deleted === true ? 'deleted' : status, error: 'Mailbox is suspended or inactive.' },
+        { ok: false, active: false, status, error: 'Mailbox is suspended or inactive.' },
         { status: 403 }
       );
     }
 
-    const primaryEmail = String(d.primaryEmail || '').toLowerCase().trim();
-    const accountDomains = await activeAccountDomains(orgSnap);
-    const activeAddress = (address: unknown): address is string =>
-      typeof address === 'string' && accountDomains.has(emailDomain(address));
-    if (!activeAddress(primaryEmail)) {
-      return NextResponse.json({ ok: false, active: false, status: 'inactive_domain', error: 'Mailbox domain is inactive.' }, { status: 403 });
-    }
-    const aliases: string[] = Array.isArray(d.aliases) ? d.aliases.filter(activeAddress) : [];
+    const primaryEmail = String(d.primaryEmail || emailParam || '').toLowerCase().trim();
+    const aliases: string[] = Array.isArray(d.aliases) ? d.aliases : [];
     const isCatchAllTarget = orgData.mailCatchAllUserId === userDoc.id;
 
-    const sharedMailboxes = sharedSnap.docs.flatMap(doc => {
-      const mailbox = doc.data();
-      const accessLevel = sharedInboxAccess(mailbox.delegates, primaryEmail);
-      if (!isMailRouteAvailable(mailbox.routingStatus) || !activeAddress(mailbox.email) || !accessLevel) return [];
-      return [{
-        id: doc.id, displayName: String(mailbox.displayName || mailbox.email), email: mailbox.email.trim().toLowerCase(),
-        aliases: Array.isArray(mailbox.aliases) ? mailbox.aliases.filter(activeAddress) : [],
-        accessLevel,
-      }];
-    });
+    // Keep current delegation checks on shared-mailbox access
+    const sharedMailboxes = sharedSnap.docs
+      .map((doc) => {
+        const sd = doc.data() || {};
+        const delegates = Array.isArray(sd.delegates) ? sd.delegates : [];
+        const match = delegates.find(
+          (del: any) => String(del?.email || '').toLowerCase().trim() === primaryEmail
+        );
+        if (!match) return null;
+        return {
+          id: doc.id,
+          displayName: String(sd.displayName || sd.email || ''),
+          email: String(sd.email || '').toLowerCase().trim(),
+          accessLevel: (match.accessLevel || 'READ_ONLY') as
+            | 'FULL_ACCESS'
+            | 'SEND_AS'
+            | 'READ_ONLY',
+        };
+      })
+      .filter(Boolean);
 
     return NextResponse.json({
       ok: true,
@@ -114,8 +108,7 @@ export async function GET(req: NextRequest) {
       organization: {
         id: orgSnap.id,
         name: String(orgData.name || ''),
-        domain: primaryMailDomain(orgData),
-        accountDomains: [...accountDomains].sort(),
+        domain: String(orgData.mailDomain || orgData.domain || '').toLowerCase(),
         mailServiceActive: Boolean(orgData.mailServiceActive),
         enforceMfa: Boolean(orgData.enforceMfa),
       },
@@ -128,11 +121,9 @@ export async function GET(req: NextRequest) {
         role: resolveMailRole(primaryEmail, d.role, orgData),
         aliases,
         sharedMailboxes,
-        sharedMailboxAddresses: [...new Set(sharedSnap.docs.flatMap(doc => {
-          const mailbox = doc.data();
-          return [mailbox.email, ...(Array.isArray(mailbox.aliases) ? mailbox.aliases : [])]
-            .filter(activeAddress).map(address => address.trim().toLowerCase());
-        }))],
+        sharedMailboxAddresses: sharedSnap.docs
+          .map((doc) => String(doc.data()?.email || '').trim().toLowerCase())
+          .filter(Boolean),
         orgUnitPath: String(d.orgUnitPath || '/'),
         status,
         isCatchAllTarget,
@@ -181,24 +172,16 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const expectedEmail = typeof body.expectedEmail === 'string' ? body.expectedEmail.trim().toLowerCase() : '';
-    const checkBinding = Object.hasOwn(body, 'expectedEmail') || Object.hasOwn(body, 'expectedAccountId');
-    if (checkBinding && (!expectedEmail || (body.expectedAccountId !== null && typeof body.expectedAccountId !== 'string'))) {
-      return NextResponse.json({ ok: false, error: 'Invalid expected mailbox binding.' }, { status: 400 });
-    }
     const orgRef = adminDb.collection('organizations').doc(orgId);
     const userRef = orgRef.collection('mailUsers').doc(userId);
     const updated = await adminDb.runTransaction(async tx => {
       const [org, user] = await tx.getAll(orgRef, userRef);
       if (!user.exists || user.get('status') !== 'active' || user.get('deleted') ||
           org.get('mailServiceActive') !== true || String(org.get('status')).toLowerCase() === 'suspended') return false;
-      if (checkBinding && (String(user.get('primaryEmail') || '').trim().toLowerCase() !== expectedEmail ||
-          (user.get('stalwartAccountId') || null) !== body.expectedAccountId)) return 'conflict';
       tx.update(userRef, { stalwartAccountId, stalwartAccountSyncedAt: new Date().toISOString() });
       return true;
     });
     if (!updated) return NextResponse.json({ ok: false, error: 'Active mailbox not found.' }, { status: 404 });
-    if (updated === 'conflict') return NextResponse.json({ ok: false, error: 'Mailbox binding changed.' }, { status: 409 });
 
     return NextResponse.json({ ok: true, stalwartAccountId });
   } catch (err: any) {

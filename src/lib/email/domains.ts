@@ -1,22 +1,18 @@
-import { readMailQuota } from '@/lib/mail-quota-window';
-import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 import { log } from '@/lib/observability/logger';
 import { actionFailure } from '@/lib/security/api-error';
 import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
 import crypto from 'crypto';
 import dns from 'dns/promises';
-import { domainToASCII } from 'node:url';
-import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
-import { assertAccountDomainScope, assertStepUpMfa, hasOrgPermission, verifyUserAccountAccess, verifyUserOrgAccess } from '@/app/actions/auth-helper';
+import { assertStepUpMfa, hasOrgPermission, verifyUserOrgAccess } from '@/app/actions/auth-helper';
 import { invalidateOrgCache } from '@/lib/cache/upstash';
+import { listDNSRecords, createDNSRecord, deleteDNSRecord } from '@/lib/dns/records';
 import { encryptToken, decryptToken } from '@/lib/security/encryption';
-import { callStalwartJmap, assertActiveMailDomainBinding, reserveMailRoutingChange, logMailAuditEvent, syncStalwartDomainPrincipal, syncStalwartUserPrincipal } from '@/lib/mail-internal';
+import { assertActiveMailDomainBinding, reserveMailRoutingChange, logMailAuditEvent, syncStalwartDomainPrincipal, syncStalwartUserPrincipal, calculateRollingQuota } from '@/lib/mail-internal';
 import { callAwsSesV2Api } from '@/lib/revlet-alerts';
 import { cache } from '@/lib/cache/upstash';
 import { type MailRequiredDnsRecord } from './types';
-import { isMailAccountActive, primaryMailDomain } from './account-domains';
 import { FOURTEEN_DAYS_MS } from './shared';
 
 const MAIL_MX_HOST = (process.env.MAIL_MX_HOST || 'mx.revlet.me').toLowerCase().trim();
@@ -129,7 +125,7 @@ async function resolvePublicDnsRecords(
 
   const records: Array<{ type: string; name: string; content: string; priority?: number }> = [];
 
-  const withTimeout = <T>(promise: Promise<T>, ms = 5000): Promise<T | null> =>
+  const withTimeout = <T>(promise: Promise<T>, ms = 2500): Promise<T | null> =>
     Promise.race([
       promise,
       new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
@@ -364,8 +360,13 @@ function readOrgDkimConfig(orgData: FirebaseFirestore.DocumentData): OrgDkimConf
   };
 }
 
-function generateDomainSigningKey() {
-  return new Promise<{ publicKey: string; privateKey: string }>((resolve, reject) => {
+async function prepareOrgDkimConfig(orgId: string, orgData: FirebaseFirestore.DocumentData): Promise<OrgDkimConfig> {
+  const configured = readOrgDkimConfig(orgData);
+  if (configured) return configured;
+
+  const orgRef = adminDb.collection('organizations').doc(orgId);
+  const secretRef = orgRef.collection('privateSecrets').doc('dkim');
+  const pair = await new Promise<{ publicKey: string; privateKey: string }>((resolve, reject) => {
     crypto.generateKeyPair('rsa', {
       modulusLength: 2048,
       publicKeyEncoding: { type: 'spki', format: 'der' },
@@ -375,15 +376,6 @@ function generateDomainSigningKey() {
       else resolve({ publicKey: publicKey.toString('base64'), privateKey: privateKey.toString('base64') });
     });
   });
-}
-
-async function prepareOrgDkimConfig(orgId: string, orgData: FirebaseFirestore.DocumentData): Promise<OrgDkimConfig> {
-  const configured = readOrgDkimConfig(orgData);
-  if (configured) return configured;
-
-  const orgRef = adminDb.collection('organizations').doc(orgId);
-  const secretRef = orgRef.collection('privateSecrets').doc('dkim');
-  const pair = await generateDomainSigningKey();
 
   return adminDb.runTransaction(async (tx) => {
     const freshOrg = await tx.get(orgRef);
@@ -408,110 +400,147 @@ async function prepareOrgDkimConfig(orgId: string, orgData: FirebaseFirestore.Do
   });
 }
 
-function normalizeDomain(value: unknown): string {
-  if (typeof value !== 'string') return '';
-  const raw = value.trim().replace(/\.$/, '').toLowerCase();
-  if (/[\s:/\\?#@%]/.test(raw)) return '';
-  const domain = domainToASCII(raw);
-  return domain.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(domain)
-    ? domain : '';
-}
-
-async function preparePrimaryDomain(accountId: string, domain: string) {
-  const accountRef = adminDb.collection('organizations').doc(accountId);
-  const domainRef = accountRef.collection('domains').doc(domain);
-  const token = crypto.randomBytes(32).toString('hex');
-  return adminDb.runTransaction(async tx => {
-    const [accountSnap, domainSnap] = await tx.getAll(accountRef, domainRef);
-    const account = accountSnap.data();
-    if (!account || normalizeDomain(account.primaryDomain || account.domain) !== domain ||
-        (account.primaryDomainId && account.primaryDomainId !== domain)) {
-      throw new Error('The primary domain changed. Reload the domain setup.');
+async function claimMailDomain(orgId: string, domain: string) {
+  const binding = adminDb.collection('mailDomainBindings').doc(domain);
+  const organizations = adminDb.collection('organizations').where('domain', '==', domain);
+  await adminDb.runTransaction(async (tx) => {
+    const current = await tx.get(binding);
+    if (current.exists && current.data()?.orgId !== orgId) {
+      throw new Error('This domain is already connected to another organization.');
     }
-    if (domainSnap.exists) return domainSnap.get('verificationToken') as string;
-    const now = new Date().toISOString();
-    tx.create(domainRef, {
-      id: domain, domain, role: 'primary', status: 'pending_verification',
-      verificationToken: token, ownershipVerifiedAt: null,
-      dnsStatus: { ownershipTxt: false, mx: false, spf: false, dkim: false, dmarc: false, lastCheckedAt: null },
-      dkimMode: 'byodkim', dkimSelector: '', dkimPublicKey: '', dkimTokens: [],
-      sesIdentityCreated: false, stalwartDomainId: null,
-      catchAllUserId: account.mailCatchAllUserId ?? null, catchAllEmail: account.mailCatchAllEmail ?? null,
-      createdAt: now, updatedAt: now,
-    });
-    tx.update(accountRef, { primaryDomain: domain, primaryDomainId: domain });
-    return token;
+    const matching = await tx.get(organizations);
+    if (matching.docs.some((doc) => doc.id !== orgId && doc.data().mailServiceActive === true)) {
+      throw new Error('This domain is already connected to another organization.');
+    }
+    if (!current.exists) tx.create(binding, { orgId, createdAt: FieldValue.serverTimestamp() });
   });
 }
 
-async function verifyDomainOwnership(accountId: string, domain: string, token: string) {
-  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) return false;
-  const accountRef = adminDb.collection('organizations').doc(accountId);
-  const domainRef = accountRef.collection('domains').doc(domain);
-  const bindingRef = adminDb.collection('mailDomainBindings').doc(domain);
-  const published = await dns.resolveTxt(`_revlet-verify.${domain}`).catch(() => []);
-  if (!published.some(record => record.join('') === `revlet-verify=${token}`)) return false;
-
-  await adminDb.runTransaction(async tx => {
-    const [account, record, binding] = await tx.getAll(accountRef, domainRef, bindingRef);
-    const matching = await tx.get(adminDb.collection('organizations').where('domain', '==', domain));
-    const primary = record.get('role') === 'primary';
-    if (!account.exists || !record.exists || record.get('status') === 'suspended' ||
-        ['suspended', 'pending deletion'].includes(String(account.get('status')).toLowerCase()) ||
-        (primary ? account.get('primaryDomainId') !== record.id : !isMailAccountActive(account.data())) ||
-        record.get('verificationToken') !== token ||
-        (binding.exists && binding.get('orgId') !== accountId) ||
-        matching.docs.some(doc => doc.id !== accountId && doc.get('mailServiceActive') === true)) {
-      throw new Error('The domain could not be bound to this workspace.');
+async function provisionRequiredDnsRecordsOnZone(
+  idToken: string,
+  orgId: string,
+  zoneId: string,
+  domainName: string,
+  dkimConfig: OrgDkimConfig
+): Promise<{ success: boolean; addedCount: number; error?: string }> {
+  try {
+    const existingRes = await listDNSRecords(idToken, orgId, zoneId);
+    if (!existingRes.success) {
+      return {
+        success: false,
+        addedCount: 0,
+        error: existingRes.error || 'Could not inspect domain records.',
+      };
     }
 
-    const now = new Date().toISOString();
-    const active = record.get('status') === 'active';
-    tx.set(bindingRef, {
-      orgId: accountId, domainId: record.id, status: active ? 'active' : 'verified',
-      verifiedAt: binding.get('verifiedAt') || now, sesIdentityCreated: binding.get('sesIdentityCreated') === true,
-    }, { merge: true });
-    tx.update(domainRef, {
-      status: active ? 'active' : 'verified',
-      ownershipVerifiedAt: record.get('ownershipVerifiedAt') || now,
-      'dnsStatus.ownershipTxt': true, updatedAt: now,
-    });
-  });
-  return true;
+    const currentRecords: any[] = existingRes.data || [];
+    const normalizedDomain = domainName.toLowerCase().replace(/\.$/, '').trim();
+    if (hasOtherMailProvider(normalizedDomain, currentRecords)) {
+      return { success: false, addedCount: 0, error: 'Another mail provider is configured. Review the existing MX records and plan the cutover in DNS Management before publishing Revlet records.' };
+    }
+    let addedCount = 0;
+    const failures: string[] = [];
+
+    // Remove any stale/conflicting BYODKIM TXT records on the same selector so DKIM alignment never breaks.
+    if (dkimConfig.mode === 'byodkim' && dkimConfig.publicKey) {
+      const dkimRecordName = `${dkimConfig.selector}._domainkey.${normalizedDomain}`.toLowerCase();
+      const staleDkimRecords = currentRecords.filter((record: any) => {
+        if (record.type !== 'TXT' || !record.id) return false;
+        const name = String(record.name || '').toLowerCase().replace(/\.$/, '');
+        if (name !== dkimRecordName) return false;
+        const content = String(record.content || '');
+        const isDkimTxt = /v\s*=\s*dkim1/i.test(content);
+        const matchesActive = content.replace(/^"|"$/g, '').split(';').some((tag) => {
+          const match = /^p\s*=\s*(.*)$/.exec(tag.trim());
+          return match?.[1].replace(/\s/g, '') === dkimConfig.publicKey;
+        });
+        return isDkimTxt && !matchesActive;
+      });
+      for (const stale of staleDkimRecords) {
+        const delRes = await deleteDNSRecord(idToken, orgId, zoneId, stale.id);
+        if (!delRes.success) {
+          failures.push(`DELETE TXT ${dkimRecordName}: ${delRes.error || 'Delete rejected.'}`);
+        }
+      }
+    }
+
+    // Only add missing required entries. Existing SPF and DMARC policies remain under the DNS owner's control.
+    const requiredRecords = buildRequiredDnsRecords(normalizedDomain, dkimConfig, currentRecords);
+
+    const publishOrder = [
+      ...requiredRecords.filter((record) => record.type !== 'MX'),
+      ...requiredRecords.filter((record) => record.type === 'MX'),
+    ];
+    for (const req of publishOrder) {
+      if (req.type === 'MX' && failures.length > 0) break;
+      if (req.required !== false && !req.verified) {
+        // Avoid duplicating an already-present active BYODKIM TXT record when only a stale sibling was removed above.
+        if (req.id === 'txt-dkim-1' && dkimConfig.mode === 'byodkim' && dkimConfig.publicKey) {
+          const alreadyHasActive = currentRecords.some((record: any) =>
+            record.type === 'TXT' &&
+            String(record.name || '').toLowerCase().replace(/\.$/, '') === req.name.toLowerCase() &&
+            String(record.content || '').replace(/^"|"$/g, '').split(';').some((tag) => {
+              const match = /^p\s*=\s*(.*)$/.exec(tag.trim());
+              return match?.[1].replace(/\s/g, '') === dkimConfig.publicKey;
+            })
+          );
+          if (alreadyHasActive) continue;
+        }
+        const createRes = await createDNSRecord(idToken, orgId, zoneId, {
+          type: req.type,
+          name: req.name,
+          content: req.content,
+          priority: req.priority,
+          ttl: 'Auto',
+          proxied: false,
+        });
+        if (createRes.success) {
+          addedCount++;
+        } else {
+          failures.push(`${req.type} ${req.name}: ${createRes.error || 'Create rejected.'}`);
+        }
+      }
+    }
+
+    const finalRes = await listDNSRecords(idToken, orgId, zoneId);
+    if (!finalRes.success) {
+      return { success: false, addedCount, error: 'DNS changes could not be verified at the provider. Check again before retrying.' };
+    }
+    const liveFinal = finalRes.data || [];
+    const finalCheck = buildRequiredDnsRecords(normalizedDomain, dkimConfig, liveFinal);
+    const missingRequired = finalCheck.filter((r) => r.required !== false && !r.verified);
+
+    if (missingRequired.length > 0 || failures.length > 0) {
+      const missingSummary = missingRequired.map((m) => `${m.type} ${m.name}`).join(', ');
+      return {
+        success: false,
+        addedCount,
+        error:
+          failures[0] ||
+          `Required mail DNS records are still missing after provisioning: ${missingSummary}`,
+      };
+    }
+
+    return { success: true, addedCount };
+  } catch (error: any) {
+    return {
+      ...actionFailure(error, 'Failed to provision required DNS records.', 'email-service.provision-dns'),
+      addedCount: 0,
+    };
+  }
 }
 
 export async function getMailServiceState(idToken: string, orgId: string) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
   try {
-    const { orgData, permissions, isOwner, domainScope } = await verifyUserAccountAccess(idToken, orgId, [
-      'Email: Read', 'Email: Add', 'Email: Admin', 'Accounts: Read', 'Accounts: Write',
-      'Groups: Read', 'Groups: Write', 'SharedInboxes: Read', 'SharedInboxes: Write',
-      'Domains: Read', 'Domains: Manage', 'Billing: Read', 'Billing: Manage', 'Security: Admin', 'Compliance: Admin',
-    ], { scopedDirectoryRead: true });
-    const domain = normalizeDomain(orgData.primaryDomain || orgData.domain);
-    const primaryInScope = domainScope.mode === 'all' || domainScope.domains.includes(domain);
-    const canManagePrimaryDns = primaryInScope && hasOrgPermission(permissions, ['Email: Admin', 'Domains: Manage']);
-    const canManageMailService = domainScope.mode === 'all' && canManagePrimaryDns;
-    const canViewBilling = domainScope.mode === 'all' && hasOrgPermission(permissions, ['Email: Admin', 'Billing: Read', 'Billing: Manage']);
-    let dkimConfig = readOrgDkimConfig(orgData);
-    if (!dkimConfig && domain && canManagePrimaryDns) {
-      dkimConfig = await prepareOrgDkimConfig(orgId, orgData);
-    }
-    let domainRecord = domain ? (await adminDb.collection('organizations').doc(orgId).collection('domains').doc(domain).get()).data() : undefined;
-    if (!domainRecord?.verificationToken && !orgData.mailServiceActive && domain && canManagePrimaryDns) {
-      const verificationToken = await preparePrimaryDomain(orgId, domain);
-      domainRecord = { ...domainRecord, verificationToken };
-    }
-    const ownershipRecord: MailRequiredDnsRecord | undefined = !orgData.mailServiceActive && canManagePrimaryDns && domainRecord?.verificationToken
-      ? { id: 'txt-ownership', purpose: 'Domain ownership', type: 'TXT', name: `_revlet-verify.${domain}`,
-          content: `revlet-verify=${domainRecord.verificationToken}`, ttl: 'Auto', verified: !!domainRecord.ownershipVerifiedAt, required: true }
-      : undefined;
-    const liveRecords = dkimConfig && domain && primaryInScope ? await resolvePublicDnsRecords(domain, dkimConfig) : [];
-    const requiredDnsRecords = dkimConfig && primaryInScope ? buildRequiredDnsRecords(domain, dkimConfig, liveRecords) : [];
-    const rolling = readMailQuota(orgData, new Date());
+    const { orgData, permissions, isOwner } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Read', 'Email: Add', 'Email: Admin']);
+    const domain = (orgData.domain || '').toLowerCase().trim();
+    const dkimConfig = readOrgDkimConfig(orgData);
+    const dnsServiceActive = Boolean(orgData.cloudflareZoneId);
+    const liveRecords = dkimConfig && domain ? await resolvePublicDnsRecords(domain, dkimConfig) : [];
+    const requiredDnsRecords = dkimConfig ? buildRequiredDnsRecords(domain, dkimConfig, liveRecords) : [];
+    const rolling = await calculateRollingQuota(orgData);
 
-    const domainUsage = canViewBilling ? await adminDb.collection('organizations').doc(orgId).collection('mailDomainUsage')
-      .where('month', '==', rolling.month).get() : null;
     return {
       success: true,
       data: {
@@ -519,36 +548,27 @@ export async function getMailServiceState(idToken: string, orgId: string) {
         mailImapPopAllowUserOverride: orgData.mailImapPopAllowUserOverride !== false,
         mailImapPopDefaults: orgData.mailImapPopDefaults || null,
         mailServiceActive: Boolean(orgData.mailServiceActive),
-        canManageMailService,
-        canManageMailbox: hasOrgPermission(permissions, ['Email: Admin', 'Accounts: Write', 'Accounts: ResetPassword', 'Accounts: Suspend', 'Accounts: Delete', 'Aliases: Manage']),
-        canManageGroups: hasOrgPermission(permissions, ['Email: Admin', 'Groups: Write']),
-        canManageConfiguration: domainScope.mode === 'all' && hasOrgPermission(permissions, 'Email: Admin'),
-        canManageBilling: domainScope.mode === 'all' && (isOwner || hasOrgPermission(permissions, ['Org: Admin', 'Email: Admin', 'Billing: Manage'])),
-        canViewBilling,
-        domainUsage: domainUsage?.docs.map(item => ({
-          domain: String(item.get('domain') || item.id),
-          sent: Math.max(0, Number(item.get('sent')) || 0),
-        })).sort((left, right) => left.domain.localeCompare(right.domain)) ?? [],
-        canViewCompliance: domainScope.mode === 'all' && hasOrgPermission(permissions, ['Email: Admin', 'Security: Admin', 'Compliance: Admin']),
-        isPaid: resolveOrgPlanTier(orgData) === 'pro',
-        overagesEnabled: canViewBilling && rolling.overagesEnabled,
-        ownershipReady: Boolean(orgData.mailServiceActive || domainRecord?.ownershipVerifiedAt),
-        canCreateMailAccounts: hasOrgPermission(permissions, ["Email: Add", "Email: Admin", "Accounts: Write"]),
+        dnsServiceActive,
+        canManageMailService: hasOrgPermission(permissions, "Email: Admin"),
+        canCreateMailAccounts: hasOrgPermission(permissions, ["Email: Add", "Email: Admin"]),
         canDeactivateMailService: isOwner,
-        canInviteTeamMembers: domainScope.mode === 'all' && hasOrgPermission(permissions, "Org: Admin"),
+        canInviteTeamMembers: hasOrgPermission(permissions, "Org: Admin"),
         domain,
-        monthlyOutboundLimit: canViewBilling ? orgData.mailMonthlyLimit ?? 1000 : 0,
-        dailyOutboundLimit: canViewBilling ? orgData.mailDailyLimit ?? 100 : 0,
-        monthlySentCount: canViewBilling ? rolling.monthly : 0,
-        dailySentCount: canViewBilling ? rolling.daily : 0,
-        monthlyOverageSent: canViewBilling ? rolling.monthlyOverage : 0,
-        catchAllUserId: primaryInScope ? orgData.mailCatchAllUserId || null : null,
-        catchAllEmail: primaryInScope ? orgData.mailCatchAllEmail || null : null,
+        monthlyOutboundLimit: orgData.mailMonthlyLimit ?? 1000,
+        dailyOutboundLimit: orgData.mailDailyLimit ?? 100,
+        monthlySentCount: rolling.monthlySentCount,
+        dailySentCount: rolling.dailySentCount,
+        monthlyOverageSent:
+          orgData.mailMonthlyBucket === new Date().toISOString().slice(0, 7)
+            ? Math.max(0, Number(orgData.mailMonthlyOverageSent ?? 0))
+            : 0,
+        catchAllUserId: orgData.mailCatchAllUserId || null,
+        catchAllEmail: orgData.mailCatchAllEmail || null,
         catchAllSyncStatus: orgData.mailCatchAllSyncStatus === 'pending' || orgData.mailCatchAllSyncStatus === 'failed'
           ? orgData.mailCatchAllSyncStatus as 'pending' | 'failed' : 'active' as const,
         mailDeactivatedAt: orgData.mailDeactivatedAt || null,
         mailPurgeScheduledAt: orgData.mailPurgeScheduledAt || null,
-        requiredDnsRecords: ownershipRecord ? [ownershipRecord, ...requiredDnsRecords] : requiredDnsRecords,
+        requiredDnsRecords,
       },
     };
   } catch (error: any) {
@@ -558,21 +578,11 @@ export async function getMailServiceState(idToken: string, orgId: string) {
 
 export async function activateMailService(idToken: string, orgId: string) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
-  let releaseRouting: (() => Promise<void>) | undefined;
   try {
-    const { uid, email, orgData } = await verifyUserAccountAccess(idToken, orgId, ['Domains: Manage', 'Email: Admin']);
-    const domain = normalizeDomain(orgData.primaryDomain || orgData.domain);
+    const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
+    const domain = (orgData.domain || '').toLowerCase().trim().replace(/\.$/, '');
     if (!domain) {
       return { success: false, error: 'Organization does not have a valid domain configured.' };
-    }
-
-    releaseRouting = await reserveMailRoutingChange(orgId);
-    const accountRef = adminDb.collection('organizations').doc(orgId);
-    const domainRef = accountRef.collection('domains').doc(domain);
-    const bindingRef = adminDb.collection('mailDomainBindings').doc(domain);
-    const [domainSnapshot, binding] = await adminDb.getAll(domainRef, bindingRef);
-    if (binding.get('orgId') !== orgId || (!orgData.mailServiceActive && !domainSnapshot.get('ownershipVerifiedAt'))) {
-      return { success: false, error: 'Verify domain ownership before activating email.' };
     }
 
     const dkimConfig = readOrgDkimConfig(orgData);
@@ -591,6 +601,7 @@ export async function activateMailService(idToken: string, orgId: string) {
       return { success: false, error: 'The SES delivery event destination could not be verified. Contact support before activating.' };
     }
 
+    await claimMailDomain(orgId, domain);
     if (dkimConfig.mode === 'byodkim') {
       const secret = (await adminDb.collection('organizations').doc(orgId).collection('privateSecrets').doc('dkim').get()).data();
       const dkimPrivateKey = secret?.privateKeyEncrypted?.ciphertext
@@ -614,7 +625,7 @@ export async function activateMailService(idToken: string, orgId: string) {
     }
 
     // Ensure domain principal exists on Stalwart Mail Server (disable Stalwart Auto-DKIM when SES BYODKIM signs outbound)
-    const stalwartDomainId = await syncStalwartDomainPrincipal(domain, {
+    await syncStalwartDomainPrincipal(domain, {
       disableAutoDkim: dkimConfig.mode === 'byodkim',
     });
 
@@ -623,45 +634,26 @@ export async function activateMailService(idToken: string, orgId: string) {
       .collection('organizations')
       .doc(orgId)
       .collection('mailUsers')
-      .where('status', 'in', ['active', 'paused'])
+      .where('status', '==', 'active')
       .get();
     for (const uDoc of existingUsersSnap.docs) {
       const uData = uDoc.data() || {};
       if (uData.primaryEmail) {
-        const accountPrincipalId = await syncStalwartUserPrincipal({
+        await syncStalwartUserPrincipal({
           primaryEmail: uData.primaryEmail,
           displayName: uData.displayName || uData.firstName || '',
           orgUnitPath: uData.orgUnitPath || '/',
           aliases: Array.isArray(uData.aliases) ? uData.aliases : [],
           domain,
           isCatchAllTarget: orgData.mailCatchAllUserId === uDoc.id,
-          allowInactiveAccount: true,
-          paused: uData.status === 'paused',
           disabled: false,
           expectedPrincipalId: uData.stalwartAccountId || null,
         });
-        if (uData.stalwartProvisioned === false && accountPrincipalId) {
-          await uDoc.ref.update({ stalwartProvisioned: true, stalwartAccountId: accountPrincipalId });
-        }
       }
     }
 
     const lifecycleBatch = adminDb.batch();
-    if (domainSnapshot.exists) {
-      lifecycleBatch.update(domainRef, {
-        status: 'active', stalwartDomainId, sesIdentityCreated: true, updatedAt: new Date().toISOString(),
-        dnsStatus: {
-          ownershipTxt: Boolean(domainSnapshot.get('ownershipVerifiedAt')),
-          mx: required.some(record => record.type === 'MX' && record.verified),
-          dkim: required.some(record => record.id.includes('dkim') && record.verified),
-          spf: buildRequiredDnsRecords(domain, dkimConfig, livePublic).some(record => record.id === 'txt-spf' && record.verified),
-          dmarc: buildRequiredDnsRecords(domain, dkimConfig, livePublic).some(record => record.id === 'txt-dmarc' && record.verified),
-          lastCheckedAt: new Date().toISOString(),
-        },
-      });
-      lifecycleBatch.update(bindingRef, { status: 'active' });
-    }
-    lifecycleBatch.update(accountRef, {
+    lifecycleBatch.update(adminDb.collection('organizations').doc(orgId), {
       mailServiceActive: true,
       mailLifecycleState: 'active',
       emailForwardingActive: false,
@@ -694,8 +686,6 @@ export async function activateMailService(idToken: string, orgId: string) {
     return { success: true };
   } catch (error: any) {
     return actionFailure(error, 'Failed to activate Email Service.', 'email-service');
-  } finally {
-    await releaseRouting?.();
   }
 }
 
@@ -788,261 +778,51 @@ export async function deactivateMailService(idToken: string, orgId: string, step
 }
 
 export async function syncMailDnsRecords(idToken: string, orgId: string) {
-  if (!orgId) return { success: false, error: 'Missing workspace ID.' };
+  if (!orgId) return { success: false, error: 'Missing organization ID.' };
   try {
-    const { uid, orgData, domainScope } = await verifyUserAccountAccess(idToken, orgId, ['Domains: Manage', 'Email: Admin'], { scopedDirectoryRead: true });
-    const rateLimit = await enforceRateLimit({ key: uid, bucket: 'mailDomainVerification', limit: 10, windowSec: 60 });
-    if (!rateLimit.allowed) return { success: false, error: 'Too many DNS checks. Try again in a minute.' };
-    const domain = normalizeDomain(orgData.primaryDomain || orgData.domain);
-    assertAccountDomainScope(domainScope, [domain]);
+    const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
+    const domain = (orgData.domain || '').toLowerCase().trim();
     if (!domain) return { success: false, error: 'Configure a primary domain first.' };
     const dkimConfig = await prepareOrgDkimConfig(orgId, orgData);
-    const domainRef = adminDb.collection('organizations').doc(orgId).collection('domains').doc(domain);
-    let ownershipVerified = orgData.mailServiceActive === true;
-    if (!ownershipVerified) {
-      const token = await preparePrimaryDomain(orgId, domain);
-      const record = await domainRef.get();
-      ownershipVerified = Boolean(record.get('ownershipVerifiedAt')) || await verifyDomainOwnership(orgId, domain, token);
+
+    if (!orgData.cloudflareZoneId) {
+      // Perform live DNS verification against public resolvers
+      const livePublic = await resolvePublicDnsRecords(domain, dkimConfig, true);
+      const verifiedRecords = buildRequiredDnsRecords(domain, dkimConfig, livePublic);
+      const verifiedCount = verifiedRecords.filter((r) => r.verified).length;
+      return {
+        success: true,
+        data: { addedCount: 0, verifiedCount, totalCount: verifiedRecords.length },
+      };
     }
 
-    const livePublic = await resolvePublicDnsRecords(domain, dkimConfig, true);
-    const verifiedRecords = buildRequiredDnsRecords(domain, dkimConfig, livePublic);
-    if (ownershipVerified || !orgData.mailServiceActive) {
-      const record = await domainRef.get();
-      if (record.exists) await domainRef.update({
-        dkimMode: dkimConfig.mode, dkimSelector: dkimConfig.selector,
-        dkimPublicKey: dkimConfig.publicKey, dkimTokens: dkimConfig.tokens,
-        'dnsStatus.mx': verifiedRecords.some(item => item.type === 'MX' && item.verified),
-        'dnsStatus.spf': verifiedRecords.some(item => item.id === 'txt-spf' && item.verified),
-        'dnsStatus.dkim': verifiedRecords.filter(item => item.id.includes('dkim')).every(item => item.verified),
-        'dnsStatus.dmarc': verifiedRecords.some(item => item.id === 'txt-dmarc' && item.verified),
-        'dnsStatus.lastCheckedAt': new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      });
+    const result = await provisionRequiredDnsRecordsOnZone(
+      idToken,
+      orgId,
+      orgData.cloudflareZoneId,
+      domain,
+      dkimConfig
+    );
+
+    if (!result.success) {
+      return { success: false, error: result.error };
     }
+
+    await logMailAuditEvent({
+      orgId,
+      actorUid: uid,
+      actorEmail: email,
+      action: 'MAIL_DNS_SYNCED',
+      target: domain,
+      metadata: { addedCount: result.addedCount },
+    });
+
     return {
       success: true,
-      data: {
-        verifiedCount: verifiedRecords.filter(record => record.verified).length + Number(!orgData.mailServiceActive && ownershipVerified),
-        totalCount: verifiedRecords.length + Number(!orgData.mailServiceActive),
-      },
+      data: { addedCount: result.addedCount },
     };
-  } catch (error: unknown) {
-    return actionFailure(error, 'Failed to verify public DNS records.', 'email-service');
-  }
-}
-
-export async function listAccountDomains(idToken: string, accountId: string) {
-  try {
-    const { orgData, permissions, domainScope } = await verifyUserAccountAccess(idToken, accountId, [
-      'Email: Read', 'Email: Add', 'Email: Admin', 'Domains: Read', 'Domains: Manage',
-      'Accounts: Read', 'Accounts: Write', 'Aliases: Manage', 'Groups: Write', 'SharedInboxes: Write',
-    ], { scopedDirectoryRead: true });
-    const records = await adminDb.collection('organizations').doc(accountId).collection('domains').get();
-    const canManage = hasOrgPermission(permissions, ['Email: Admin', 'Domains: Manage']);
-    const data = records.docs.filter(doc => domainScope.mode === 'all' || domainScope.domains.includes(doc.id)).map(doc => {
-      const record = doc.data();
-      const configuration: OrgDkimConfig = {
-        mode: record.dkimMode, selector: record.dkimSelector,
-        publicKey: record.dkimPublicKey, tokens: record.dkimTokens,
-      };
-      const dnsRecords = record.dkimPublicKey || record.dkimTokens?.length
-        ? buildRequiredDnsRecords(record.domain, configuration).map(item => ({
-            ...item,
-            verified: record.dnsStatus?.[item.type === 'MX' ? 'mx' : item.id === 'txt-spf'
-              ? 'spf' : item.id === 'txt-dmarc' ? 'dmarc' : 'dkim'] === true,
-          })) : [];
-      if (canManage && record.verificationToken && !record.ownershipVerifiedAt) dnsRecords.unshift({
-        id: 'txt-ownership', purpose: 'Domain ownership', type: 'TXT',
-        name: `_revlet-verify.${record.domain}`, content: `revlet-verify=${record.verificationToken}`,
-        ttl: 'Auto', verified: false, required: true,
-      });
-      return {
-        domain: String(record.domain), role: String(record.role), status: String(record.status),
-        records: dnsRecords,
-      };
-    });
-    return { success: true as const, data, canAddDomains: domainScope.mode === 'all' && canManage && isMailAccountActive(orgData), canVerifyDomains: canManage };
-  } catch (error: unknown) {
-    return actionFailure(error, 'Could not load workspace domains.', 'email-service');
-  }
-}
-
-export async function addAccountDomain(idToken: string, accountId: string, input: string, role: 'secondary' | 'alias') {
-  try {
-    const { uid, orgData } = await verifyUserAccountAccess(idToken, accountId, ['Domains: Manage', 'Email: Admin']);
-    if (!isMailAccountActive(orgData)) return { success: false, error: 'Activate the primary domain before adding a domain.' };
-    const domain = normalizeDomain(input);
-    if (!domain || domain === primaryMailDomain(orgData) || !['secondary', 'alias'].includes(role)) {
-      return { success: false, error: 'Enter a different valid domain name.' };
-    }
-    const limit = await enforceRateLimit({ key: uid, bucket: 'mailAddDomain', limit: 5, windowSec: 60 });
-    if (!limit.allowed) return { success: false, error: 'Too many attempts. Try again in a minute.' };
-    const accountRef = adminDb.collection('organizations').doc(accountId);
-    const domainRef = accountRef.collection('domains').doc(domain);
-    const bindingRef = adminDb.collection('mailDomainBindings').doc(domain);
-    const secretRef = accountRef.collection('privateSecrets').doc(`dkim_${domain}`);
-    const key = await generateDomainSigningKey();
-    const now = new Date().toISOString();
-    const created = await adminDb.runTransaction(async tx => {
-      const [account, existing, binding] = await tx.getAll(accountRef, domainRef, bindingRef);
-      if (!isMailAccountActive(account.data()) || existing.exists || binding.exists) return false;
-      tx.create(domainRef, {
-        id: domain, domain, role, status: 'pending_verification',
-        verificationToken: crypto.randomBytes(32).toString('hex'), ownershipVerifiedAt: null,
-        dnsStatus: { ownershipTxt: false, mx: false, spf: false, dkim: false, dmarc: false, lastCheckedAt: null },
-        dkimMode: 'byodkim', dkimSelector: 'revlet', dkimPublicKey: key.publicKey, dkimTokens: [],
-        sesIdentityCreated: false, stalwartDomainId: null, catchAllUserId: null, catchAllEmail: null,
-        createdAt: now, updatedAt: now,
-      });
-      tx.set(secretRef, { publicKey: key.publicKey, privateKeyEncrypted: encryptToken(key.privateKey), selector: 'revlet' });
-      return true;
-    });
-    return created ? { success: true as const } : { success: false, error: 'This domain is already registered or the workspace is unavailable.' };
-  } catch (error: unknown) {
-    return actionFailure(error, 'Could not add the domain.', 'email-service');
-  }
-}
-
-export async function verifyAdditionalAccountDomain(idToken: string, accountId: string, input: string) {
-  let releaseRouting: (() => Promise<void>) | undefined;
-  try {
-    const domain = normalizeDomain(input);
-    const { uid, orgData } = await verifyUserAccountAccess(idToken, accountId, ['Domains: Manage', 'Email: Admin'], { targetDomain: domain });
-    if (!domain || domain === primaryMailDomain(orgData) || !isMailAccountActive(orgData)) {
-      return { success: false, error: 'An active workspace and an additional domain are required.' };
-    }
-    const limit = await enforceRateLimit({ key: uid, bucket: 'mailDomainVerification', limit: 10, windowSec: 60 });
-    if (!limit.allowed) return { success: false, error: 'Too many DNS checks. Try again in a minute.' };
-
-    releaseRouting = await reserveMailRoutingChange(accountId);
-    const accountRef = adminDb.collection('organizations').doc(accountId);
-    const domainRef = accountRef.collection('domains').doc(domain);
-    const bindingRef = adminDb.collection('mailDomainBindings').doc(domain);
-    const record = (await domainRef.get()).data();
-    if (!record || !['secondary', 'alias'].includes(record.role) || record.status === 'suspended') {
-      return { success: false, error: 'This domain is unavailable.' };
-    }
-    if (!record.ownershipVerifiedAt && !await verifyDomainOwnership(accountId, domain, record.verificationToken)) {
-      return { success: false, error: 'The ownership TXT record is missing. Publish it and try again.' };
-    }
-    const configuration: OrgDkimConfig = { mode: 'byodkim', selector: record.dkimSelector, publicKey: record.dkimPublicKey, tokens: [] };
-    const secret = (await accountRef.collection('privateSecrets').doc(`dkim_${domain}`).get()).data();
-    if (!secret?.privateKeyEncrypted || secret.publicKey !== configuration.publicKey) {
-      return { success: false, error: 'Domain signing configuration needs repair.' };
-    }
-    const liveRecords = await resolvePublicDnsRecords(domain, configuration, true);
-    if (hasOtherMailProvider(domain, liveRecords)) {
-      return { success: false, error: 'Another mail provider is still published in DNS. Review the MX records before activating.' };
-    }
-    if (!await verifySesEventDestination()) {
-      return { success: false, error: 'The sending provider is unavailable. Contact support.' };
-    }
-    const [sesReady, stalwartDomainId] = await Promise.all([
-      provisionAwsSesByoDkim(accountId, domain, configuration.selector, decryptToken(secret.privateKeyEncrypted), false),
-      syncStalwartDomainPrincipal(domain, { disableAutoDkim: true }),
-    ]);
-    const checks = buildRequiredDnsRecords(domain, configuration, liveRecords);
-    const now = new Date().toISOString();
-    const dnsStatus = {
-      ownershipTxt: true,
-      mx: checks.some(item => item.type === 'MX' && item.verified),
-      spf: checks.some(item => item.id === 'txt-spf' && item.verified),
-      dkim: checks.some(item => item.id === 'txt-dkim-1' && item.verified),
-      dmarc: checks.some(item => item.id === 'txt-dmarc' && item.verified),
-      lastCheckedAt: now,
-    };
-    const ready = sesReady && dnsStatus.mx && dnsStatus.spf && dnsStatus.dkim && dnsStatus.dmarc;
-    await adminDb.runTransaction(async tx => {
-      const [account, current, binding] = await tx.getAll(accountRef, domainRef, bindingRef);
-      if (!isMailAccountActive(account.data()) || current.get('status') === 'suspended' || binding.get('orgId') !== accountId || binding.get('domainId') !== domain ||
-          !current.get('ownershipVerifiedAt') || current.get('dkimPublicKey') !== configuration.publicKey) {
-        throw new Error('Workspace or binding changed during verification.');
-      }
-      const activate = ready || current.get('status') === 'active';
-      tx.update(domainRef, {
-        dnsStatus, status: activate ? 'active' : 'verified', stalwartDomainId,
-        sesIdentityCreated: binding.get('sesIdentityCreated') === true, updatedAt: now,
-      });
-      if (ready) tx.update(bindingRef, { status: 'active' });
-    });
-    return { success: true as const, data: { ready } };
-  } catch (error: unknown) {
-    return actionFailure(error, 'Could not verify the domain. Check your DNS records and try again.', 'email-service');
-  } finally {
-    await releaseRouting?.();
-  }
-}
-
-export async function removeAccountDomain(idToken: string, accountId: string, input: string, stepUpToken?: string) {
-  let releaseRouting: (() => Promise<void>) | undefined;
-  try {
-    const domain = normalizeDomain(input);
-    const { uid, orgData } = await verifyUserAccountAccess(idToken, accountId, ['Domains: Manage', 'Email: Admin']);
-    assertStepUpMfa(uid, stepUpToken);
-    if (!domain || domain === primaryMailDomain(orgData)) return { success: false, error: 'Only additional domains can be removed here.' };
-    releaseRouting = await reserveMailRoutingChange(accountId);
-    const account = adminDb.collection('organizations').doc(accountId);
-    const recordRef = account.collection('domains').doc(domain);
-    const bindingRef = adminDb.collection('mailDomainBindings').doc(domain);
-    const secretRef = account.collection('privateSecrets').doc(`dkim_${domain}`);
-    const [record, binding] = await adminDb.getAll(recordRef, bindingRef);
-    if (!record.exists) return { success: true as const };
-    if (record.get('role') === 'primary') return { success: false, error: 'The primary domain cannot be removed.' };
-
-    const entities = await Promise.all(['mailUsers', 'mailSharedMailboxes', 'mailGroups'].map(collection => account.collection(collection).get()));
-    const usesDomain = entities.some(snapshot => snapshot.docs.some(document => {
-      const data = document.data();
-      const addresses = [
-        data.primaryEmail, data.email, data.groupEmail,
-        ...(Array.isArray(data.aliases) ? data.aliases : []),
-        ...(Array.isArray(data.memberEmails) ? data.memberEmails : []),
-        ...(Array.isArray(data.delegates) ? data.delegates.map(delegate => delegate?.email) : []),
-      ];
-      return addresses.some(value => typeof value === 'string' && value.toLowerCase().endsWith(`@${domain}`));
-    }));
-    if (usesDomain) return { success: false, error: 'Remove or move all mailboxes, aliases, and recipients on this domain first.' };
-
-    const owned = binding.get('orgId') === accountId && binding.get('domainId') === domain;
-    if (owned) {
-      const batch = adminDb.batch();
-      batch.update(recordRef, { status: 'suspended', updatedAt: new Date().toISOString() });
-      batch.update(bindingRef, { status: 'verified' });
-      await batch.commit();
-      const domains = await callStalwartJmap([['x:Domain/get', { accountId: 'b', ids: null }, 'domains']]);
-      const list = domains.find(([method, , tag]) => method === 'x:Domain/get' && tag === 'domains')?.[1]?.list;
-      if (!Array.isArray(list)) throw new Error('Provider domain inventory unavailable.');
-      const provider = list.find(item => item.name?.toLowerCase() === domain);
-      if (provider?.id) {
-        if (record.get('stalwartDomainId') && record.get('stalwartDomainId') !== provider.id) {
-          throw new Error('Provider domain identity changed.');
-        }
-        const outcome = await callStalwartJmap([['x:Domain/set', { accountId: 'b', destroy: [provider.id] }, 'remove']]);
-        if (!outcome.find(([method, , tag]) => method === 'x:Domain/set' && tag === 'remove')?.[1]?.destroyed?.includes(provider.id)) {
-          throw new Error('Provider did not remove the domain.');
-        }
-      }
-      const sendingPath = `/v2/email/identities/${encodeURIComponent(domain)}`;
-      const sending = await callAwsSesV2Api('GET', sendingPath);
-      if (!sending.ok && sending.status !== 404) throw new Error('Could not inspect the sending identity.');
-      const tagged = Array.isArray(sending.data?.Tags) &&
-        sending.data.Tags.some((tag: { Key: string; Value: string }) => tag.Key === 'RevletOrgId' && tag.Value === accountId);
-      if (sending.ok && tagged) {
-        const removed = await callAwsSesV2Api('DELETE', sendingPath);
-        if (!removed.ok && removed.status !== 404) throw new Error('Could not remove the sending identity.');
-      }
-    }
-    await adminDb.runTransaction(async tx => {
-      const current = await tx.get(bindingRef);
-      if (current.get('orgId') === accountId && current.get('domainId') === domain) tx.delete(bindingRef);
-      tx.delete(secretRef);
-      tx.delete(recordRef);
-    });
-    return { success: true as const };
-  } catch (error: unknown) {
-    return actionFailure(error, 'Could not remove the domain. Review provider status and retry.', 'email-service');
-  } finally {
-    await releaseRouting?.();
+  } catch (error: any) {
+    return actionFailure(error, 'Failed to synchronize DNS records.', 'email-service');
   }
 }
 
@@ -1075,8 +855,8 @@ export async function updateMailCatchAll(
         return { success: false, error: 'Selected fallback account does not exist.' };
       }
       const userData = userDoc.data()!;
-      if (userData.status !== 'active' || !String(userData.primaryEmail || '').endsWith(`@${domain}`)) {
-        return { success: false, error: 'Select an active mailbox on the primary domain.' };
+      if (userData.status !== 'active') {
+        return { success: false, error: 'Catch-all target must be an active email account.' };
       }
       resolvedUserId = userDoc.id;
       catchAllEmail = userData.primaryEmail;

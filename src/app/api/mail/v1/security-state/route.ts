@@ -69,9 +69,7 @@ export async function POST(req: NextRequest) {
     const active = o.get('mailServiceActive') === true && String(o.get('status')).toLowerCase() !== 'suspended' &&
       u.get('status') === 'active' && !u.get('deleted') && !r.exists &&
       body.iat > Math.max(u.get('sessionsRevokedAt') || 0, u.get('sessionRevokedAt') || 0);
-    const status = String(u.get('status') || '');
-    const reason = !active && (status === 'paused' || status === 'suspended') ? status : undefined;
-    return NextResponse.json({ active, enforceMfa: Boolean(o.get('enforceMfa')), reason });
+    return NextResponse.json({ active, enforceMfa: Boolean(o.get('enforceMfa')) });
   }
   return NextResponse.json({ ok: false }, { status: 400 });
 }

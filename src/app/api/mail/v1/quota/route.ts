@@ -1,6 +1,3 @@
-import { quotaCount, readMailQuota } from '@/lib/mail-quota-window';
-import { isMailRouteAvailable, sharedInboxAccess } from '@/lib/email/shared-inbox-access';
-import { emailDomain, isActiveAccountDomain, isMailAccountActive, resolveActiveMailAccount } from '@/lib/email/account-domains';
 import { handleApiError } from '@/lib/security/api-error';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
@@ -8,6 +5,26 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
+
+// Short-TTL in-memory caches to cut Firestore reads by ~80% on outbound mail bursts
+const CACHE_TTL_MS = 60_000;
+const domainOrgCache = new Map<string, { orgId: string; expiresAt: number }>();
+const senderAuthCache = new Map<string, { authorized: boolean; expiresAt: number }>();
+
+function getCachedOrgId(domain: string): string | null {
+  const entry = domainOrgCache.get(domain);
+  if (entry && entry.expiresAt > Date.now()) return entry.orgId;
+  domainOrgCache.delete(domain);
+  return null;
+}
+
+function getCachedSenderAuth(key: string): boolean | null {
+  const entry = senderAuthCache.get(key);
+  if (entry && entry.expiresAt > Date.now()) return entry.authorized;
+  senderAuthCache.delete(key);
+  return null;
+}
 
 function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
   return verifyMailInternalSecret(req);
@@ -58,7 +75,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const domain = emailDomain(fromEmail);
+    const domain = fromEmail.split('@')[1]?.toLowerCase().trim();
     if (!domain) {
       return NextResponse.json(
         { ok: false, smtpCode: 553, smtpMessage: '553 5.1.7 Invalid sender domain.' },
@@ -66,86 +83,122 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const account = await resolveActiveMailAccount(domain);
-    if (!account || (explicitOrgId && explicitOrgId !== account.id)) {
+    // Resolve organization authoritatively via mailDomainBindings/{domain} first
+    let orgId = explicitOrgId || getCachedOrgId(domain);
+    if (!orgId) {
+      const bindingSnap = await adminDb.collection('mailDomainBindings').doc(domain).get();
+      if (bindingSnap.exists && typeof bindingSnap.data()?.orgId === 'string') {
+        orgId = bindingSnap.data()!.orgId;
+      } else {
+        // Legacy fallback: only match an org with active email service on this domain
+        const orgSnap = await adminDb
+          .collection('organizations')
+          .where('domain', '==', domain)
+          .where('mailServiceActive', '==', true)
+          .limit(2)
+          .get();
+
+        if (orgSnap.empty) {
+          return NextResponse.json(
+            { ok: false, smtpCode: 550, smtpMessage: '550 5.1.8 Sender domain not registered or inactive.' },
+            { status: 404 }
+          );
+        }
+        if (orgSnap.size > 1) {
+          return NextResponse.json(
+            { ok: false, smtpCode: 451, smtpMessage: '451 4.3.0 Ambiguous domain binding.' },
+            { status: 409 }
+          );
+        }
+        orgId = orgSnap.docs[0].id;
+      }
+      domainOrgCache.set(domain, { orgId, expiresAt: Date.now() + CACHE_TTL_MS });
+    } else if (explicitOrgId) {
+      // Verify explicit orgId owns the domain binding if a binding exists
+      const bindingSnap = await adminDb.collection('mailDomainBindings').doc(domain).get();
+      if (bindingSnap.exists && bindingSnap.data()?.orgId !== explicitOrgId) {
+        return NextResponse.json(
+          { ok: false, smtpCode: 553, smtpMessage: '553 5.7.1 Sender domain does not match organization binding.' },
+          { status: 403 }
+        );
+      }
+    }
+
+    const orgRef = adminDb.collection('organizations').doc(orgId);
+    const senderCacheKey = `${orgId}:${fromEmail}`;
+    let isAuthorizedSender = getCachedSenderAuth(senderCacheKey);
+
+    if (isAuthorizedSender === null) {
+      // Targeted 1-read lookup instead of scanning all mailUsers docs
+      const primarySnap = await orgRef
+        .collection('mailUsers')
+        .where('primaryEmail', '==', fromEmail)
+        .where('status', '==', 'active')
+        .limit(1)
+        .get();
+
+      if (!primarySnap.empty) {
+        isAuthorizedSender = true;
+      } else {
+        const aliasSnap = await orgRef
+          .collection('mailUsers')
+          .where('aliases', 'array-contains', fromEmail)
+          .where('status', '==', 'active')
+          .limit(1)
+          .get();
+        if (!aliasSnap.empty) {
+          isAuthorizedSender = true;
+        } else {
+          const sharedSnap = await orgRef
+            .collection('mailSharedMailboxes')
+            .where('email', '==', fromEmail)
+            .limit(1)
+            .get();
+          isAuthorizedSender = !sharedSnap.empty;
+        }
+      }
+      senderAuthCache.set(senderCacheKey, {
+        authorized: isAuthorizedSender,
+        expiresAt: Date.now() + (isAuthorizedSender ? CACHE_TTL_MS : 5_000),
+      });
+    }
+
+    if (!isAuthorizedSender) {
       return NextResponse.json(
-        { ok: false, smtpCode: 553, smtpMessage: '553 5.7.1 Sender domain does not match an active workspace.' },
+        {
+          ok: false,
+          smtpCode: 553,
+          smtpMessage: `553 5.7.1 Sender address <${fromEmail}> is not an authorized active identity.`,
+        },
         { status: 403 }
       );
     }
-    const orgRef = account.ref;
-    const orgId = account.id;
-    const [primary, alias, shared, sharedAlias] = await Promise.all([
-      orgRef.collection('mailUsers').where('primaryEmail', '==', fromEmail).where('status', '==', 'active').limit(1).get(),
-      orgRef.collection('mailUsers').where('aliases', 'array-contains', fromEmail).where('status', '==', 'active').limit(1).get(),
-      orgRef.collection('mailSharedMailboxes').where('email', '==', fromEmail).limit(1).get(),
-      orgRef.collection('mailSharedMailboxes').where('aliases', 'array-contains', fromEmail).limit(1).get(),
-    ]);
-    const senderRef = (primary.docs[0] ?? alias.docs[0] ?? shared.docs[0] ?? sharedAlias.docs[0])?.ref;
-    if (!senderRef) {
-      return NextResponse.json(
-        { ok: false, smtpCode: 553, smtpMessage: '553 5.7.1 Sender is not an active address in this workspace.' },
-        { status: 403 }
-      );
-    }
-    if (account.get('primaryDomainId') && !await isActiveAccountDomain(account, domain, undefined, true)) {
-      return NextResponse.json(
-        { ok: false, smtpCode: 553, smtpMessage: '553 5.7.1 Sender domain is not available for outbound mail.' },
-        { status: 403 }
-      );
-    }
-    const isShared = senderRef.parent.id === 'mailSharedMailboxes';
 
     const txResult = await adminDb.runTransaction(async (tx) => {
       const submissionRef = submissionId
         ? orgRef.collection('mailQuotaSubmissions').doc(submissionId)
         : null;
-      const [freshOrgDoc, existingSubmissionSnap, sender, binding] = await Promise.all([
+      const [freshOrgDoc, existingSubmissionSnap] = await Promise.all([
         tx.get(orgRef),
         submissionRef ? tx.get(submissionRef) : Promise.resolve(null),
-        tx.get(senderRef),
-        tx.get(adminDb.collection('mailDomainBindings').doc(domain)),
       ]);
       const d = freshOrgDoc.data() || {};
-      const exactAddress = (isShared ? sender.get('email') : sender.get('primaryEmail')) === fromEmail ||
-        (Array.isArray(sender.get('aliases')) && sender.get('aliases').includes(fromEmail));
-      if (!sender.exists || !exactAddress ||
-          (isShared ? !isMailRouteAvailable(sender.get('routingStatus')) : sender.get('status') !== 'active')) {
-        return { allowed: false, smtpCode: 553, smtpMessage: 'Sender address is no longer active.' };
-      }
-      if ((binding.exists && binding.get('orgId') !== orgId) || (d.primaryDomainId && (!binding.exists || binding.get('status') !== 'active'))) {
-        return { allowed: false, smtpCode: 553, smtpMessage: 'Sender domain is no longer active.' };
-      }
-      if (binding.get('domainId')) {
-        if (binding.get('domainId') !== domain) return { allowed: false, smtpCode: 553, smtpMessage: 'Sender domain binding is invalid.' };
-        const domainRecord = await tx.get(orgRef.collection('domains').doc(domain));
-        if (domainRecord.get('status') !== 'active' || domainRecord.get('sesIdentityCreated') !== true) {
-          return { allowed: false, smtpCode: 553, smtpMessage: 'Sender domain is unavailable for outbound mail.' };
-        }
-      }
       if (actorUid) {
         const actor = await tx.get(orgRef.collection('mailUsers').doc(actorUid));
         if (!actor.exists || actor.get('status') !== 'active'
           || (ownerEmail && String(actor.get('primaryEmail') || '').trim().toLowerCase() !== ownerEmail)) {
           return { allowed: false, smtpCode: 553, smtpMessage: 'Sender mailbox is inactive or unavailable.' };
         }
-        if (isShared) {
-          const access = sharedInboxAccess(sender.get('delegates'), String(actor.get('primaryEmail') || ''));
-          const canSend = access === 'FULL_ACCESS' || access === 'SEND_AS';
-          if (!canSend) return { allowed: false, smtpCode: 553, smtpMessage: 'Shared inbox send access is required.' };
-        } else if (actor.id !== sender.id) {
-          return { allowed: false, smtpCode: 553, smtpMessage: 'Sender address does not belong to the authenticated mailbox.' };
-        }
       }
-      if (!isMailAccountActive(d) || d.mailOutboundPaused) {
+      if (d.mailServiceActive !== true || d.mailOutboundPaused || String(d.status).toLowerCase() === 'suspended') {
         return { allowed: false, smtpCode: 451, smtpMessage: 'Organization outbound email is paused.' };
       }
 
       // Idempotent reservation: return existing submission state so callers reconcile instead of re-sending
-      if (existingSubmissionSnap?.get('refunded') === true && existingSubmissionSnap.get('webmailReservation') !== true && existingSubmissionSnap.get('smtpQueueId') === body.smtpQueueId) {
+      if (existingSubmissionSnap?.get('refunded') === true && existingSubmissionSnap.get('smtpQueueId') === body.smtpQueueId) {
         return { allowed: false, smtpCode: 451, smtpMessage: 'Prior queue attempt was refunded.' };
       }
-      if (existingSubmissionSnap?.exists && (existingSubmissionSnap.get('refunded') !== true || existingSubmissionSnap.get('webmailReservation') === true)) {
+      if (existingSubmissionSnap?.exists && existingSubmissionSnap.get('refunded') !== true) {
         const prev = existingSubmissionSnap.data() || {};
         if (prev.fromEmail !== fromEmail || (prev.actorUid && prev.actorUid !== actorUid) ||
             (prev.ownerEmail && prev.ownerEmail !== ownerEmail) ||
@@ -179,18 +232,49 @@ export async function POST(req: NextRequest) {
 
       const now = new Date();
       const nowMs = now.getTime();
-      const thirtyDaysAgo = nowMs - 30 * 86_400_000;
-      const quota = readMailQuota(d, now);
-      const { hour: currentHourKey, day: currentDayKey, month: currentMonthKey,
-        hourly: activeHourly, daily: rollingDailySent, monthly: currentMonthlySent, overagesEnabled } = quota;
+      const oneDayAgo = nowMs - 24 * 60 * 60 * 1000;
+      const thirtyDaysAgo = nowMs - 30 * 24 * 60 * 60 * 1000;
+
+      const currentHourKey = now.toISOString().slice(0, 13); // e.g. "2026-11-13T11"
+      const currentDayKey = now.toISOString().slice(0, 10); // e.g. "2026-11-13"
+
       const dailyLimit = d.mailDailyLimit ?? 100;
       const monthlyLimit = d.mailMonthlyLimit ?? 1000;
+
+      // 1. Calculate 24-hour rolling sent count from hourly buckets
+      const existingHourly: Record<string, number> = d.mailHourlyBuckets || {};
+      const activeHourly: Record<string, number> = {};
+      let rollingDailySent = 0;
+
+      for (const [key, count] of Object.entries(existingHourly)) {
+        const bucketTime = new Date(key + ':00:00.000Z').getTime();
+        if (!isNaN(bucketTime) && bucketTime >= oneDayAgo) {
+          const val = typeof count === 'number' ? count : 0;
+          rollingDailySent += val;
+          activeHourly[key] = val;
+        }
+      }
+
+      // If hourly buckets not initialized but legacy dailyBucket was set within last 24h:
+      if (Object.keys(existingHourly).length === 0 && d.mailDailyBucket) {
+        const legacyTime = new Date(d.mailDailyBucket + 'T00:00:00.000Z').getTime();
+        if (!isNaN(legacyTime) && legacyTime >= oneDayAgo) {
+          rollingDailySent = d.mailDailySent ?? 0;
+        }
+      }
+
+      // 2. Calculate Monthly Sent Count for Current UTC Calendar Month independently
+      // (never pull last month's rolling 24h sends into a new calendar month).
+      const currentMonthKey = now.toISOString().slice(0, 7); // e.g. "2026-11"
+      const isNewMonth = Boolean(d.mailMonthlyBucket && d.mailMonthlyBucket !== currentMonthKey);
+      const currentMonthlySent = isNewMonth ? 0 : Math.max(0, Number(d.mailMonthlySent ?? 0));
 
       if (typeof d.mailHourlyLimit === 'number' && (activeHourly[currentHourKey] || 0) + recipientCount > d.mailHourlyLimit) {
         return { allowed: false, dailySent: rollingDailySent, monthlySent: currentMonthlySent, dailyLimit, monthlyLimit, smtpCode: 451, smtpMessage: '451 4.7.1 Organization hourly outbound quota reached.' };
       }
       const projectedDaily = rollingDailySent + recipientCount;
       const projectedMonthly = currentMonthlySent + recipientCount;
+      const overagesEnabled = resolveOrgPlanTier(d) === 'pro' && d.mailOveragesEnabled !== false;
       // Paid plans with overages allow sends up to a 2x abuse ceiling while metering overage counts.
       const effectiveDailyCap = overagesEnabled ? dailyLimit * 2 : dailyLimit;
       const effectiveMonthlyCap = overagesEnabled ? monthlyLimit * 2 : monthlyLimit;
@@ -207,10 +291,10 @@ export async function POST(req: NextRequest) {
         };
       }
 
-      const monthlyOverage = overagesEnabled
-        ? Math.min(recipientCount, Math.max(0, projectedMonthly - monthlyLimit))
+      const prevMonthlyOverage = isNewMonth ? 0 : Math.max(0, Number(d.mailMonthlyOverageSent ?? 0));
+      const newMonthlyOverage = overagesEnabled
+        ? Math.max(prevMonthlyOverage, Math.max(0, projectedMonthly - monthlyLimit))
         : 0;
-      const newMonthlyOverage = quota.monthlyOverage + monthlyOverage;
       const newDailyOverage = overagesEnabled
         ? Math.max(0, projectedDaily - dailyLimit)
         : 0;
@@ -239,15 +323,11 @@ export async function POST(req: NextRequest) {
         }
         tx.set(submissionRef, {
           fromEmail,
-          fromDomain: domain,
           actorUid,
           ownerEmail,
           recipients,
           groupRecipients,
           recipientCount,
-          monthlyOverage,
-          dailyQuotaGeneration: quotaCount(d.mailDailyQuotaGeneration),
-          monthlyQuotaGeneration: quotaCount(d.mailMonthlyQuotaGeneration),
           ...(typeof body.smtpQueueId === 'string' ? { smtpQueueId: body.smtpQueueId } : {}),
           submissionStatus: 'pending',
           ...(body.webmailReservation === true && !body.smtpQueueId ? { webmailReservation: true } : {}),
@@ -256,13 +336,6 @@ export async function POST(req: NextRequest) {
           expireAt: Timestamp.fromMillis(nowMs + 7 * 24 * 60 * 60 * 1000),
         });
       }
-
-      const domainUsage = orgRef.collection('mailDomainUsage').doc(`${currentMonthKey}_${domain}`);
-      tx.set(domainUsage, {
-        month: currentMonthKey, domain, sent: FieldValue.increment(recipientCount),
-        quotaGeneration: quotaCount(d.mailMonthlyQuotaGeneration),
-        expireAt: Timestamp.fromMillis(nowMs + 90 * 86_400_000),
-      }, { merge: true });
 
       // 3. Keep 30-day daily buckets for analytics/auditing
       const existingDaily: Record<string, number> = d.mailDailyBuckets || {};
@@ -281,7 +354,6 @@ export async function POST(req: NextRequest) {
         mailHourlyBuckets: activeHourly,
         mailDailyBuckets: activeDaily,
         mailDailySent: projectedDaily,
-        mailQuotaSentToday: projectedDaily,
         mailMonthlySent: projectedMonthly,
         mailDailyOverageSent: newDailyOverage,
         mailMonthlyOverageSent: newMonthlyOverage,
@@ -403,58 +475,26 @@ export async function PATCH(req: NextRequest) {
       const hasProviderEvents = Boolean(record.data()?.providerDeliveryUpdatedAt);
       if (dispatchClaim && record.get('dispatchClaim') !== dispatchClaim) throw new Error('Dispatch claim is no longer active.');
       if (body.refundUnaccepted === true) {
-        const isWebmailRejection = record.get('webmailReservation') === true && dispatchClaim !== null;
-        const isSmtpRejection = submissionId.startsWith('smtp_') && typeof body.smtpQueueId === 'string' &&
-          body.smtpQueueId && record.get('smtpQueueId') === body.smtpQueueId;
-        if (submissionStatus !== 'failed' || (!isSmtpRejection && !isWebmailRejection)) {
+        if (record.get('refunded') === true && body.smtpQueueId && record.get('smtpQueueId') === body.smtpQueueId) return;
+        if (submissionStatus !== 'failed' || !submissionId.startsWith('smtp_') || !body.smtpQueueId ||
+          record.get('smtpQueueId') !== body.smtpQueueId || record.get('submissionStatus') !== 'pending' || hasProviderEvents)
           throw new Error('Reservation cannot be refunded');
-        }
-        if (record.get('refunded') === true) return;
-        if (record.get('submissionStatus') !== 'pending' || hasProviderEvents) {
-          throw new Error('Reservation cannot be refunded');
-        }
         const orgRef = docRef.parent.parent!;
         const org = (await tx.get(orgRef)).data() || {};
-        const count = quotaCount(record.get('recipientCount'));
+        const count = Number(record.get('recipientCount'));
         const created = String(record.get('createdAt'));
-        const hour = created.slice(0, 13);
-        const day = created.slice(0, 10);
-        const month = created.slice(0, 7);
-        const quota = readMailQuota(org, new Date(nowMs));
-        const hourly = quota.hourly;
-        const daily = { ...org.mailDailyBuckets };
-        const sameDailyGeneration = quotaCount(record.get('dailyQuotaGeneration')) === quotaCount(org.mailDailyQuotaGeneration);
-        const sameMonthlyGeneration = quotaCount(record.get('monthlyQuotaGeneration')) === quotaCount(org.mailMonthlyQuotaGeneration);
-        if (sameDailyGeneration && hour in hourly) hourly[hour] = Math.max(0, hourly[hour] - count);
+        const hour = created.slice(0,13), day = created.slice(0,10), month = created.slice(0,7);
+        const hourly = { ...org.mailHourlyBuckets }, daily = { ...org.mailDailyBuckets };
+        if (hour in hourly) hourly[hour] = Math.max(0, hourly[hour] - count);
         if (day in daily) daily[day] = Math.max(0, daily[day] - count);
-        const rolling = Object.values(hourly).reduce((sum, value) => sum + value, 0);
-        const refundMonthly = sameMonthlyGeneration && month === quota.month;
-        const fromDomain = record.get('fromDomain');
-        const domainUsage = (sameMonthlyGeneration || month !== quota.month) &&
-          typeof fromDomain === 'string' && /^[a-z0-9.-]{1,253}$/.test(fromDomain)
-          ? await tx.get(orgRef.collection('mailDomainUsage').doc(`${month}_${fromDomain}`))
-          : null;
-        if (domainUsage?.exists && (domainUsage.get('quotaGeneration') == null ||
-            quotaCount(domainUsage.get('quotaGeneration')) === quotaCount(record.get('monthlyQuotaGeneration')))) {
-          tx.update(domainUsage.ref, { sent: Math.max(0, quotaCount(domainUsage.get('sent')) - count) });
-        }
-        tx.update(orgRef, {
-          mailHourlyBuckets: hourly,
-          mailDailyBuckets: daily,
-          mailDailySent: rolling,
-          mailQuotaSentToday: rolling,
-          mailDailyBucket: quota.day,
-          mailMonthlyBucket: quota.month,
-          mailMonthlySent: Math.max(0, quota.monthly - (refundMonthly ? count : 0)),
-          mailDailyOverageSent: quota.overagesEnabled ? Math.max(0, rolling - (org.mailDailyLimit ?? 100)) : 0,
-          mailMonthlyOverageSent: Math.max(0, quota.monthlyOverage - (refundMonthly ? quotaCount(record.get('monthlyOverage')) : 0)),
-        });
-        tx.update(docRef, {
-          refunded: true,
-          submissionStatus: 'failed',
-          ...(typeof body.error === 'string' ? { error: body.error.slice(0, 500) } : {}),
-          updatedAt: new Date(nowMs).toISOString(),
-        });
+        const rolling = Object.entries(hourly).reduce((sum,[key,v]) =>
+          Date.parse(key + ':00:00Z') >= nowMs - 86400000 ? sum + Number(v) : sum, 0);
+        const monthly = Math.max(0, Number(org.mailMonthlySent || 0) - (org.mailMonthlyBucket === month ? count : 0));
+        const overagesEnabled = resolveOrgPlanTier(org) === 'pro' && org.mailOveragesEnabled !== false;
+        tx.update(orgRef, { mailHourlyBuckets: hourly, mailDailyBuckets: daily, mailDailySent: rolling, mailMonthlySent: monthly,
+          mailDailyOverageSent: overagesEnabled ? Math.max(0, rolling - (org.mailDailyLimit ?? 100)) : 0,
+          mailMonthlyOverageSent: overagesEnabled ? Math.max(0, monthly - (org.mailMonthlyLimit ?? 1000)) : 0 });
+        tx.update(docRef, { refunded: true, submissionStatus: 'failed', updatedAt: new Date(nowMs).toISOString() });
         return;
       }
       tx.set(docRef,

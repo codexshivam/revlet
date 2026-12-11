@@ -18,9 +18,10 @@ import {
   getCrashlytics,
   recordError,
   log as crashlyticsLog,
+  breadcrumbs,
   flush,
 } from 'firebase/crashlytics';
-import { FirebasePerformance, initializePerformance, trace as createPerfTrace } from 'firebase/performance';
+import { FirebasePerformance, getPerformance, trace as createPerfTrace } from 'firebase/performance';
 import { firebaseConfig } from './config';
 
 type TelemetryHandles = {
@@ -35,26 +36,29 @@ let crashlyticsInstance: Crashlytics | null = null;
 let initPromise: Promise<TelemetryHandles> | null = null;
 let currentTelemetryUid: string | null = null;
 let flushListenersAttached = false;
-let telemetryConsented = false;
+let telemetryConsented = true; // enabled by default; users can opt out in Settings
 
 const TELEMETRY_CONSENT_KEY = 'revlet_cookie_preferences_v1';
 
 // Load persisted consent on module load (client-side only)
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && window.localStorage) {
   telemetryConsented = readTelemetryConsent();
 }
 
 function readTelemetryConsent(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || !window.localStorage) return true;
   try {
-    return JSON.parse(window.localStorage.getItem(TELEMETRY_CONSENT_KEY) || 'null')?.telemetry === true;
+    const raw = window.localStorage.getItem(TELEMETRY_CONSENT_KEY);
+    if (!raw) return true;
+    const parsed = JSON.parse(raw);
+    return !(parsed && typeof parsed === 'object' && parsed.telemetry === false);
   } catch {
-    return false;
+    return true;
   }
 }
 
 function writeTelemetryConsent(enabled: boolean, policyVersion: string): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     const payload = {
       telemetry: enabled,
@@ -68,7 +72,7 @@ function writeTelemetryConsent(enabled: boolean, policyVersion: string): void {
 }
 
 /**
- * Returns the current explicit telemetry choice.
+ * Returns whether telemetry is enabled (on by default; user can opt out in Settings).
  */
 export function hasTelemetryConsent(): boolean {
   return telemetryConsented;
@@ -79,13 +83,8 @@ export function hasTelemetryConsent(): boolean {
  * collection is turned off so no data is sent to Google.
  */
 export function setTelemetryConsent(enabled: boolean, policyVersion = COMPLIANCE_PRIVACY_VERSION): void {
-  writeTelemetryConsent(enabled, policyVersion);
-  applyTelemetryConsent(enabled);
-}
-
-function applyTelemetryConsent(enabled: boolean) {
-  if (telemetryConsented === enabled && (!enabled || initPromise)) return;
   telemetryConsented = enabled;
+  writeTelemetryConsent(enabled, policyVersion);
   if (analyticsInstance) {
     try {
       firebaseSetAnalyticsCollectionEnabled(analyticsInstance, enabled);
@@ -101,6 +100,7 @@ function applyTelemetryConsent(enabled: boolean) {
     }
   }
   if (enabled && (!analyticsInstance || !performanceInstance)) {
+    initPromise = null;
     void initFirebaseTelemetry();
   }
 }
@@ -124,8 +124,7 @@ function isSensitiveRoute(pathname: string | null | undefined): boolean {
 function sanitizePathname(pathname: string): string {
   return pathname
     .replace(/^\/invite\/[^/?#]+/i, '/invite/[token]')
-    .replace(/^\/orgs\/[^/?#]+/i, '/orgs/[orgKey]')
-    .replace(/(\/email\/)[^/?#]+$/i, '$1[section]');
+    .replace(/^\/orgs\/[^/?#]+/i, '/orgs/[orgKey]');
 }
 
 function redactTelemetryText(input: string): string {
@@ -151,14 +150,15 @@ function getOrInitApp(app?: FirebaseApp): FirebaseApp | null {
 }
 
 function getOrInitCrashlytics(app?: FirebaseApp): Crashlytics | null {
-  if (typeof window === 'undefined' || !telemetryConsented || isSensitiveRoute(window.location.pathname)) return null;
+  if (typeof window === 'undefined') return null;
   if (crashlyticsInstance) return crashlyticsInstance;
   const targetApp = getOrInitApp(app);
   if (!targetApp) return null;
   try {
     crashlyticsInstance = getCrashlytics(targetApp, {
       appVersion: process.env.NEXT_PUBLIC_APP_VERSION || '0.1.0',
-      captureUnhandledErrors: false,
+      captureUnhandledErrors: telemetryConsented,
+      features: [breadcrumbs()],
       customAttributes: {
         app: 'app.revlet.me',
         host: window.location.hostname || 'app.revlet.me',
@@ -168,7 +168,7 @@ function getOrInitCrashlytics(app?: FirebaseApp): Crashlytics | null {
     if (!flushListenersAttached) {
       flushListenersAttached = true;
       const flushQueuedReports = () => {
-        if (telemetryConsented && crashlyticsInstance && !isSensitiveRoute(window.location.pathname)) {
+        if (crashlyticsInstance) {
           void flush(crashlyticsInstance).catch(() => {});
         }
       };
@@ -209,7 +209,7 @@ export function recordCrashlyticsLog(
  * Firebase Analytics in browser environments (deduplicated via shared promise).
  */
 export async function initFirebaseTelemetry(app?: FirebaseApp): Promise<TelemetryHandles> {
-  if (typeof window === 'undefined' || !telemetryConsented || isSensitiveRoute(window.location.pathname)) {
+  if (typeof window === 'undefined') {
     return { analytics: null, performance: null, crashlytics: null };
   }
   if (initPromise) return initPromise;
@@ -220,13 +220,13 @@ export async function initFirebaseTelemetry(app?: FirebaseApp): Promise<Telemetr
       return { analytics: null, performance: null, crashlytics: null };
     }
 
-    // Initialize Crashlytics for explicitly reported exceptions.
+    // 1. Initialize Firebase Crashlytics (Web SDK — automatic unhandled error & breadcrumb capture)
     const crashlytics = getOrInitCrashlytics(targetApp);
 
     // 2. Initialize Firebase Performance Monitoring (only with consent)
     if (!performanceInstance && telemetryConsented) {
       try {
-        performanceInstance = initializePerformance(targetApp, { instrumentationEnabled: false });
+        performanceInstance = getPerformance(targetApp);
       } catch {
         // Ignore in unsupported environments (e.g. headless/SSR)
       }
@@ -237,14 +237,13 @@ export async function initFirebaseTelemetry(app?: FirebaseApp): Promise<Telemetr
     if (!analyticsInstance && telemetryConsented) {
       try {
         const supported = await isAnalyticsSupported();
-        if (supported && telemetryConsented && !isSensitiveRoute(window.location.pathname)) {
+        if (supported) {
           analyticsInstance = initializeAnalytics(targetApp, {
             config: { send_page_view: false },
           });
           // Apply current consent state immediately
           try {
             firebaseSetAnalyticsCollectionEnabled(analyticsInstance, telemetryConsented);
-            setUserId(analyticsInstance, currentTelemetryUid);
           } catch {
             // Non-fatal
           }
@@ -261,7 +260,7 @@ export async function initFirebaseTelemetry(app?: FirebaseApp): Promise<Telemetr
     };
   })();
 
-  try { return await initPromise; } finally { initPromise = null; }
+  return initPromise;
 }
 
 /**
@@ -271,7 +270,7 @@ export function trackAnalyticsEvent(
   eventName: string,
   eventParams?: Record<string, unknown>
 ): void {
-  if (typeof window === 'undefined' || !telemetryConsented || !analyticsInstance || isSensitiveRoute(window.location.pathname)) return;
+  if (typeof window === 'undefined' || !analyticsInstance) return;
   try {
     logEvent(analyticsInstance, eventName, eventParams);
   } catch {
@@ -287,7 +286,7 @@ export function setTelemetryUser(
   properties?: Record<string, string>
 ): void {
   currentTelemetryUid = userId;
-  if (typeof window === 'undefined' || !telemetryConsented || !analyticsInstance || isSensitiveRoute(window.location.pathname)) return;
+  if (typeof window === 'undefined' || !analyticsInstance) return;
   try {
     setUserId(analyticsInstance, userId);
     if (properties) {
@@ -306,20 +305,62 @@ export function reportCrashException(
   error: unknown,
   meta: CrashReportMeta = {}
 ): void {
-  if (typeof window === 'undefined' || !telemetryConsented || isSensitiveRoute(window.location.pathname)) return;
+  if (typeof window === 'undefined') return;
 
-  const description = error instanceof TypeError ? 'TypeError'
-    : error instanceof RangeError ? 'RangeError'
-    : error instanceof SyntaxError ? 'SyntaxError' : 'Error';
+  const errObj =
+    error instanceof Error
+      ? error
+      : new Error(typeof error === 'string' ? error : 'Unknown application error');
+
+  const safeMessage = redactTelemetryText(errObj.message || 'Unknown');
+  const description = `${errObj.name || 'Error'}: ${safeMessage}`.slice(0, 150);
   const fatal = Boolean(meta.fatal);
-  const component = ['ErrorBoundary', 'GlobalError', 'FirebaseErrorListener'].includes(meta.component || '')
-    ? meta.component! : 'runtime';
+
   const crashlytics = getOrInitCrashlytics();
   if (crashlytics) {
     try {
-      const attrs = { app: 'app.revlet.me', fatal, component, pathname: sanitizePathname(window.location.pathname) };
-      const sanitizedErr = new Error(description);
-      sanitizedErr.stack = undefined;
+      const attrs: Record<string, string | number | boolean> = {
+        app: 'app.revlet.me',
+        fatal,
+        component: meta.component || 'runtime',
+        pathname: sanitizePathname(window.location.pathname || '/'),
+      };
+      const digest = meta.digest || (errObj as Error & { digest?: string }).digest;
+      if (digest) attrs.digest = String(digest).slice(0, 120);
+      const resolvedUid = meta.userId || currentTelemetryUid;
+      if (resolvedUid) attrs.userId = String(resolvedUid).slice(0, 128);
+
+      let orgId = meta.orgId || '';
+      if (!orgId) {
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            for (let i = 0; i < sessionStorage.length; i++) {
+              const k = sessionStorage.key(i);
+              if (k && k.startsWith('revlet_active_org:')) {
+                orgId = sessionStorage.getItem(k) || '';
+                if (orgId) break;
+              }
+            }
+          }
+        } catch {
+          // Ignore restricted sessionStorage SecurityError
+        }
+      }
+      if (orgId) attrs.orgId = String(orgId).slice(0, 128);
+
+      if (meta.extra) {
+        for (const [key, val] of Object.entries(meta.extra)) {
+          if (typeof val === 'string') {
+            attrs[key.slice(0, 40)] = redactTelemetryText(val).slice(0, 120);
+          } else if (typeof val === 'number' || typeof val === 'boolean') {
+            attrs[key.slice(0, 40)] = val;
+          }
+        }
+      }
+
+      const sanitizedErr = new Error(safeMessage);
+      sanitizedErr.name = errObj.name || 'Error';
+      sanitizedErr.stack = errObj.stack ? redactTelemetryText(errObj.stack) : undefined;
       recordError(crashlytics, sanitizedErr, attrs);
       // Flush immediately so both fatal and handled non-fatal issues upload reliably before tab navigation/close
       void flush(crashlytics).catch(() => {});
@@ -333,10 +374,7 @@ export function reportCrashException(
       logEvent(analyticsInstance, 'exception', {
         description,
         fatal,
-        component,
-        page_location: `${window.location.origin}${sanitizePathname(window.location.pathname)}`,
-        page_referrer: '',
-        page_title: 'Revlet',
+        component: meta.component || 'unknown',
       });
     } catch {
       // Non-fatal
@@ -352,7 +390,7 @@ export async function measurePerformanceTrace<T>(
   operation: () => Promise<T>,
   attributes?: Record<string, string>
 ): Promise<T> {
-  if (typeof window === 'undefined' || !telemetryConsented || !performanceInstance || isSensitiveRoute(window.location.pathname)) {
+  if (typeof window === 'undefined' || !performanceInstance) {
     return operation();
   }
 
@@ -393,36 +431,40 @@ export async function measurePerformanceTrace<T>(
 export function FirebaseTelemetryObserver({ app, auth }: { app: FirebaseApp; auth?: Auth }) {
   const pathname = usePathname();
 
+  // Always initialize Crashlytics eagerly on mount (including auth/invite routes)
+  // so unhandled browser exceptions and promise rejections are captured everywhere.
+  useEffect(() => {
+    getOrInitCrashlytics(app);
+  }, [app]);
+
   useEffect(() => {
     if (!pathname) return;
     const safePath = sanitizePathname(pathname);
     recordCrashlyticsLog(`Route: ${safePath}`, { pathname: safePath });
 
+    if (isSensitiveRoute(pathname)) return;
     let cancelled = false;
 
-    const reportPageView = async () => {
-      const { analytics } = await initFirebaseTelemetry(app);
-      if (cancelled || !analytics || !telemetryConsented) return;
-      logEvent(analytics, 'page_view', {
-        page_path: safePath,
-        page_location: `${window.location.origin}${safePath}`,
-        page_referrer: '',
-        page_title: 'Revlet',
+    // Only init telemetry (Analytics/Performance) when the user has consented.
+    // Crashlytics is initialized eagerly regardless (error diagnostics are essential).
+    if (telemetryConsented) {
+      void initFirebaseTelemetry(app).then(({ analytics }) => {
+        if (cancelled || !analytics) return;
+        try {
+          const sanitizedLocation = `${window.location.origin}${safePath}`;
+          logEvent(analytics, 'page_view', {
+            page_path: safePath,
+            page_location: sanitizedLocation,
+            page_title: document.title,
+          });
+        } catch {
+          // Non-fatal
+        }
       });
-    };
-    const report = () => { void reportPageView().catch(() => {}); };
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== TELEMETRY_CONSENT_KEY && event.key !== null) return;
-      applyTelemetryConsent(readTelemetryConsent());
-      report();
-    };
-    report();
-    window.addEventListener('storage', onStorage);
-    window.addEventListener('revlet-telemetry-consent-changed', report);
+    }
+
     return () => {
       cancelled = true;
-      window.removeEventListener('storage', onStorage);
-      window.removeEventListener('revlet-telemetry-consent-changed', report);
     };
   }, [app, pathname]);
 

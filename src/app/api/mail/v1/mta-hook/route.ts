@@ -1,6 +1,3 @@
-import { isMailRouteAvailable, sharedInboxAccess } from '@/lib/email/shared-inbox-access';
-import { readMailHookBody } from '@/lib/mail-hook-body';
-import { isActiveAccountDomain } from '@/lib/email/account-domains';
 import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { createSesSubmissionMarker, MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
 import sanitizeHtml from 'sanitize-html';
@@ -48,10 +45,8 @@ async function inspectParts(mail: ParsedMail, depth = 0, budget = { count: 0, by
 
 export async function POST(req: Request) {
   if (!matchesBearer(req.headers.get('authorization'), process.env.STALWART_MTA_HOOK_SECRET)) return new Response(null, { status: 401 });
-  const input = await readMailHookBody(req, smtpHookLimit);
-  if (!input.ok) return input.status === 413 ? reject(552, '5.3.4', 'Message exceeds submission hook limit') : unavailable();
   try {
-    const { context, envelope, message } = JSON.parse(input.body.toString('utf8'));
+    const { context, envelope, message } = await req.json();
     const ports = (process.env.STALWART_SUBMISSION_PORTS || '465').split(',').filter(Boolean).map(Number);
     if (context?.stage !== 'data') return Response.json({ action: 'accept' });
     if (!ports.includes(context.server?.port)) return context.sasl?.login ? unavailable() : Response.json({ action: 'accept' });
@@ -62,12 +57,9 @@ export async function POST(req: Request) {
     const parts = login.split('@');
     if (parts.length !== 2 || !/^[a-z0-9.-]+$/.test(parts[1])) return reject(550, '5.7.1', 'Unknown mailbox');
     const binding = await adminDb.collection('mailDomainBindings').doc(parts[1]).get();
-    const orgId = binding.get('orgId');
-    if (!binding.exists || typeof orgId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(orgId))
-      return reject(550, '5.7.1', 'Unknown organization');
-    const org = adminDb.collection('organizations').doc(orgId);
+    if (!binding.exists) return reject(550, '5.7.1', 'Unknown organization');
+    const org = adminDb.collection('organizations').doc(binding.get('orgId'));
     const [orgDoc, primaryUsers] = await Promise.all([org.get(), org.collection('mailUsers').where('primaryEmail', '==', login).limit(2).get()]);
-    if (!await isActiveAccountDomain(orgDoc, parts[1], binding)) return reject(550, '5.7.1', 'Mailbox domain is inactive');
     const users = primaryUsers.empty ? await org.collection('mailUsers').where('aliases', 'array-contains', login).limit(2).get() : primaryUsers;
     if (users.size !== 1) return reject(550, '5.7.1', 'Unknown mailbox');
     if (orgDoc.get('mailOutboundPaused')) return reject(451, '4.7.1', 'Outbound mail is paused');
@@ -77,16 +69,9 @@ export async function POST(req: Request) {
     if (!access.imapPopAllowed || !access.devices.length) return reject(550, '5.7.1', 'External mail access suspended');
     const sender = String(envelope.from?.address || '').toLowerCase();
     if (![primary, ...(user.get('aliases') || [])].some(v => String(v).toLowerCase() === sender)) {
-      const shared = org.collection('mailSharedMailboxes');
-      const [primaryRoutes, aliasRoutes] = await Promise.all([
-        shared.where('email', '==', sender).limit(2).get(),
-        shared.where('aliases', 'array-contains', sender).limit(2).get(),
-      ]);
-      const matches = new Map([...primaryRoutes.docs, ...aliasRoutes.docs].map(doc => [doc.id, doc]));
-      const route = matches.size === 1 ? matches.values().next().value : undefined;
-      const access = route && isMailRouteAvailable(route.get('routingStatus'))
-        ? sharedInboxAccess(route.get('delegates'), primary) : undefined;
-      if (access !== 'SEND_AS' && access !== 'FULL_ACCESS')
+      const shared = await org.collection('mailSharedMailboxes').where('email', '==', sender).get();
+      if (!shared.docs.some(d => d.get('delegates')?.some((v: {email: string; accessLevel: string}) =>
+        v.email.toLowerCase() === primary && ['SEND_AS','FULL_ACCESS'].includes(v.accessLevel))))
         return reject(550, '5.7.1', 'Unauthorized sender');
     }
     const recipients = envelope.to.map((v: {address: string}) => v.address);

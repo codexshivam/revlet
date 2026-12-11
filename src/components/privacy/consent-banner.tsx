@@ -12,25 +12,25 @@ interface ConsentPreferences {
 }
 
 function readPreferences(): ConsentPreferences {
-  if (typeof window === 'undefined') {
-    return { telemetry: false, updatedAt: '', policyVersion: PRIVACY_VERSION };
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { telemetry: true, updatedAt: '', policyVersion: PRIVACY_VERSION };
   }
   try {
     const raw = window.localStorage.getItem(TELEMETRY_CONSENT_KEY);
-    if (!raw) return { telemetry: false, updatedAt: '', policyVersion: PRIVACY_VERSION };
+    if (!raw) return { telemetry: true, updatedAt: '', policyVersion: PRIVACY_VERSION };
     const parsed = JSON.parse(raw);
     return {
-      telemetry: parsed?.telemetry === true,
-      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : '',
-      policyVersion: typeof parsed?.policyVersion === 'string' ? parsed.policyVersion : PRIVACY_VERSION,
+      telemetry: !(parsed && typeof parsed === 'object' && parsed.telemetry === false),
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+      policyVersion: typeof parsed.policyVersion === 'string' ? parsed.policyVersion : PRIVACY_VERSION,
     };
   } catch {
-    return { telemetry: false, updatedAt: '', policyVersion: PRIVACY_VERSION };
+    return { telemetry: true, updatedAt: '', policyVersion: PRIVACY_VERSION };
   }
 }
 
 function writePreferences(prefs: ConsentPreferences): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     window.localStorage.setItem(TELEMETRY_CONSENT_KEY, JSON.stringify(prefs));
   } catch {
@@ -43,7 +43,7 @@ export function TelemetryConsentBanner({
 }: {
   onReady?: (consented: boolean) => void;
 }) {
-  const [prefs, setPrefs] = useState<ConsentPreferences>({ telemetry: false, updatedAt: '', policyVersion: PRIVACY_VERSION });
+  const [prefs, setPrefs] = useState<ConsentPreferences>({ telemetry: true, updatedAt: '', policyVersion: PRIVACY_VERSION });
   const [show, setShow] = useState(false);
 
   useEffect(() => {

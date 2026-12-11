@@ -8,14 +8,21 @@ export const SPAM_TRASH_RETENTION_DAYS = (() => {
 
 const MAX_MESSAGES_PER_MAILBOX = 100;
 
-function isSpamOrTrashMailbox(mb: { role?: unknown }): boolean {
-  return ['junk', 'spam', 'trash'].includes(String(mb?.role || '').toLowerCase());
+function isSpamOrTrashMailbox(mb: { role?: unknown; name?: unknown }): boolean {
+  const role = String(mb?.role || '').toLowerCase().trim();
+  const name = String(mb?.name || '').toLowerCase().trim();
+  return (
+    role === 'junk' ||
+    role === 'spam' ||
+    role === 'trash' ||
+    (!role && (name === 'spam' || name === 'junk' || name === 'trash'))
+  );
 }
 
 /**
  * Permanently destroys Spam and Trash messages older than 14 days across all active
- * organizations via JMAP Email/set. Stalwart separately reclaims unreferenced R2 blobs.
- * Active legal holds and tenant domain bindings are checked before each deletion.
+ * organizations via JMAP Email/set #destroy (triggering Stalwart RocksDB + Cloudflare R2
+ * blob reclamation), while respecting active legal holds and tenant domain bindings.
  */
 export async function reconcileSpamAndTrashMail() {
   const now = Date.now();
@@ -73,11 +80,11 @@ export async function reconcileSpamAndTrashMail() {
           const accountId = stalwartAccountId;
 
           const mbResponse = await callStalwartJmap([
-            ['Mailbox/get', { accountId, ids: null, properties: ['id', 'role'] }, 'mb'],
+            ['Mailbox/get', { accountId, ids: null, properties: ['id', 'role', 'name'] }, 'mb'],
           ]);
-          const folders = mbResponse.find(([method, , call]) => method === 'Mailbox/get' && call === 'mb')?.[1];
-          const mbList: Array<{ id?: string; role?: unknown }> | undefined = folders?.list;
-          if (folders?.accountId !== accountId || !Array.isArray(mbList)) {
+          const mbList: Array<{ id?: string; role?: unknown; name?: unknown }> | undefined =
+            mbResponse.find(([method, , call]) => method === 'Mailbox/get' && call === 'mb')?.[1]?.list;
+          if (!Array.isArray(mbList)) {
             report.failedMailboxes++;
             continue;
           }
@@ -100,10 +107,7 @@ export async function reconcileSpamAndTrashMail() {
                 accountId,
                 filter: {
                   operator: 'AND',
-                  conditions: [
-                    { before: cutoff, notKeyword: '$draft' }, folderFilter,
-                    { operator: 'NOT', conditions: [{ inMailboxOtherThan: [...targetMailboxIds] }] },
-                  ],
+                  conditions: [{ before: cutoff }, folderFilter],
                 },
                 sort: [{ property: 'receivedAt', isAscending: true }],
                 limit: MAX_MESSAGES_PER_MAILBOX,
@@ -112,23 +116,25 @@ export async function reconcileSpamAndTrashMail() {
               ['Email/get', {
                 accountId,
                 '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' },
-                properties: ['id', 'receivedAt', 'mailboxIds', 'keywords'],
+                properties: ['id', 'receivedAt', 'mailboxIds'],
               }, 'g'],
             ]);
             const query = responses.find(([method, , call]) => method === 'Email/query' && call === 'q')?.[1];
             const details = responses.find(([method, , call]) => method === 'Email/get' && call === 'g')?.[1];
-            if (query?.accountId !== accountId || details?.accountId !== accountId ||
-                !Array.isArray(query.ids) || !Array.isArray(details.list) || !details.state) {
+            if (!Array.isArray(query?.ids) || !Array.isArray(details?.list) || typeof details.state !== 'string') {
               return { status: 'error' as const };
             }
 
-            const queriedIds = new Set(query.ids);
-            const eligibleIds = details.list.flatMap((item: any) => {
-              if (!queriedIds.has(item?.id) || typeof item.receivedAt !== 'string' ||
-                  !(Date.parse(item.receivedAt) < Date.parse(cutoff)) || item.keywords?.$draft) return [];
-              const memberships = Object.keys(item.mailboxIds || {}).filter(id => item.mailboxIds[id] === true);
-              return memberships.length && memberships.every(id => targetMailboxIds.has(id)) ? [item.id] : [];
-            });
+            const eligibleIds = details.list
+              .filter((item: any) =>
+                typeof item.id === 'string' &&
+                typeof item.receivedAt === 'string' &&
+                Date.parse(item.receivedAt) < Date.parse(cutoff) &&
+                Object.entries(item.mailboxIds || {}).some(
+                  ([mbId, present]) => present === true && targetMailboxIds.has(mbId)
+                )
+              )
+              .map((item: any) => item.id as string);
 
             const hasMore = query.total > query.ids.length || query.ids.length === MAX_MESSAGES_PER_MAILBOX;
             if (eligibleIds.length === 0) {
@@ -155,9 +161,7 @@ export async function reconcileSpamAndTrashMail() {
               return { status: 'stateMismatch' as const };
             }
             const result = removal.find(([method, , call]) => method === 'Email/set' && call === 'd')?.[1];
-            const destroyedIds = result?.accountId === accountId && Array.isArray(result.destroyed)
-              ? new Set(result.destroyed) : new Set();
-            const destroyed = eligibleIds.filter((id: string) => destroyedIds.has(id)).length;
+            const destroyed = Array.isArray(result?.destroyed) ? result.destroyed.length : 0;
             return {
               status: destroyed === eligibleIds.length ? ('done' as const) : ('partial' as const),
               candidates: eligibleIds.length,

@@ -51,7 +51,7 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
-      match /domains/{domainId} {
+      match /dns_snapshots/{snapshotId} {
         allow read, write: if false;
       }
 
@@ -117,15 +117,11 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
-      match /mailDomainUsage/{usageId} {
-        allow read, write: if false;
-      }
-
       match /billingProcessedEvents/{eventId} {
         allow read, write: if false;
       }
 
-      match /permissionGroups/{groupId} {
+      match /dnsAuditLogs/{logId} {
         allow read, write: if false;
       }
 
@@ -139,6 +135,10 @@ service cloud.firestore {
     }
 
     match /system/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /system_zone_bindings/{zoneId} {
       allow read, write: if false;
     }
 

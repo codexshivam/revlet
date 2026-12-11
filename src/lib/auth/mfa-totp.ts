@@ -3,39 +3,31 @@ import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCodeStep } from '@/lib/mfa';
-import { checkUserEnforceMfa, decryptMfaSecret, encryptMfaSecret, readPrivateMfaState } from '@/lib/mfa-store';
+import { checkUserEnforceMfa, decryptMfaSecret, encryptMfaSecret, getEnrolledFactorCounts } from '@/lib/mfa-store';
 import { MAX_MFA_ATTEMPTS, LOCKOUT_MS, getEffectiveFailedAttempts, countFactorsFromSnapshot, sendMfaStatusEmail, setMfaSessionCookie, hasValidStepUp, verifyFreshTotpStep } from './mfa-shared';
 import { type MfaActionContext } from './mfa-action-context';
 import { type PrivateMfaState } from '@/lib/mfa-store';
 
 export async function handleTotp(context: MfaActionContext): Promise<NextResponse | undefined> {
-  const { body, decoded, req, uid, email, userRef, privRef } = context;
+  const { body, req, uid, email, userRef, privRef } = context;
   const { action } = body;
 
   if (action === 'totp_setup') {
-    await readPrivateMfaState(uid);
-    const secret = generateTotpSecret();
-    const stepUpVerified = hasValidStepUp(body, uid);
-    const started = await adminDb.runTransaction(async tx => {
-      const [current, passkeys] = await Promise.all([tx.get(privRef), tx.get(userRef.collection('mfaPasskeys'))]);
-      const data = (current.data() || {}) as PrivateMfaState;
-      if (countFactorsFromSnapshot(data, passkeys.size) > 0 && !stepUpVerified) return false;
-      tx.set(privRef, {
-        totpPendingSecret: FieldValue.delete(),
-        totpPendingSecretEncrypted: encryptMfaSecret(secret),
-        totpEnrollment: {
-          authTime: decoded.auth_time, expiresAt: Date.now() + 10 * 60_000,
-          version: Number(data.mfaSessionVersion) || 0, stepUpVerified,
-        },
-      }, { merge: true });
-      return true;
-    });
-    if (!started) {
+    const counts = await getEnrolledFactorCounts(uid);
+    if (counts.totalFactors > 0 && !hasValidStepUp(body, uid)) {
       return NextResponse.json(
         { ok: false, error: 'MFA_STEP_UP_REQUIRED: Verify an existing MFA factor before modifying authenticator setup.' },
-        { status: 403 },
+        { status: 403 }
       );
     }
+    const secret = generateTotpSecret();
+    await privRef.set(
+      {
+        totpPendingSecret: FieldValue.delete(),
+        totpPendingSecretEncrypted: encryptMfaSecret(secret),
+      },
+      { merge: true }
+    );
     return NextResponse.json({
       ok: true,
       secret,
@@ -46,17 +38,10 @@ export async function handleTotp(context: MfaActionContext): Promise<NextRespons
   if (action === 'totp_enable') {
     const code = typeof body.code === 'string' ? body.code : '';
     const nowMs = Date.now();
+    const counts = await getEnrolledFactorCounts(uid);
     const enableResult = await adminDb.runTransaction(async (tx) => {
-      const [freshPriv, passkeys] = await Promise.all([tx.get(privRef), tx.get(userRef.collection('mfaPasskeys'))]);
+      const freshPriv = await tx.get(privRef);
       const data = (freshPriv.exists ? freshPriv.data() : {}) as PrivateMfaState;
-      if (!data.totpEnrollment || data.totpEnrollment.authTime !== decoded.auth_time || data.totpEnrollment.expiresAt <= nowMs ||
-          data.totpEnrollment.version !== (Number(data.mfaSessionVersion) || 0)) {
-        return { status: 'expired' as const };
-      }
-      const hadEnrolledMfa = countFactorsFromSnapshot(data, passkeys.size) > 0;
-      if (hadEnrolledMfa && !data.totpEnrollment.stepUpVerified && !hasValidStepUp(body, uid)) {
-        return { status: 'step_up_required' as const };
-      }
       if (typeof data.mfaLockedUntil === 'number' && data.mfaLockedUntil > nowMs) {
         return { status: 'locked' as const, retryAfterSec: Math.ceil((data.mfaLockedUntil - nowMs) / 1000) };
       }
@@ -82,22 +67,15 @@ export async function handleTotp(context: MfaActionContext): Promise<NextRespons
           totpEnabled: true,
           totpPendingSecret: FieldValue.delete(),
           totpPendingSecretEncrypted: FieldValue.delete(),
-          totpEnrollment: FieldValue.delete(),
           lastTotpStep: matchedStep,
           mfaFailedAttempts: 0,
           mfaLockedUntil: null,
         },
         { merge: true }
       );
-      return { status: 'ok' as const, version: Number(data.mfaSessionVersion) || 0, hadEnrolledMfa };
+      return { status: 'ok' as const, version: Number(data.mfaSessionVersion) || 0 };
     });
 
-    if (enableResult.status === 'expired') {
-      return NextResponse.json({ ok: false, error: 'Authenticator setup expired. Start setup again.' }, { status: 400 });
-    }
-    if (enableResult.status === 'step_up_required') {
-      return NextResponse.json({ ok: false, error: 'MFA_STEP_UP_REQUIRED: Verify an existing factor first.' }, { status: 403 });
-    }
     if (enableResult.status === 'locked') {
       return NextResponse.json(
         { ok: false, error: `Too many failed MFA attempts. Try again in ${Math.ceil(enableResult.retryAfterSec / 60)} minute(s).` },
@@ -116,7 +94,8 @@ export async function handleTotp(context: MfaActionContext): Promise<NextRespons
       );
     }
 
-    if (!enableResult.hadEnrolledMfa) {
+    const hadEnrolledMfa = counts.totalFactors > 0;
+    if (!hadEnrolledMfa) {
       try {
         await sendMfaStatusEmail({ to: email, enabled: true });
       } catch (mailErr) {
@@ -175,7 +154,6 @@ export async function handleTotp(context: MfaActionContext): Promise<NextRespons
           totpSecretEncrypted: FieldValue.delete(),
           totpPendingSecret: FieldValue.delete(),
           totpPendingSecretEncrypted: FieldValue.delete(),
-          totpEnrollment: FieldValue.delete(),
           mfaFailedAttempts: 0,
           mfaLockedUntil: null,
           mfaSessionVersion: FieldValue.increment(1),

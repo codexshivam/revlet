@@ -41,8 +41,6 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
   const [loadError, setLoadError] = useState<string | null>(null)
   const [capabilities, setCapabilities] = useState<{
     canEmailAdmin: boolean
-    canReadShared: boolean
-    canManageShared: boolean
     canSecurityAdmin: boolean
     canComplianceAdmin: boolean
   } | null>(null)
@@ -194,7 +192,7 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
     )
   }
 
-  if (mode === "shared" && !capabilities?.canReadShared) {
+  if (mode === "shared" && !capabilities?.canEmailAdmin) {
     return <p className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">An email administrator can manage shared inboxes in this workspace.</p>
   }
 
@@ -230,7 +228,7 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
 
       {mode === "shared" && (
         <FeatureErrorBoundary label="Shared inboxes">
-          <SharedMailboxSection visible canManage={Boolean(capabilities?.canManageShared)} user={user} orgId={orgId} domain={domain} sharedMailboxes={sharedMailboxes}
+          <SharedMailboxSection visible user={user} orgId={orgId} domain={domain} sharedMailboxes={sharedMailboxes}
             domainUsers={domainUsers} busy={busy} runWithStepUp={runWithStepUp} />
         </FeatureErrorBoundary>
       )}

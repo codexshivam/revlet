@@ -1,14 +1,11 @@
 'use server';
 
-import { isSharedInboxAccess } from '@/lib/email/shared-inbox-access';
-import { activeAccountDomains, emailDomain, validateAccountAliases } from '@/lib/email/account-domains';
-
 import { log } from '@/lib/observability/logger';
 import { actionFailure } from '@/lib/security/api-error';
 import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
-import { assertAccountDomainScope, verifyUserAccountAccess, verifyUserOrgAccess, assertStepUpMfa, hasOrgPermission } from './auth-helper';
+import { verifyUserOrgAccess, assertStepUpMfa, hasOrgPermission } from './auth-helper';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import {
   assertActiveMailDomainBinding,
@@ -144,7 +141,6 @@ export interface SharedMailboxRecord {
   id: string;
   displayName: string;
   email: string;
-  aliases?: string[];
   delegates: SharedMailboxDelegate[];
   createdAt: string;
 }
@@ -163,13 +159,11 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
   try {
     // Restrict sensitive governance data to authorized administrative roles and
     // scope each dataset to the caller's specific capability.
-    const auth = await verifyUserAccountAccess(idToken, orgId, [
+    const auth = await verifyUserOrgAccess(idToken, orgId, undefined, [
       'Email: Admin',
-      'SharedInboxes: Read',
-      'SharedInboxes: Write',
       SECURITY_ADMIN_PERMISSION,
       COMPLIANCE_ADMIN_PERMISSION,
-    ], { scopedDirectoryRead: true });
+    ]);
 
     // Rate limit: 10 governance reads per minute per UID
     const govRl = await enforceRateLimit({ key: `governance:${auth.uid}`, limit: 10, windowSec: 60, bucket: 'governance' });
@@ -177,13 +171,9 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
       return { success: false, error: `Rate limited. Retry after ${govRl.retryAfterSec} seconds.` };
     }
 
-    const accountWide = auth.domainScope.mode === 'all';
-    const inScope = (address: string) => accountWide || auth.domainScope.domains.includes(emailDomain(address));
-    const canEmailAdmin = accountWide && hasOrgPermission(auth.permissions, 'Email: Admin');
-    const canManageShared = hasOrgPermission(auth.permissions, ['Email: Admin', 'SharedInboxes: Write']);
-    const canReadShared = canManageShared || hasOrgPermission(auth.permissions, 'SharedInboxes: Read');
-    const canSecurityAdmin = accountWide && hasOrgPermission(auth.permissions, SECURITY_ADMIN_PERMISSION);
-    const canComplianceAdmin = accountWide && hasOrgPermission(auth.permissions, COMPLIANCE_ADMIN_PERMISSION);
+    const canEmailAdmin = hasOrgPermission(auth.permissions, 'Email: Admin');
+    const canSecurityAdmin = hasOrgPermission(auth.permissions, SECURITY_ADMIN_PERMISSION);
+    const canComplianceAdmin = hasOrgPermission(auth.permissions, COMPLIANCE_ADMIN_PERMISSION);
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
     const orgSnap = await orgRef.get();
@@ -233,13 +223,13 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
       canEmailAdmin || canSecurityAdmin
         ? orgRef.collection('mailQuarantine').orderBy('receivedAt', 'desc').limit(100).get()
         : Promise.resolve(null),
-      canReadShared
+      canEmailAdmin
         ? orgRef.collection('mailSharedMailboxes').orderBy('createdAt', 'desc').get()
         : Promise.resolve(null),
       isPaidPlan && (canSecurityAdmin || canComplianceAdmin)
         ? orgRef.collection('mailAuditLogs').orderBy('createdAt', 'desc').limit(150).get()
         : Promise.resolve(null),
-      canManageShared
+      canEmailAdmin
         ? orgRef.collection('mailUsers').get()
         : Promise.resolve(null),
     ]);
@@ -257,7 +247,7 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
           status: String(u.status || 'active'),
         };
       })
-      .filter((u) => u.email && u.status === 'active' && inScope(u.email))
+      .filter((u) => u.email && u.status === 'active')
       .map(({ email, displayName }) => ({ email, displayName }))
       .sort((a, b) => a.email.localeCompare(b.email));
 
@@ -324,12 +314,10 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
         id: d.id,
         displayName: String(v.displayName || ''),
         email: String(v.email || ''),
-        aliases: Array.isArray(v.aliases) ? v.aliases : [],
         delegates: Array.isArray(v.delegates) ? v.delegates : [],
         createdAt: String(v.createdAt || ''),
       };
-    }).filter(mailbox => [mailbox.email, ...mailbox.aliases, ...mailbox.delegates.map(delegate => delegate.email)]
-      .every(address => typeof address === 'string' && inScope(address)));
+    });
 
     const auditLogs: AuditLogRecord[] = (auditSnap?.docs || []).map((d) => {
       const v = d.data() || {};
@@ -357,8 +345,6 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
         auditLogs,
         capabilities: {
           canEmailAdmin,
-          canReadShared,
-          canManageShared,
           canSecurityAdmin,
           canComplianceAdmin,
         },
@@ -1112,13 +1098,12 @@ export async function createSharedMailbox(
     displayName: string;
     localPart: string;
     delegates: SharedMailboxDelegate[];
-    aliases?: string[];
   },
   stepUpToken?: string
 ) {
   let releaseRouting: (() => Promise<void>) | undefined;
   try {
-    const auth = await verifyUserAccountAccess(idToken, orgId, ['SharedInboxes: Write', 'Email: Admin'], { scopedDirectoryRead: true });
+    const auth = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     assertStepUpMfa(auth.uid, stepUpToken);
     const orgData = auth.orgData;
     const domain = await assertActiveMailDomainBinding(orgId, orgData);
@@ -1132,10 +1117,9 @@ export async function createSharedMailbox(
 
     const email = `${localPart}@${domain}`;
     releaseRouting = await reserveMailRoutingChange(orgId, [email]);
-    const aliases = await validateAccountAliases(orgId, email, input.aliases ?? []);
-    for (const address of [email, ...aliases]) {
-      const conflict = await isEmailAddressTakenInOrg(orgId, address);
-      if (conflict) throw new Error(conflict);
+    const conflict = await isEmailAddressTakenInOrg(orgId, email);
+    if (conflict) {
+      throw new Error(conflict);
     }
 
     const usersSnap = await adminDb
@@ -1146,18 +1130,17 @@ export async function createSharedMailbox(
     const activeUserEmails = new Set(
       usersSnap.docs
         .map((d) => d.data() || {})
-        .filter((u) => (u.status || 'active') === 'active' && u.deleted !== true)
+        .filter((u) => (u.status || 'active') === 'active')
         .map((u) => String(u.primaryEmail || u.email || '').trim().toLowerCase())
         .filter(Boolean)
     );
 
-    const activeDomains = await activeAccountDomains(await adminDb.collection("organizations").doc(orgId).get());
     const seenDelegates = new Map<string, SharedMailboxDelegate>();
     for (const d of input.delegates || []) {
       const dEmail = (d.email || '').trim().toLowerCase();
       if (!dEmail) continue;
-      if (!activeDomains.has(emailDomain(dEmail))) {
-        throw new Error('Delegate must belong to an active workspace domain.');
+      if (!dEmail.includes('@') || !dEmail.endsWith(`@${domain}`)) {
+        throw new Error(`Delegate "${dEmail}" must belong to @${domain}.`);
       }
       if (dEmail === email) {
         throw new Error('A shared mailbox cannot be added as its own delegate.');
@@ -1165,33 +1148,35 @@ export async function createSharedMailbox(
       if (!activeUserEmails.has(dEmail)) {
         throw new Error(`Delegate "${dEmail}" is not an active mailbox user in @${domain}.`);
       }
-      if (!isSharedInboxAccess(d.accessLevel)) throw new Error('Select a valid shared mailbox access level.');
-      const level = d.accessLevel;
-      if (seenDelegates.has(dEmail) && seenDelegates.get(dEmail)?.accessLevel !== level) {
-        throw new Error('A delegate cannot have conflicting access levels.');
-      }
+      const level: SharedMailboxDelegate['accessLevel'] =
+        d.accessLevel === 'SEND_AS' || d.accessLevel === 'READ_ONLY'
+          ? d.accessLevel
+          : 'FULL_ACCESS';
       seenDelegates.set(dEmail, {
         email: dEmail,
         accessLevel: level,
       });
     }
     const delegates = Array.from(seenDelegates.values());
-    assertAccountDomainScope(auth.domainScope, [email, ...aliases, ...delegates.map(delegate => delegate.email)].map(emailDomain));
+
+    await syncStalwartSharedMailboxPrincipal({
+      email,
+      displayName,
+      delegates,
+    });
 
     const record: Omit<SharedMailboxRecord, 'id'> = {
-      displayName, email, aliases, delegates, createdAt: new Date().toISOString(),
+      displayName,
+      email,
+      delegates,
+      createdAt: new Date().toISOString(),
     };
-    const ref = adminDb.collection('organizations').doc(orgId).collection('mailSharedMailboxes').doc();
-    await ref.create({
-      ...record, primaryDomain: domain, aliasDomains: [...new Set(aliases.map(emailDomain))], routingStatus: 'pending', routeOwnershipUnconfirmed: true,
-    });
-    try {
-      const stalwartPrincipalId = await syncStalwartSharedMailboxPrincipal({ email, aliases, displayName, delegates, isCreate: true });
-      await ref.update({ routingStatus: 'active', stalwartPrincipalId, routeOwnershipUnconfirmed: FieldValue.delete() });
-    } catch (error) {
-      await ref.update({ routingStatus: 'failed' }).catch(() => {});
-      throw error;
-    }
+
+    const ref = await adminDb
+      .collection('organizations')
+      .doc(orgId)
+      .collection('mailSharedMailboxes')
+      .add(record);
 
     await logMailAuditEvent({
       orgId,
@@ -1215,14 +1200,13 @@ export async function updateSharedMailboxDelegates(
   orgId: string,
   mailboxId: string,
   delegatesInput: SharedMailboxDelegate[],
-  stepUpToken?: string,
-  aliasesInput?: string[]
+  stepUpToken?: string
 ) {
   let releaseRouting: (() => Promise<void>) | undefined;
   try {
-    const auth = await verifyUserAccountAccess(idToken, orgId, ['SharedInboxes: Write', 'Email: Admin'], { scopedDirectoryRead: true });
+    const auth = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     assertStepUpMfa(auth.uid, stepUpToken);
-    await assertActiveMailDomainBinding(orgId, auth.orgData);
+    const orgDomain = await assertActiveMailDomainBinding(orgId, auth.orgData);
 
     releaseRouting = await reserveMailRoutingChange(orgId);
     const safeMailboxId = assertSafeDocId(mailboxId, 'shared mailbox');
@@ -1237,29 +1221,23 @@ export async function updateSharedMailboxDelegates(
     }
     const existing = snap.data() as Omit<SharedMailboxRecord, 'id'>;
     const mailboxEmail = (existing.email || '').toLowerCase().trim();
-    const aliases = aliasesInput === undefined ? existing.aliases ?? [] : await validateAccountAliases(orgId, mailboxEmail, aliasesInput);
-    for (const alias of aliases) {
-      const conflict = await isEmailAddressTakenInOrg(orgId, alias, undefined, undefined, safeMailboxId);
-      if (conflict) throw new Error(conflict);
-    }
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
     const usersSnap = await orgRef.collection('mailUsers').get();
     const activeUserEmails = new Set(
       usersSnap.docs
         .map((d) => d.data() || {})
-        .filter((u) => (u.status || 'active') === 'active' && u.deleted !== true)
+        .filter((u) => (u.status || 'active') === 'active')
         .map((u) => String(u.primaryEmail || u.email || '').trim().toLowerCase())
         .filter(Boolean)
     );
 
-    const activeDomains = await activeAccountDomains(await adminDb.collection("organizations").doc(orgId).get());
     const seenDelegates = new Map<string, SharedMailboxDelegate>();
     for (const d of delegatesInput || []) {
       const dEmail = (d.email || '').trim().toLowerCase();
       if (!dEmail) continue;
-      if (!activeDomains.has(emailDomain(dEmail))) {
-        throw new Error('Delegate must belong to an active workspace domain.');
+      if (!dEmail.includes('@') || (orgDomain && !dEmail.endsWith(`@${orgDomain}`))) {
+        throw new Error(`Delegate "${dEmail}" must belong to @${orgDomain || 'your organization domain'}.`);
       }
       if (dEmail === mailboxEmail) {
         throw new Error('A shared mailbox cannot be added as its own delegate.');
@@ -1267,42 +1245,27 @@ export async function updateSharedMailboxDelegates(
       if (!activeUserEmails.has(dEmail)) {
         throw new Error(`Delegate "${dEmail}" is not an active mailbox user in this domain.`);
       }
-      if (!isSharedInboxAccess(d.accessLevel)) throw new Error('Select a valid shared mailbox access level.');
-      const level = d.accessLevel;
-      if (seenDelegates.has(dEmail) && seenDelegates.get(dEmail)?.accessLevel !== level) {
-        throw new Error('A delegate cannot have conflicting access levels.');
-      }
+      const level: SharedMailboxDelegate['accessLevel'] =
+        d.accessLevel === 'SEND_AS' || d.accessLevel === 'READ_ONLY'
+          ? d.accessLevel
+          : 'FULL_ACCESS';
       seenDelegates.set(dEmail, {
         email: dEmail,
         accessLevel: level,
       });
     }
     const delegates = Array.from(seenDelegates.values());
-    assertAccountDomainScope(auth.domainScope, [
-      mailboxEmail, ...aliases, ...(existing.aliases ?? []), ...(snap.get('routingPendingAliases') ?? []),
-      ...delegates.map(delegate => delegate.email), ...(existing.delegates ?? []).map(delegate => delegate.email),
-    ].map(emailDomain));
 
-    await docRef.update({ routingStatus: 'pending',
-      routingPendingAliases: [...new Set([...(snap.get('routingPendingAliases') ?? []), ...aliases])],
+    await syncStalwartSharedMailboxPrincipal({
+      email: mailboxEmail,
+      displayName: existing.displayName || mailboxEmail.split('@')[0],
+      delegates,
     });
-    try {
-      const expected = snap.get('stalwartPrincipalId');
-      const stalwartPrincipalId = await syncStalwartSharedMailboxPrincipal({
-        email: mailboxEmail, aliases, displayName: existing.displayName || mailboxEmail.split('@')[0], delegates,
-        expectedPrincipalId: typeof expected === 'string' ? expected : undefined,
-        isCreate: snap.get('routeOwnershipUnconfirmed') === true,
-      });
-      await docRef.update({
-        delegates, aliases, aliasDomains: [...new Set(aliases.map(emailDomain))],
-        routingStatus: 'active', routingPendingAliases: FieldValue.delete(), stalwartPrincipalId,
-        routeOwnershipUnconfirmed: FieldValue.delete(),
-        updatedAt: new Date().toISOString(),
-      });
-    } catch (error) {
-      await docRef.update({ routingStatus: 'failed' }).catch(() => {});
-      throw error;
-    }
+
+    await docRef.update({
+      delegates,
+      updatedAt: new Date().toISOString(),
+    });
 
     await logMailAuditEvent({
       orgId,
@@ -1318,7 +1281,6 @@ export async function updateSharedMailboxDelegates(
       data: {
         id: mailboxId,
         ...existing,
-        aliases,
         delegates,
       } as SharedMailboxRecord,
     };
@@ -1337,7 +1299,7 @@ export async function deleteSharedMailbox(
 ) {
   let releaseRouting: (() => Promise<void>) | undefined;
   try {
-    const auth = await verifyUserAccountAccess(idToken, orgId, ['SharedInboxes: Write', 'Email: Admin'], { scopedDirectoryRead: true });
+    const auth = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
     assertStepUpMfa(auth.uid, stepUpToken);
     await assertActiveMailDomainBinding(orgId, auth.orgData);
 
@@ -1352,13 +1314,7 @@ export async function deleteSharedMailbox(
     const mailboxEmail = snap.exists ? String(snap.data()?.email || '').toLowerCase().trim() : '';
 
     if (mailboxEmail) {
-      const shared = snap.data() as SharedMailboxRecord;
-      assertAccountDomainScope(auth.domainScope, [mailboxEmail, ...(shared.aliases ?? []), ...(snap.get('routingPendingAliases') ?? []),
-        ...(shared.delegates ?? []).map(delegate => delegate.email)].map(emailDomain));
-      await docRef.update({ routingStatus: 'pending' });
-      const expected = snap.get('stalwartPrincipalId');
-      await deleteStalwartSharedMailboxPrincipal(mailboxEmail, typeof expected === 'string' ? expected : undefined,
-        snap.get('routeOwnershipUnconfirmed') === true);
+      await deleteStalwartSharedMailboxPrincipal(mailboxEmail);
     }
 
     await docRef.delete();

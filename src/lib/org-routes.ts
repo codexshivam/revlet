@@ -1,5 +1,3 @@
-import { mailAdminPath } from "@/lib/admin-routes"
-
 export type OrgSection =
   | "overview"
   | "dns"
@@ -13,7 +11,6 @@ export const EMAIL_SECTION_SLUG_TO_TAB: Record<string, string> = {
   "shared-mailboxes": "shared",
   shared: "shared",
   suspended: "suspended",
-  deleted: "deleted",
   routing: "routing",
   domains: "domains",
   governance: "governance",
@@ -26,7 +23,6 @@ export const EMAIL_TAB_TO_SECTION_SLUG: Record<string, string> = {
   groups: "groups",
   shared: "shared-mailboxes",
   suspended: "suspended",
-  deleted: "deleted",
   routing: "routing",
   domains: "domains",
   governance: "governance",
@@ -54,27 +50,28 @@ export function emailTabToSlug(tab: string | undefined | null): string {
 }
 
 const WORKSPACE_ROUTES: Record<OrgSection, string> = {
-  overview: "/home",
-  dns: "/domains",
-  email: "/accounts",
-  team: "/invite",
-  settings: "/settings",
+  overview: "/account/home",
+  dns: "/services/dns",
+  email: "/services/email",
+  team: "/management/team",
+  settings: "/management/settings",
 }
 
 export function buildOrgRoute(section: OrgSection, subSection?: string): string {
   const path = WORKSPACE_ROUTES[section]
   if (section !== "email" || !subSection) return path
-  return mailAdminPath(subSection)
+  return `${path}?tab=${emailTabToSlug(subSection)}`
 }
 
 export function legacyWorkspaceDestination(pathname: string, search: string, hash: string): string {
   const [, rawSection, emailSection] = pathname.match(/^\/orgs\/[^/]+\/([^/]+)(?:\/([^/]+))?/) || []
   const section = Object.hasOwn(WORKSPACE_ROUTES, rawSection) ? rawSection as OrgSection : "overview"
   const params = new URLSearchParams(search)
-  const destination = section === "email" ? mailAdminPath(emailSlugToTab(emailSection || params.get("tab"))) : buildOrgRoute(section)
-  const [path, destinationQuery] = destination.split("?")
-  if (section === "email") params.delete("tab")
-  new URLSearchParams(destinationQuery).forEach((value, key) => params.set(key, value))
+  if (section === "email") {
+    const tab = normalizeEmailSectionSlug(emailSection || params.get("tab"))
+    if (tab) params.set("tab", tab)
+    else params.delete("tab")
+  }
   const query = params.toString()
-  return `${path}${query ? `?${query}` : ""}${hash}`
+  return `${buildOrgRoute(section)}${query ? `?${query}` : ""}${hash}`
 }

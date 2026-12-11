@@ -1,6 +1,3 @@
-import { readMailHookBody } from '@/lib/mail-hook-body';
-import { isActiveAccountDomain, isMailAccountActive } from '@/lib/email/account-domains';
-import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { log } from '@/lib/observability/logger';
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp } from 'firebase-admin/firestore';
@@ -12,7 +9,6 @@ import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
-const MAX_HOOK_BYTES = 512 * 1024;
 
 // Strict email regex (RFC 5322 compliant subset)
 const STRICT_EMAIL_REGEX = /^[^\s@,;<>[\]\\]+@[^\s@,;<>[\]\\]+\.[^\s@,;<>[\]\\]{2,}$/i;
@@ -27,7 +23,7 @@ function sanitizeHeader(value: string): string {
 }
 
 function sanitizeHeaders(headers: Record<string, any>): Record<string, string> {
-  const sanitized: Record<string, string> = Object.create(null);
+  const sanitized: Record<string, string> = {};
   for (const [key, value] of Object.entries(headers || {})) {
     if (typeof value === 'string') {
       sanitized[key] = sanitizeHeader(value);
@@ -55,41 +51,43 @@ export async function POST(req: NextRequest) {
       req.headers.get('x-stalwart-mta-hook-secret') ||
       req.headers.get('x-rspamd-secret') ||
       '';
-    const provided = Buffer.from(supplied.trim());
-    const localSecretMatches = [process.env.RSPAMD_HOOK_SECRET, process.env.STALWART_MTA_HOOK_SECRET]
-      .some(secret => {
-        const expected = Buffer.from((secret || '').trim());
-        return expected.length > 0 && expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
-      });
-    if (!localSecretMatches && !await verifyMailInternalSecret(req)) {
+    const expected = Buffer.from((process.env.STALWART_MTA_HOOK_SECRET || '').trim());
+    const provided = Buffer.from(supplied);
+    if (!expected.length || expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
       return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
     }
 
+    // --- Parse Payload ---
     const contentType = req.headers.get('content-type') || '';
-    const mediaType = contentType.split(';')[0].trim().toLowerCase();
-    if (mediaType !== 'application/json' && mediaType !== 'multipart/form-data') {
-      return NextResponse.json({ ok: false, error: 'Unsupported content type' }, { status: 415 });
-    }
-    const input = await readMailHookBody(req, MAX_HOOK_BYTES);
-    if (!input.ok) {
-      return NextResponse.json({ ok: false, error: 'Invalid or oversized hook payload.' }, { status: input.status });
-    }
     let payload: Record<string, any>;
-    try {
-      const { body } = input;
-      if (mediaType === 'application/json') {
-        payload = JSON.parse(body.toString('utf8'));
-      } else {
-        const formData = await new Response(body, { headers: { 'Content-Type': contentType } }).formData();
-        payload = Object.create(null);
-        for (const [key, value] of formData.entries()) {
-          if (typeof value !== 'string') continue;
-          try { payload[key] = JSON.parse(value); } catch { payload[key] = value; }
+
+    if (contentType.includes('application/json')) {
+      payload = await req.json();
+    } else if (contentType.includes('multipart/form-data')) {
+      const formData = await req.formData();
+      payload = {};
+      for (const [key, value] of formData.entries()) {
+        if (typeof value === 'string') {
+          try {
+            payload[key] = JSON.parse(value);
+          } catch {
+            payload[key] = value;
+          }
         }
       }
-    } catch {
-      return NextResponse.json({ ok: false, error: 'Invalid hook payload.' }, { status: 400 });
+    } else {
+      log('warn', 'Unsupported content type', { requestId: traceId, action: 'mail.rspamd' });
+      return NextResponse.json({ ok: false, error: 'Unsupported content type' }, { status: 415 });
     }
+
+    const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
+    const rateLimit = await enforceRateLimit({ key: `rspamd:${clientIp}`, limit: 100, windowSec: 60, bucket: 'rspamd-webhook' });
+    if (!rateLimit.allowed) {
+      return NextResponse.json({ ok: false, error: 'Rate limited' }, {
+        status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) },
+      });
+    }
+
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return NextResponse.json({ ok: false, error: 'Invalid hook payload.' }, { status: 400 });
     }
@@ -111,16 +109,10 @@ export async function POST(req: NextRequest) {
         || !Array.isArray(message?.headers) || typeof message.contents !== 'string') {
         return NextResponse.json({ ok: false, error: 'Invalid Stalwart DATA hook payload.' }, { status: 400 });
       }
-      // Native DATA is pre-scan. Only separate scanner callbacks carry a verdict.
-      return NextResponse.json({ action: 'accept' });
-    }
-
-    const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
-    const rateLimit = await enforceRateLimit({ key: `rspamd:${clientIp}`, limit: 100, windowSec: 60, bucket: 'rspamd-webhook' });
-    if (!rateLimit.allowed) {
-      return NextResponse.json({ ok: false, error: 'Rate limited' }, {
-        status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) },
-      });
+      if (!action) {
+        // This route accepts the native hook. Stalwart continues running its configured SMTP filters.
+        return NextResponse.json({ action: 'accept' });
+      }
     }
 
     const { message_id, message_digest } = payload;
@@ -129,7 +121,6 @@ export async function POST(req: NextRequest) {
         typeof payload.from !== 'string' || !payload.to) {
       return NextResponse.json({ ok: false, error: 'Missing or invalid webhook fields.' }, { status: 400 });
     }
-    if (action === 'soft reject') return NextResponse.json({ ok: true, action: 'deferred' });
     if (action === 'no action' || action === 'add header' || action === 'rewrite subject') {
       return NextResponse.json({ ok: true, action: action === 'no action' ? 'delivered' : 'delivered_with_header' });
     }
@@ -154,17 +145,14 @@ export async function POST(req: NextRequest) {
       const domain = binding.id;
       const orgId = binding.get('orgId');
       let org: FirebaseFirestore.DocumentSnapshot | undefined;
-      if (binding.exists) {
-        if (typeof orgId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(orgId)) continue;
+      if (typeof orgId === 'string' && orgId) {
         org = await organizations.doc(orgId).get();
-        if (!await isActiveAccountDomain(org, domain, binding)) continue;
       } else {
         const matches = await organizations.where('domain', '==', domain).where('mailServiceActive', '==', true).limit(2).get();
         if (matches.size > 1) return NextResponse.json({ ok: false, error: 'Ambiguous recipient domain.' }, { status: 409 });
         org = matches.docs[0];
-        if (org?.get('primaryDomainId')) continue;
       }
-      if (!org?.exists || !isMailAccountActive(org.data())) continue;
+      if (!org?.exists || org.get('mailServiceActive') !== true || String(org.get('status')).toLowerCase() === 'suspended') continue;
       const previous = byOrg.get(org.id)?.recipients || [];
       byOrg.set(org.id, { org, recipients: [...previous, ...(byDomain.get(domain) || [])] });
     }
@@ -189,10 +177,10 @@ export async function POST(req: NextRequest) {
       const quarantineRef = org.ref.collection('mailQuarantine').doc(id);
       const eventRef = adminDb.collection('rspamdDedup').doc(`${org.id}-${id}`);
       const auditRef = isPaidPlan ? org.ref.collection('mailAuditLogs').doc() : null;
-      const holds = org.ref.collection('mailLegalHolds').where('status', '==', 'active').limit(1);
+      const holds = isPaidPlan ? org.ref.collection('mailLegalHolds').where('status', '==', 'active').limit(1) : null;
       const created = await adminDb.runTransaction(async transaction => {
         if ((await transaction.get(eventRef)).exists || (await transaction.get(quarantineRef)).exists) return false;
-        const underLegalHold = !(await transaction.get(holds)).empty;
+        const underLegalHold = holds ? !(await transaction.get(holds)).empty : false;
         transaction.create(quarantineRef, {
           sender: sanitizeHeader(payload.from).toLowerCase(),
           orgDomain: String(org.get('mailDomain') || org.get('domain') || '').toLowerCase() || null,
@@ -221,6 +209,7 @@ export async function POST(req: NextRequest) {
     }));
     return NextResponse.json({
       ok: true,
+      ...(isStalwartHook ? { action: action === 'reject' ? 'reject' : 'discard' } : {}),
       deduplicated: quarantineIds.every(entry => !entry.created),
       ...(quarantineIds.length === 1 ? { quarantineId: quarantineIds[0].id } : {}),
       quarantineIds: quarantineIds.map(entry => entry.id),

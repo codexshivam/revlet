@@ -1,7 +1,7 @@
-import { ALL_DOMAINS, BUILT_IN_PERMISSION_GROUPS, MAIL_ADMIN_PERMISSIONS, normalizeStoredDomainScope, permitsDomains, type DomainScope } from '@/lib/team-permissions';
 import { prepareCryptoSecrets } from '@/lib/security/secret-loader';
 import { AppError } from '@/lib/security/api-error';
 import { adminAuth, adminDb, isFirebaseAdminConfigured } from '@/firebase/admin';
+import { decryptToken } from '@/lib/security/encryption';
 import { verifyStepUpToken } from '@/lib/mfa';
 import { getCached } from '@/lib/cache/upstash';
 
@@ -18,8 +18,8 @@ export type VerifiedUserOrg = {
   isOwner: boolean;
   isMember: boolean;
   permissions: string[];
-  domainScope: DomainScope;
   orgData: any;
+  cfToken?: string;
 };
 
 export function hasOrgPermission(
@@ -39,9 +39,9 @@ export function hasOrgPermission(
 export async function verifyUserOrgAccess(
   idToken: string,
   orgId: string,
-  _legacyZoneId?: undefined,
+  expectedZoneId?: string,
   requiredPermissions?: string | string[],
-  options?: { allowPendingDeletion?: boolean; targetDomains?: string[]; scopedDirectoryRead?: boolean }
+  options?: { allowPendingDeletion?: boolean }
 ): Promise<VerifiedUserOrg> {
   if (!idToken || !orgId) {
     throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Missing credentials.");
@@ -88,7 +88,6 @@ export async function verifyUserOrgAccess(
   const isSuperAdmin = decodedToken.admin === true;
   const isOwner = isSuperAdmin || orgData?.ownerId === decodedToken.uid;
 
-  let domainScope = ALL_DOMAINS;
   let isMember = isOwner;
   let permissions: string[] = isOwner ? ['*'] : [];
 
@@ -107,40 +106,7 @@ export async function verifyUserOrgAccess(
       }
       if (mData.status === 'Active') {
         isMember = true;
-        let legacyRoleGrant: FirebaseFirestore.DocumentData | undefined;
-        if (mData.domainScope === undefined && mData.roleGroupIds === undefined &&
-            Array.isArray(mData.permissions) && mData.permissions.length === 0) {
-          // Older Account Home acceptance omitted the role and domain scope on the UID-bound member.
-          const offers = await adminDb.collection('teamMembers').where('memberUid', '==', decodedToken.uid).get();
-          const matches = offers.docs.map(doc => doc.data()).filter(offer => offer.status === 'Active' &&
-            (Array.isArray(offer.organizationIds) ? offer.organizationIds.includes(orgId) : offer.organizationId === orgId) &&
-            offer.revoked !== true && String(offer.email || '').trim().toLowerCase() === userEmail &&
-            Array.isArray(offer.roleGroupIds) && offer.roleGroupIds.length > 0);
-          if (matches.length === 1) legacyRoleGrant = matches[0];
-        }
-        domainScope = normalizeStoredDomainScope(mData.domainScope === undefined ? legacyRoleGrant?.domainScope : mData.domainScope);
-        permissions = Array.isArray(mData.permissions)
-          ? mData.permissions.filter((permission: unknown): permission is string => typeof permission === 'string' && !permission.startsWith('DNS:'))
-          : [];
-        const roleIds: string[] = Array.isArray(mData.roleGroupIds) ? mData.roleGroupIds : legacyRoleGrant?.roleGroupIds ?? [];
-        for (const id of new Set(roleIds)) {
-          if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) continue;
-          if (Object.hasOwn(BUILT_IN_PERMISSION_GROUPS, id)) {
-            const role = BUILT_IN_PERMISSION_GROUPS[id as keyof typeof BUILT_IN_PERMISSION_GROUPS];
-            permissions.push(...role.permissions);
-          } else {
-            const group = await orgRef.collection('permissionGroups').doc(id).get();
-            const grants: unknown[] = group.get('permissions') || [];
-            if (Array.isArray(grants)) permissions.push(...grants.filter((grant): grant is string =>
-              typeof grant === 'string' && MAIL_ADMIN_PERMISSIONS.includes(grant)));
-          }
-        }
-        if (Array.isArray(mData.customPermissions)) {
-          permissions.push(...mData.customPermissions.filter((grant: unknown) =>
-            typeof grant === 'string' && MAIL_ADMIN_PERMISSIONS.includes(grant)));
-        }
-        if (domainScope.mode === 'specific') permissions = permissions.filter(permission => permission !== '*' && permission !== 'Org: Admin');
-        permissions = [...new Set(permissions)];
+        permissions = Array.isArray(mData.permissions) ? mData.permissions : [];
       }
     }
   }
@@ -149,13 +115,77 @@ export async function verifyUserOrgAccess(
     throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Access denied to this organization.");
   }
 
-  if (!options?.scopedDirectoryRead) assertAccountDomainScope(domainScope, options?.targetDomains ?? []);
-
   if (requiredPermissions && !hasOrgPermission(permissions, requiredPermissions)) {
     throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Insufficient organization permissions for this action.");
   }
 
   await prepareCryptoSecrets();
+
+  let cfToken: string | undefined = undefined;
+  let secretData: any = null;
+  const shouldLoadDnsCredentials =
+    expectedZoneId !== undefined ||
+    !requiredPermissions ||
+    (Array.isArray(requiredPermissions) ? requiredPermissions : [requiredPermissions])
+      .some((permission) => permission.startsWith('DNS:'));
+
+  if (shouldLoadDnsCredentials) {
+    let encryptedTokenEnvelope = orgData?.cloudflareTokenEncrypted;
+    try {
+      const secretSnap = await orgRef.collection('secrets').doc('cloudflare').get();
+      if (secretSnap.exists && secretSnap.data()?.ciphertext) {
+        secretData = secretSnap.data();
+        encryptedTokenEnvelope = secretData;
+      }
+    } catch (e: any) {
+      console.warn("[Auth Helper] Failed to read Cloudflare secret subdoc:", e?.message);
+    }
+
+    if (encryptedTokenEnvelope?.ciphertext) {
+      try {
+        cfToken = decryptToken(encryptedTokenEnvelope);
+      } catch (e: any) {
+        console.error("[Auth Helper] Failed to decrypt organization Cloudflare token:", e?.message);
+      }
+    }
+  }
+
+  // Derive effective DNS mode while supporting legacy orgs created before dnsMode was persisted:
+  // - Server-only secrets/cloudflare subdoc => 'byot'
+  // - Legacy managed org with cloudflareZoneId + dnsRequested => 'managed'
+  const hasServerByotSecret = Boolean(secretData?.ciphertext || orgData?.cloudflareTokenAudit?.zoneId);
+  const resolvedDnsMode: 'byot' | 'managed' | null =
+    orgData?.dnsMode === 'byot' || hasServerByotSecret
+      ? 'byot'
+      : orgData?.dnsMode === 'managed' || (Boolean(orgData?.cloudflareZoneId) && Boolean(orgData?.dnsRequested))
+      ? 'managed'
+      : null;
+
+  if (expectedZoneId !== undefined) {
+    if (!expectedZoneId || !orgData?.cloudflareZoneId || orgData.cloudflareZoneId !== expectedZoneId) {
+      throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Target zone does not match organization.");
+    }
+    if (!resolvedDnsMode) {
+      throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Organization does not have a verified server-managed DNS binding.");
+    }
+    if (resolvedDnsMode === 'byot' && secretData?.zoneId && secretData.zoneId !== expectedZoneId) {
+      throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Stored BYOT credential is not bound to this zone.");
+    }
+    // Lazily backfill dnsMode on legacy organizations so future checks are direct
+    if (!orgData?.dnsMode && resolvedDnsMode) {
+      orgRef.update({ dnsMode: resolvedDnsMode }).catch(() => {});
+    }
+  }
+
+  // Strictly scope credential resolution to the organization's dnsMode:
+  // BYOT orgs MUST NEVER fall back to the platform Cloudflare token.
+  if (resolvedDnsMode === 'byot') {
+    if (!cfToken && shouldLoadDnsCredentials) {
+      throw new AppError("DNS_TOKEN_UNAVAILABLE", 409, "Cloudflare BYOT credential is unavailable for this organization. Please reconnect your token.");
+    }
+  } else if (!cfToken && shouldLoadDnsCredentials && process.env.CLOUDFLARE_DNS_TOKEN) {
+    cfToken = process.env.CLOUDFLARE_DNS_TOKEN.trim();
+  }
 
   return {
     uid: decodedToken.uid,
@@ -163,26 +193,7 @@ export async function verifyUserOrgAccess(
     isOwner,
     isMember,
     permissions,
-    domainScope,
     orgData,
+    cfToken,
   };
-}
-
-export function assertAccountDomainScope(scope: DomainScope, domains: string[]) {
-  if (!permitsDomains(scope, domains)) {
-    throw new AppError('ACCESS_DENIED', 403, 'Your admin access does not cover this domain.');
-  }
-}
-
-export async function verifyUserAccountAccess(
-  idToken: string,
-  accountId: string,
-  required: string | string[],
-  options?: { targetDomain?: string; targetDomains?: string[]; scopedDirectoryRead?: boolean },
-) {
-  const targetDomains = options?.targetDomains ?? (options?.targetDomain ? [options.targetDomain] : []);
-  return verifyUserOrgAccess(idToken, accountId, undefined, required, {
-    targetDomains,
-    scopedDirectoryRead: options?.scopedDirectoryRead,
-  });
 }

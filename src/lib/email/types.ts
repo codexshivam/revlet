@@ -20,7 +20,7 @@ export interface MailUserRecord {
   primaryEmail: string;
   aliases: string[];
   orgUnitPath: string;
-  status: 'active' | 'paused' | 'suspended' | 'deleted';
+  status: 'active' | 'suspended' | 'deleted';
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;

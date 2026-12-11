@@ -36,7 +36,7 @@ export async function sendMfaStatusEmail(params: {
     .trim()
     .replace(/\/$/, '');
 
-  const result = await sendRevletAccountEmail(
+  await sendRevletAccountEmail(
     params.enabled
       ? {
           to: params.to,
@@ -79,7 +79,6 @@ export async function sendMfaStatusEmail(params: {
           ],
         }
   );
-  if (!result.sent) throw new Error("MFA status email delivery failed.");
 }
 
 export function setMfaSessionCookie(

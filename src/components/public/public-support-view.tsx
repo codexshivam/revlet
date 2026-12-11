@@ -48,6 +48,12 @@ export function PublicSupportView() {
               Console
             </Link>
             <a
+              href="https://revlet.me/dns/"
+              className="hover:text-foreground transition-colors"
+            >
+              DNS Management
+            </a>
+            <a
               href="https://revlet.me/mail/"
               className="hover:text-foreground transition-colors"
             >

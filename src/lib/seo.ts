@@ -18,7 +18,7 @@ export const PAGE_SEO = {
     path: '/login',
     title: 'Sign In | Revlet Platform',
     description:
-      'Sign in to manage RevletMail domains, shared inboxes, groups, and team security.',
+      'Sign in to Revlet Platform to manage custom-domain RevletMail, 1-second global DNS records, shared team mailboxes, and passkey security controls.',
     ogTitle: 'Sign in to Revlet Platform',
     ogDescription: 'Your business email, domains, and team — managed from one secure console.',
     ogEyebrow: 'Sign In',
@@ -28,11 +28,11 @@ export const PAGE_SEO = {
     path: '/signup',
     title: 'Get Started Free | Revlet Platform',
     description:
-      'Create a RevletMail workspace with custom-domain email, shared inboxes, and account-level billing.',
+      'Create your free Revlet Platform account in minutes. Get up to 1,000 custom domain business email mailboxes, fast DNS management, and team access at $0/mo.',
     ogTitle: 'Get started free with Revlet Platform',
-    ogDescription: 'Business email on your domain with 1,000 monthly sends on the free plan.',
+    ogDescription: 'Up to 1,000 custom mailboxes, fast DNS management, and team access — free at $0/mo.',
     ogEyebrow: 'Get Started Free',
-    ogHeadline: 'Set up business email on your domain.',
+    ogHeadline: 'Business email and domains, free for up to 1,000 seats.',
   },
   support: {
     path: '/support',
@@ -46,11 +46,11 @@ export const PAGE_SEO = {
   },
   accountHome: {
     title: 'Account Home | Revlet Platform',
-    description: 'Manage email accounts, domains, and billing from the RevletMail Admin Center.',
+    description: 'See all your organizations and services at a glance, and switch between them in one click.',
   },
   dns: {
-    title: 'Domains & Compliance | RevletMail',
-    description: 'Verify the public DNS records for your RevletMail domains.',
+    title: 'DNS Management | Revlet Platform',
+    description: 'Keep your website and email online with simple, reliable DNS management and one-click restore points.',
   },
   email: {
     title: 'Email Service | Revlet Platform',
@@ -58,7 +58,7 @@ export const PAGE_SEO = {
   },
   team: {
     title: 'Team Management | Revlet Platform',
-    description: 'Invite admins and assign permission groups and domain access.',
+    description: 'Invite your team and choose exactly what each person can access, organization by organization.',
   },
   settings: {
     title: 'Account Settings | Revlet Platform',

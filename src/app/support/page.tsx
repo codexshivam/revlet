@@ -63,7 +63,7 @@ export default function SupportPage() {
   const db = useFirestore()
 
   const [subject, setSubject] = useState("")
-  const [category, setCategory] = useState("Domain verification")
+  const [category, setCategory] = useState("DNS Management")
   const [message, setMessage] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -201,7 +201,7 @@ export default function SupportPage() {
 
       setSubject("")
       setMessage("")
-      setCategory("Domain verification")
+      setCategory("DNS Management")
     } catch (error: any) {
       if (error?.code === "permission-denied") {
         const permissionError = new FirestorePermissionError({
@@ -286,8 +286,8 @@ export default function SupportPage() {
                     <SelectValue placeholder="Select a category" />
                   </SelectTrigger>
                   <SelectContent className="rounded-lg">
-                    <SelectItem value="Domain verification" className="text-xs">
-                      Domain verification
+                    <SelectItem value="DNS Management" className="text-xs">
+                      DNS Management
                     </SelectItem>
                     <SelectItem value="Email Service" className="text-xs">
                       Email Service

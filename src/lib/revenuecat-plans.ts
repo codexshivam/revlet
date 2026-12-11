@@ -1,5 +1,3 @@
-export const MAX_MAILBOXES_PER_ORG = 1_000;
-
 export type RevletMailPlanTier = 'free' | 'pro';
 export type RevletBillingInterval = 'monthly' | 'annual';
 
@@ -52,16 +50,16 @@ export const REVLET_MAIL_PLANS: Record<RevletMailPlanTier, RevletMailPlanSpec> =
     dailyLimit: 100,
     overagePer1kUsd: null,
     slaLabel: 'Standard Support',
-    mailboxLimitLabel: '1,000',
+    mailboxLimitLabel: 'Unlimited',
     features: [
       '1,000 monthly email sends',
       'Up to 25 email aliases per user',
-      'Up to 1,000 mailboxes per workspace',
+      'Unlimited users per organization',
       'Unlimited group emails & shared inboxes',
       'Full IMAP & POP support',
     ],
     excludedFeatures: [
-      'Sending stops at the included quota',
+      'No overage billing (hard stop at 1,000/mo)',
       'Legal & compliance tools not included',
       'Priority support not included',
     ],
@@ -80,14 +78,13 @@ export const REVLET_MAIL_PLANS: Record<RevletMailPlanTier, RevletMailPlanSpec> =
     dailyLimit: 2_500,
     overagePer1kUsd: 0.2,
     slaLabel: 'Priority Support',
-    mailboxLimitLabel: '1,000',
+    mailboxLimitLabel: 'Unlimited',
     badge: 'Recommended',
     features: [
       '25,000 monthly email sends',
-      'Sends above the included quota are tracked separately',
+      'Overage billing at $0.20 per 1,000 emails over limit',
       'Unlimited email aliases per user',
-      'Up to 1,000 mailboxes per workspace',
-      'Group emails and shared inboxes',
+      'Unlimited users, group emails & shared inboxes',
       'Full IMAP & POP support',
       'Legal & compliance tools included',
       'Priority support',
@@ -103,14 +100,14 @@ export interface CapabilityMatrixRow {
 
 export const MAIL_CAPABILITY_MATRIX: CapabilityMatrixRow[] = [
   { label: 'Monthly sends', free: '1,000', paid: '25,000' },
-  { label: 'Sending above included quota', free: 'Unavailable', paid: 'Available when enabled' },
+  { label: 'Overage billing', free: 'Not available', paid: '$0.20 per 1,000' },
   { label: 'Max aliases / user', free: '25', paid: 'Unlimited' },
   { label: 'Legal & compliance', free: 'No', paid: 'Yes' },
   { label: 'Priority support', free: 'No', paid: 'Yes' },
   { label: 'Group emails', free: 'Unlimited', paid: 'Unlimited' },
   { label: 'Shared inboxes', free: 'Unlimited', paid: 'Unlimited' },
   { label: 'IMAP & POP', free: 'Yes', paid: 'Yes' },
-  { label: 'Mailboxes per workspace', free: '1,000', paid: '1,000' },
+  { label: 'Users per organization', free: 'Unlimited', paid: 'Unlimited' },
 ];
 
 export function resolvePlanFromEntitlements(activeEntitlementIds: Iterable<string>): {
@@ -152,8 +149,7 @@ export function resolveOrgPlanTier(orgData?: {
   mailPlanTier?: unknown;
   mailMonthlyLimit?: unknown;
 } | null): RevletMailPlanTier {
-  const tier = String(orgData?.mailPlanTier || '').trim().toLowerCase();
-  if (tier === 'free' || tier === 'pro') return tier;
+  if (String(orgData?.mailPlanTier || '').trim().toLowerCase() === 'pro') return 'pro';
   return resolvePlanFromLimits(
     typeof orgData?.mailMonthlyLimit === 'number' ? orgData.mailMonthlyLimit : null
   );

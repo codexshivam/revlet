@@ -24,14 +24,6 @@ if (!CRON_SECRET) {
 
 const JOBS = [
   {
-    id: 'revletmail-dispatch-scheduled',
-    description: 'Dispatch due mail and restore expired snoozes',
-    schedule: '* * * * *',
-    timeZone: 'UTC',
-    uri: `${WEBMAIL_URL}/api/cron/dispatch-scheduled`,
-    httpMethod: 'POST',
-  },
-  {
     id: 'revlet-schedule-run',
     description: 'Unified Revlet scheduled maintenance run (retention purge, quota verification, and ephemeral cleanup)',
     schedule: '0 */6 * * *',
@@ -49,7 +41,7 @@ const JOBS = [
   },
   {
     id: 'revlet-mail-quota-reset',
-    description: 'Daily UTC reconciliation of workspace outbound email quotas',
+    description: 'Daily UTC midnight reset for organization and mailbox outbound email quotas',
     schedule: '5 0 * * *',
     timeZone: 'UTC',
     uri: `${APP_URL}/api/mail/v1/quota/reset`,

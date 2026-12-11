@@ -1,16 +1,10 @@
 'use server';
 
-import { accountErasureRef } from '@/lib/account-erasure';
 import crypto from 'crypto';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import {
   ORG_ADMIN_PERMISSION,
-  ALL_DOMAINS,
-  BUILT_IN_PERMISSION_GROUPS,
-  MAIL_ADMIN_PERMISSIONS,
-  normalizeStoredDomainScope,
-  type DomainScope,
   ADMIN_ALL_PERMISSIONS,
   SERVICE_PERMISSION_OPTIONS,
 } from '@/lib/team-permissions';
@@ -22,8 +16,7 @@ import { verifyStepUpToken } from '@/lib/mfa';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { getEnrolledFactorCounts } from '@/lib/mfa-store';
 import { sendRevletAlertEmail } from '@/lib/revlet-alerts';
-import { assertStepUpMfa, verifyUserAccountAccess } from './auth-helper';
-import { actionFailure } from '@/lib/security/api-error';
+import { assertStepUpMfa } from './auth-helper';
 
 const ALLOWED_SERVICE_PERMISSIONS = new Set<string>(
   SERVICE_PERMISSION_OPTIONS.map((opt) => opt.id)
@@ -35,6 +28,7 @@ const ALLOWED_ALL_PERMISSIONS = new Set<string>([
 
 const PRIVILEGED_PERMISSIONS = new Set<string>([
   ORG_ADMIN_PERMISSION,
+  'DNS: Admin',
   'Email: Admin',
   'Security: Admin',
   'Compliance: Admin',
@@ -46,7 +40,7 @@ function isPrivilegedGrant(perms: string[]): boolean {
 }
 
 function sanitizeAndValidatePermissions(rawPerms: string[]): { valid: boolean; perms: string[]; invalid?: string[] } {
-  const cleaned = Array.from(new Set((rawPerms || []).map((p) => String(p || '').trim()).filter(Boolean).filter(permission => !permission.startsWith('DNS:'))));
+  const cleaned = Array.from(new Set((rawPerms || []).map((p) => String(p || '').trim()).filter(Boolean)));
   const invalid = cleaned.filter((p) => !ALLOWED_ALL_PERMISSIONS.has(p));
   if (invalid.length > 0) {
     return { valid: false, perms: [], invalid };
@@ -129,61 +123,6 @@ async function verifyCaller(idToken: string) {
  * Verifies whether a UID is the organization owner OR holds an Active, UID-bound
  * authoritative organizations/{orgId}/members/{uid} record with ORG_ADMIN_PERMISSION.
  */
-function isActiveWorkspaceAdmin(member: FirebaseFirestore.DocumentData | undefined) {
-  if (!member || member.status !== 'Active' || normalizeStoredDomainScope(member.domainScope).mode !== 'all') return false;
-  const permissions = Array.isArray(member.permissions) ? member.permissions : [];
-  return permissions.includes('*') || permissions.includes(ORG_ADMIN_PERMISSION) ||
-    (Array.isArray(member.roleGroupIds) && member.roleGroupIds.includes('SUPER_ADMIN'));
-}
-
-async function resolveInviteWorkspaces(
-  tx: FirebaseFirestore.Transaction,
-  orgIds: string[],
-  offer: FirebaseFirestore.DocumentData,
-  inviteeUid: string,
-) {
-  if ((await tx.get(accountErasureRef(inviteeUid))).exists) return [];
-  const inviterUid = String(offer.invitedByUid || offer.ownerId || '');
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(inviterUid)) return [];
-  const validIds = [...new Set(orgIds)].filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id));
-  const scope = normalizeStoredDomainScope(offer.domainScope);
-  const roleIds: unknown[] = Array.isArray(offer.roleGroupIds) ? offer.roleGroupIds : [];
-  if ((scope.mode === 'specific' || roleIds.length) && validIds.length !== 1) return [];
-  if (scope.mode === 'specific' && (!scope.domains.length || scope.domains.length > 30 || roleIds.includes('SUPER_ADMIN'))) return [];
-  if (roleIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(id))) return [];
-
-  const authorized: string[] = [];
-  let platformAdmin: boolean | undefined;
-  for (const id of validIds) {
-    const ref = adminDb.collection('organizations').doc(id);
-    const [org, inviter, existing] = await tx.getAll(
-      ref, ref.collection('members').doc(inviterUid), ref.collection('members').doc(inviteeUid),
-    );
-    if (!org.exists || org.get('ownerId') === inviteeUid || existing.exists ||
-        ['suspended', 'pending deletion'].includes(String(org.get('status')).toLowerCase())) continue;
-    if (org.get('ownerId') !== inviterUid && !isActiveWorkspaceAdmin(inviter.data())) {
-      platformAdmin ??= await adminAuth.getUser(inviterUid).then(
-        user => !user.disabled && user.customClaims?.admin === true, () => false);
-      if (!platformAdmin) continue;
-    }
-    const customRoles = (roleIds as string[]).filter(role => !Object.hasOwn(BUILT_IN_PERMISSION_GROUPS, role));
-    if (customRoles.length) {
-      const roles = await tx.getAll(...customRoles.map(role => ref.collection('permissionGroups').doc(role)));
-      if (roles.some(role => !role.exists)) continue;
-    }
-    if (scope.mode === 'specific') {
-      const domains = await tx.getAll(...scope.domains.map(domain => ref.collection('domains').doc(domain)));
-      const bindings = await tx.getAll(...scope.domains.map(domain => adminDb.collection('mailDomainBindings').doc(domain)));
-      if (domains.some((domain, index) => domain.get('domain') !== domain.id ||
-          !['active', 'verified'].includes(domain.get('status')) || bindings[index].get('orgId') !== id ||
-          bindings[index].get('domainId') !== domain.id ||
-          !['active', 'verified'].includes(bindings[index].get('status')))) continue;
-    }
-    authorized.push(id);
-  }
-  return authorized;
-}
-
 async function uidHasOrgAdmin(orgId: string, orgData: any, uid: string): Promise<boolean> {
   if (!orgData || !uid) return false;
   if (orgData.ownerId === uid) return true;
@@ -194,7 +133,11 @@ async function uidHasOrgAdmin(orgId: string, orgData: any, uid: string): Promise
     .collection('members')
     .doc(uid)
     .get();
-  return isActiveWorkspaceAdmin(memberSnap.data());
+  if (!memberSnap.exists) return false;
+  const md = memberSnap.data() || {};
+  if (md.status !== 'Active') return false;
+  const perms: string[] = Array.isArray(md.permissions) ? md.permissions : [];
+  return perms.includes('*') || perms.includes(ORG_ADMIN_PERMISSION);
 }
 
 async function callerHasOrgAdmin(
@@ -320,8 +263,6 @@ export async function inviteTeamMember(
     permissions: string[];
     orgPermissions?: Record<string, string[]>;
     stepUpToken?: string;
-    roleGroupId?: string;
-    domainIds?: string[];
   }
 ) {
   try {
@@ -335,15 +276,7 @@ export async function inviteTeamMember(
 
     const targetEmail = (params.email || '').toLowerCase().trim();
     const orgIds = Array.from(new Set((params.organizationIds || []).filter(Boolean)));
-    const usePermissionGroup = Boolean(params.roleGroupId);
     const fallbackAccessMode: 'admin' | 'services' = params.accessMode === 'admin' ? 'admin' : 'services';
-
-    if (orgIds.length > 30 || orgIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id))) {
-      return { success: false, error: 'Select valid workspaces.' };
-    }
-    if (params.domainIds !== undefined && (!Array.isArray(params.domainIds) || (params.domainIds.length && !usePermissionGroup))) {
-      return { success: false, error: 'Select a permission group to limit access to specific domains.' };
-    }
 
     let fallbackPermissions: string[];
     if (fallbackAccessMode === 'admin') {
@@ -392,13 +325,13 @@ export async function inviteTeamMember(
       return { success: false, error: 'Select at least one organization.' };
     }
     for (const oid of orgIds) {
-      if (!usePermissionGroup && (resolvedOrgPermissions[oid] || []).length === 0) {
+      if ((resolvedOrgPermissions[oid] || []).length === 0) {
         return { success: false, error: 'Select at least one permission for each selected organization.' };
       }
     }
 
     // Require Step-Up MFA when granting any privileged admin permission
-    if (usePermissionGroup || isPrivilegedGrant(permissions)) {
+    if (isPrivilegedGrant(permissions)) {
       assertStepUpMfa(caller.uid, params.stepUpToken);
     }
 
@@ -425,32 +358,6 @@ export async function inviteTeamMember(
           error: `${targetEmail} is already the owner of ${orgData.name || orgData.domain || orgDoc.id}.`,
         };
       }
-    }
-
-    let domainScope: DomainScope = ALL_DOMAINS;
-    let roleGroupIds: string[] = [];
-    if (params.roleGroupId) {
-      const roleId = params.roleGroupId;
-      if (orgIds.length !== 1 || permissions.length || !/^[A-Za-z0-9_-]{1,100}$/.test(roleId)) {
-        return { success: false, error: 'Select one workspace and one permission group.' };
-      }
-      const account = orgDocs[0].ref;
-      if (!Object.hasOwn(BUILT_IN_PERMISSION_GROUPS, roleId) && !(await account.collection('permissionGroups').doc(roleId).get()).exists) {
-        return { success: false, error: 'Permission group is unavailable.' };
-      }
-      const domainIds = [...new Set(params.domainIds ?? [])];
-      if (domainIds.length) {
-        if (roleId === 'SUPER_ADMIN' || domainIds.length > 30 ||
-            domainIds.some(id => typeof id !== 'string' || !/^[a-z0-9.-]{1,253}$/.test(id))) {
-          return { success: false, error: 'Select valid domains for this role.' };
-        }
-        const records = await Promise.all(domainIds.map(id => account.collection('domains').doc(id).get()));
-        if (records.some(record => record.get('domain') !== record.id || !['active', 'verified'].includes(record.get('status')))) {
-          return { success: false, error: 'Select verified domains in this workspace.' };
-        }
-        domainScope = { mode: 'specific', domainIds, domains: [...domainIds] };
-      }
-      roleGroupIds = [roleId];
     }
 
     // Prevent duplicate Pending/Active/Suspended teamMembers records for overlapping organizations
@@ -510,7 +417,6 @@ export async function inviteTeamMember(
       accessMode,
       permissions,
       orgPermissions: resolvedOrgPermissions,
-      ...(roleGroupIds.length && { roleGroupIds, domainScope }),
       status: initialStatus,
       inviteTokenHash,
       expiresAt,
@@ -687,8 +593,6 @@ export async function updateTeamMemberStatus(
                 email: targetEmail,
                 status: 'Active',
                 permissions: orgPerms,
-                roleGroupIds: Array.isArray(fd.roleGroupIds) ? fd.roleGroupIds : [],
-                domainScope: normalizeStoredDomainScope(fd.domainScope),
                 accessMode: fd.accessMode || 'services',
                 updatedAt: FieldValue.serverTimestamp(),
               },
@@ -828,14 +732,8 @@ export async function updateTeamMemberAccess(
       }
     }
 
-    const assignedRoles = Array.isArray(data.roleGroupIds) ? data.roleGroupIds : [];
-    const assignedScope = normalizeStoredDomainScope(data.domainScope);
-    if ((assignedRoles.length || assignedScope.mode === 'specific') &&
-        (nextOrgIds.length !== prevOrgIds.length || nextOrgIds.some(id => !prevOrgIds.includes(id)))) {
-      return { success: false, error: 'A scoped role must stay in its original workspace.' };
-    }
-    // Role grants remain scoped when the administrator edits their additional permissions.
-    if (isPrivilegedGrant(nextPermissions) || isPrivilegedGrant(prevFlatPerms) || assignedRoles.length) {
+    // Require Step-Up MFA when granting, modifying, or revoking privileged permissions
+    if (isPrivilegedGrant(nextPermissions) || isPrivilegedGrant(prevFlatPerms)) {
       assertStepUpMfa(caller.uid, params.stepUpToken);
     }
 
@@ -892,9 +790,6 @@ export async function updateTeamMemberAccess(
         throw new Error('Team member record not found.');
       }
       const freshData = freshSnap.data() || {};
-      if (freshSnap.updateTime && !freshSnap.updateTime.isEqual(memberDoc.updateTime!)) {
-        throw new Error('This membership changed. Reload and try again.');
-      }
       const freshStatus = freshData.status;
       const freshMemberUid = typeof freshData.memberUid === 'string' && freshData.memberUid ? freshData.memberUid : null;
 
@@ -933,8 +828,6 @@ export async function updateTeamMemberAccess(
               email: targetEmail,
               status: 'Active',
               permissions: orgPerms,
-              roleGroupIds: assignedRoles,
-              domainScope: assignedScope,
               accessMode,
               updatedAt: FieldValue.serverTimestamp(),
             },
@@ -1219,7 +1112,7 @@ export async function resendTeamInvitation(idToken: string, memberId: string) {
  */
 export async function getInvitationByToken(rawToken: string) {
   try {
-    if (typeof rawToken !== 'string' || !/^[A-Za-z0-9_-]{16,128}$/.test(rawToken)) {
+    if (!rawToken || rawToken.trim().length < 16) {
       return { success: true, data: { state: 'not_found' as const } };
     }
     const tokenHash = hashInviteToken(rawToken);
@@ -1247,7 +1140,7 @@ export async function getInvitationByToken(rawToken: string) {
         },
       };
     }
-    if (typeof d.expiresAt !== 'number' || d.expiresAt <= Date.now()) {
+    if (typeof d.expiresAt === 'number' && d.expiresAt < Date.now()) {
       return { success: true, data: { state: 'expired' as const } };
     }
 
@@ -1276,7 +1169,7 @@ export async function getInvitationByToken(rawToken: string) {
       return { success: true, data: { state: 'revoked' as const } };
     }
 
-    const isPrivileged = (Array.isArray(d.roleGroupIds) && d.roleGroupIds.length > 0) || orgs.some((o) => isPrivilegedGrant(o.permissions));
+    const isPrivileged = orgs.some((o) => isPrivilegedGrant(o.permissions));
 
     return {
       success: true,
@@ -1341,7 +1234,7 @@ export async function acceptInvitationByToken(
     if ((preData.email || '').toLowerCase().trim() !== caller.email) {
       return {
         success: false,
-        error: 'Sign in with the verified address that received this invitation.',
+        error: `This invitation was sent to ${preData.email}. Sign in with that address to accept.`,
       };
     }
 
@@ -1365,8 +1258,20 @@ export async function acceptInvitationByToken(
       };
     }
 
+    // Pre-fetch enrolled MFA factor counts and inviter team-membership docs so
+    // all authorization, token, role, and MFA checks execute atomically inside
+    // the acceptance transaction against fresh state.
     await loadRuntimeSecret('MFA_SIGNING_SECRET');
     const mfaCounts = await getEnrolledFactorCounts(caller.uid);
+    const preInviterUid = String(preData.invitedByUid || preData.ownerId || '');
+    const inviterMembershipSnap = preInviterUid
+      ? await adminDb
+          .collection('teamMembers')
+          .where('memberUid', '==', preInviterUid)
+          .limit(20)
+          .get()
+      : null;
+    const inviterMembershipRefs = inviterMembershipSnap ? inviterMembershipSnap.docs.map((d) => d.ref) : [];
 
     const txResult = await adminDb.runTransaction(async (tx) => {
       const freshSnap = await tx.get(inviteRef);
@@ -1379,7 +1284,7 @@ export async function acceptInvitationByToken(
       if (d.revoked === true || d.status === 'Suspended' || d.status === 'Inactive') {
         throw new Error('This invitation has been revoked.');
       }
-      if (typeof d.expiresAt !== 'number' || d.expiresAt <= Date.now()) {
+      if (typeof d.expiresAt === 'number' && d.expiresAt < Date.now()) {
         throw new Error('This invitation has expired. Ask your admin to resend it.');
       }
       if ((d.email || '').toLowerCase().trim() !== caller.email) {
@@ -1421,7 +1326,7 @@ export async function acceptInvitationByToken(
           )
         )
       );
-      if (isPrivilegedGrant(freshOfferedPerms) || (Array.isArray(d.roleGroupIds) && d.roleGroupIds.length)) {
+      if (isPrivilegedGrant(freshOfferedPerms)) {
         if (mfaCounts.totalFactors === 0) {
           throw new Error(
             'MFA_ENROLLMENT_REQUIRED: Enable 2-Step Verification in Account Settings before accepting a privileged workspace role.'
@@ -1434,7 +1339,46 @@ export async function acceptInvitationByToken(
         }
       }
 
-      const authorizedOrgIds = await resolveInviteWorkspaces(tx, freshOrgIds, d, caller.uid);
+      // Re-read org docs and inviter membership docs inside the transaction to
+      // verify inviter authority atomically at the point of acceptance.
+      const inviterUid = String(d.invitedByUid || d.ownerId || '');
+      const orgRefs = freshOrgIds.map((oid) => adminDb.collection('organizations').doc(oid));
+      const [orgSnaps, freshInviterSnaps] = await Promise.all([
+        Promise.all(orgRefs.map((ref) => tx.get(ref))),
+        inviterUid && inviterUid === preInviterUid
+          ? Promise.all(inviterMembershipRefs.map((ref) => tx.get(ref)))
+          : Promise.resolve([]),
+      ]);
+
+      const authorizedOrgIds: string[] = [];
+      for (let i = 0; i < freshOrgIds.length; i++) {
+        const oid = freshOrgIds[i];
+        const orgSnap = orgSnaps[i];
+        if (!orgSnap.exists) continue;
+        const orgData = orgSnap.data() || {};
+        let inviterAuthorized = Boolean(inviterUid && orgData.ownerId === inviterUid);
+        if (!inviterAuthorized && inviterUid) {
+          for (const mSnap of freshInviterSnaps) {
+            if (!mSnap.exists) continue;
+            const md = mSnap.data() || {};
+            if (md.status !== 'Active' || md.memberUid !== inviterUid) continue;
+            const mOrgs: string[] = Array.isArray(md.organizationIds) ? md.organizationIds : [];
+            if (!mOrgs.includes(oid)) continue;
+            const mPerms: string[] = Array.isArray(md.orgPermissions?.[oid])
+              ? md.orgPermissions[oid]
+              : Array.isArray(md.permissions)
+              ? md.permissions
+              : [];
+            if (mPerms.includes(ORG_ADMIN_PERMISSION)) {
+              inviterAuthorized = true;
+              break;
+            }
+          }
+        }
+        if (inviterAuthorized) {
+          authorizedOrgIds.push(oid);
+        }
+      }
 
       if (authorizedOrgIds.length === 0) {
         throw new Error('The inviter no longer has permission to grant access to this workspace.');
@@ -1473,8 +1417,6 @@ export async function acceptInvitationByToken(
             email: caller.email,
             status: 'Active',
             permissions: orgPerms,
-            roleGroupIds: Array.isArray(d.roleGroupIds) ? d.roleGroupIds : [],
-            domainScope: normalizeStoredDomainScope(d.domainScope),
             accessMode: orgPerms.includes(ORG_ADMIN_PERMISSION) ? 'admin' : 'services',
             joinedAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp(),
@@ -1576,7 +1518,7 @@ export async function listMyPendingInvitations(idToken: string) {
       results.push({
         id: doc.id,
         inviterName: String(d.ownerName || d.invitedBy || 'Workspace Admin'),
-        isPrivileged: (Array.isArray(d.roleGroupIds) && d.roleGroupIds.length > 0) || orgs.some((o) => isPrivilegedGrant(o.permissions)),
+        isPrivileged: orgs.some((o) => isPrivilegedGrant(o.permissions)),
         orgs,
       });
     }
@@ -1612,7 +1554,7 @@ export async function acceptPendingInvitations(
     const targetDocs = snap.docs.filter((doc) => {
       const d = doc.data();
       if (d.revoked === true) return false;
-      if (typeof d.expiresAt !== 'number' || d.expiresAt <= Date.now()) return false;
+      if (typeof d.expiresAt === 'number' && d.expiresAt < Date.now()) return false;
       if (inviteIds && inviteIds.length > 0 && !inviteIds.includes(doc.id)) return false;
       return true;
     });
@@ -1637,7 +1579,7 @@ export async function acceptPendingInvitations(
         if (d.status !== 'Pending' || d.revoked === true) {
           return { orgIds: [] as string[], primaryPerms: [] as string[] };
         }
-        if (typeof d.expiresAt !== 'number' || d.expiresAt <= Date.now()) {
+        if (typeof d.expiresAt === 'number' && d.expiresAt < Date.now()) {
           return { orgIds: [] as string[], primaryPerms: [] as string[] };
         }
         if ((d.email || '').toLowerCase().trim() !== caller.email) {
@@ -1658,7 +1600,7 @@ export async function acceptPendingInvitations(
         );
 
         // Re-check privileged MFA requirements inside transaction against fresh permissions (prevents TOCTOU)
-        if (isPrivilegedGrant(allPerms) || (Array.isArray(d.roleGroupIds) && d.roleGroupIds.length)) {
+        if (isPrivilegedGrant(allPerms)) {
           if (mfaCounts.totalFactors === 0) {
             throw new Error(
               'MFA_ENROLLMENT_REQUIRED: Enable 2-Step Verification in Account Settings before accepting privileged workspace access.'
@@ -1671,7 +1613,37 @@ export async function acceptPendingInvitations(
           }
         }
 
-        const authorizedOrgIds = await resolveInviteWorkspaces(tx, candidateOrgIds, d, caller.uid);
+        // Verify inviter authority inside the transaction using authoritative org & members/{inviterUid} docs
+        const inviterUid = String(d.invitedByUid || d.ownerId || '');
+        const orgSnaps = await Promise.all(
+          candidateOrgIds.map((oid) => tx.get(adminDb.collection('organizations').doc(oid)))
+        );
+        const inviterMemberSnaps = inviterUid
+          ? await Promise.all(
+              candidateOrgIds.map((oid) =>
+                tx.get(adminDb.collection('organizations').doc(oid).collection('members').doc(inviterUid))
+              )
+            )
+          : [];
+
+        const authorizedOrgIds: string[] = [];
+        for (let i = 0; i < candidateOrgIds.length; i++) {
+          const oid = candidateOrgIds[i];
+          const orgSnap = orgSnaps[i];
+          if (!orgSnap.exists) continue;
+          const orgData = orgSnap.data() || {};
+          let inviterAuthorized = Boolean(inviterUid && orgData.ownerId === inviterUid);
+          if (!inviterAuthorized && inviterMemberSnaps[i]?.exists) {
+            const imd = inviterMemberSnaps[i].data() || {};
+            const imPerms: string[] = Array.isArray(imd.permissions) ? imd.permissions : [];
+            if (imd.status === 'Active' && (imPerms.includes('*') || imPerms.includes(ORG_ADMIN_PERMISSION))) {
+              inviterAuthorized = true;
+            }
+          }
+          if (inviterAuthorized) {
+            authorizedOrgIds.push(oid);
+          }
+        }
         if (authorizedOrgIds.length === 0) {
           return { orgIds: [] as string[], primaryPerms: [] as string[] };
         }
@@ -1707,8 +1679,6 @@ export async function acceptPendingInvitations(
               email: caller.email,
               status: 'Active',
               permissions: orgPerms,
-              roleGroupIds: Array.isArray(d.roleGroupIds) ? d.roleGroupIds : [],
-              domainScope: normalizeStoredDomainScope(d.domainScope),
               accessMode: orgPerms.includes(ORG_ADMIN_PERMISSION) ? 'admin' : 'services',
               joinedAt: FieldValue.serverTimestamp(),
               updatedAt: FieldValue.serverTimestamp(),
@@ -1799,79 +1769,5 @@ export async function checkAndClaimInvitations(idToken: string) {
     };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Failed to check invitations.' };
-  }
-}
-
-export async function listPermissionGroups(idToken: string, accountId: string) {
-  try {
-    await verifyUserAccountAccess(idToken, accountId, ORG_ADMIN_PERMISSION);
-    const account = adminDb.collection('organizations').doc(accountId);
-    const [custom, domains] = await Promise.all([
-      account.collection('permissionGroups').get(),
-      account.collection('domains').where('status', 'in', ['verified', 'active']).get(),
-    ]);
-    return {
-      success: true as const,
-      data: {
-        groups: [
-          ...Object.entries(BUILT_IN_PERMISSION_GROUPS).map(([id, group]) => ({
-            id, name: group.label, description: '', permissions: [...group.permissions], isSystem: true,
-          })),
-          ...custom.docs.map(doc => ({
-            id: doc.id, name: String(doc.get('name') || ''), description: String(doc.get('description') || ''),
-            permissions: (Array.isArray(doc.get('permissions')) ? doc.get('permissions') : []) as string[], isSystem: false,
-          })),
-        ],
-        domains: domains.docs.map(doc => doc.id).sort(),
-      },
-    };
-  } catch (error: unknown) {
-    return actionFailure(error, 'Could not load permission groups.', 'team');
-  }
-}
-
-export async function savePermissionGroup(
-  idToken: string,
-  accountId: string,
-  input: { id?: string; name: string; description: string; permissions: string[] },
-  stepUpToken?: string,
-) {
-  try {
-    const { uid, email } = await verifyUserAccountAccess(idToken, accountId, ORG_ADMIN_PERMISSION);
-    assertStepUpMfa(uid, stepUpToken);
-    const name = input.name?.trim();
-    const permissions = [...new Set(input.permissions)];
-    if (!name || name.length > 80 || typeof input.description !== 'string' || input.description.length > 300 ||
-        !permissions.length || !permissions.every(permission => MAIL_ADMIN_PERMISSIONS.includes(permission))) {
-      return { success: false, error: 'Enter a name and select valid permissions.' };
-    }
-    if (input.id && (!/^[a-zA-Z0-9_-]{1,100}$/.test(input.id) || Object.hasOwn(BUILT_IN_PERMISSION_GROUPS, input.id))) {
-      return { success: false, error: 'System permission groups cannot be edited.' };
-    }
-    const groups = adminDb.collection('organizations').doc(accountId).collection('permissionGroups');
-    const group = input.id ? groups.doc(input.id) : groups.doc();
-    const now = new Date().toISOString();
-    const data = { id: group.id, name, description: input.description.trim(), permissions, isSystem: false, updatedAt: now };
-    if (input.id) await group.update(data);
-    else await group.create({ ...data, createdBy: uid, createdAt: now });
-    await writeTeamAuditLog([accountId], { action: 'team.permission_group_saved', actorUid: uid, actorEmail: email || '', details: { id: group.id, permissions } });
-    return { success: true as const };
-  } catch (error: unknown) {
-    return actionFailure(error, 'Could not save the permission group.', 'team');
-  }
-}
-
-export async function deletePermissionGroup(idToken: string, accountId: string, groupId: string, stepUpToken?: string) {
-  try {
-    const { uid, email } = await verifyUserAccountAccess(idToken, accountId, ORG_ADMIN_PERMISSION);
-    assertStepUpMfa(uid, stepUpToken);
-    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(groupId) || Object.hasOwn(BUILT_IN_PERMISSION_GROUPS, groupId)) {
-      return { success: false, error: 'System permission groups cannot be deleted.' };
-    }
-    await adminDb.collection('organizations').doc(accountId).collection('permissionGroups').doc(groupId).delete();
-    await writeTeamAuditLog([accountId], { action: 'team.permission_group_deleted', actorUid: uid, actorEmail: email || '', details: { id: groupId } });
-    return { success: true as const };
-  } catch (error: unknown) {
-    return actionFailure(error, 'Could not delete the permission group.', 'team');
   }
 }

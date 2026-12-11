@@ -1,140 +1,140 @@
 'use server';
 
-import { accountErasureRef } from '@/lib/account-erasure';
 import crypto from 'crypto';
-import { domainToASCII } from 'node:url';
-import { headers } from 'next/headers';
-import { after } from 'next/server';
-import { sendWelcomeEmail } from '@/lib/auth/welcome-email';
-import { z } from 'zod';
-import { verifyTurnstileToken } from '@/lib/turnstile';
-import { normalizeDomain } from '@/lib/domain-validation';
-import { hashMailPasswordAsync } from '@/lib/security/mail-crypto';
-import { validateEmailLocalPart, validateMailPassword } from '@/lib/email/shared';
 import { FieldValue } from 'firebase-admin/firestore';
 import { assertStepUpMfa, verifyUserOrgAccess } from './auth-helper';
 import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { ORG_ADMIN_PERMISSION, escapeEmailFieldKey } from '@/lib/team-permissions';
 import { callStalwartJmap, dispatchStalwartApi } from '@/lib/mail-internal';
-import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { validateDomain } from '@/lib/domain-validation';
 import { TERMS_VERSION, PRIVACY_VERSION } from '@/lib/compliance';
 import {
-  callAwsSesV2Api,
   resolveOrganizationOwnerEmail,
   sendRevletAlertEmail,
 } from '@/lib/revlet-alerts';
 
+const MAX_OWNED_ORGS_PER_USER = 25;
 const STRICT_EMAIL_REGEX = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
 const PHONE_REGEX = /^\+?[0-9\s\-()]{7,20}$/;
 
-type WorkspaceInput = {
-  name: string;
-  domain: string;
-  contactName?: string;
-  contactEmail?: string;
-  contactPhone?: string;
-  currentEmail?: string;
-  address?: string;
-  phone?: string;
-  description?: string;
-  legalAccepted?: boolean;
-  termsVersion?: string;
-  privacyVersion?: string;
-};
-
-type WorkspaceResult = { success: true; data: { id: string; name: string; domain: string; code: string } } |
-  { success: false; error: string };
-
-export async function createOrganizationWorkspace(idToken: string, input: WorkspaceInput): Promise<WorkspaceResult> {
+/**
+ * Unified server action for creating a new organization workspace across
+ * Sign-Up, Account Home, and the Org Switcher. Validates and normalizes
+ * the domain, enforces per-user quotas & domain binding checks, and
+ * populates required contact & membership fields atomically.
+ */
+export async function createOrganizationWorkspace(
+  idToken: string,
+  input: {
+    name: string;
+    domain: string;
+    contactName?: string;
+    contactEmail?: string;
+    contactPhone?: string;
+    currentEmail?: string;
+    address?: string;
+    phone?: string;
+    description?: string;
+    legalAccepted?: boolean;
+    termsVersion?: string;
+    privacyVersion?: string;
+  }
+) {
   if (!idToken) return { success: false, error: 'Authentication required.' };
   try {
     const decoded = await adminAuth.verifyIdToken(idToken, true);
-    const limit = await enforceRateLimit({ key: decoded.uid, bucket: 'createWorkspace', limit: 5, windowSec: 60 });
-    if (!limit.allowed) return { success: false, error: 'Too many attempts. Try again in a minute.' };
-    return await provisionWorkspace(decoded.uid, decoded.email || '', decoded.name || '', input);
-  } catch {
-    return { success: false, error: 'Could not create the workspace. Try again.' };
-  }
-}
+    const uid = decoded.uid;
+    const ownerEmail = (decoded.email || '').toLowerCase().trim();
+    const ownerName = (decoded.name || ownerEmail.split('@')[0] || 'Account Owner').trim();
 
-async function provisionWorkspace(
-  uid: string,
-  email: string,
-  displayName: string,
-  input: WorkspaceInput,
-  signup?: { recoveryEmail: string; mailboxPasswordHash: string },
-): Promise<WorkspaceResult> {
-  const ownerEmail = email.toLowerCase().trim();
-  const ownerName = (displayName || ownerEmail.split('@')[0] || 'Account Owner').trim();
-  // T2: Require explicit terms + age acceptance (contract basis, not consent)
-  if (!input.legalAccepted) {
-    return { success: false, error: 'You must accept the Terms of Service and Privacy Policy to continue.' };
-  }
-
-  const cleanName = (input.name || '').trim().slice(0, 120);
-  if (!cleanName || cleanName.length < 3) {
-    return { success: false, error: 'Organization name must be at least 3 characters.' };
-  }
-
-  const domainCheck = validateDomain(input.domain || '');
-  if (!domainCheck.valid) {
-    return { success: false, error: domainCheck.error || 'A valid root domain (e.g. example.com) is required.' };
-  }
-  const cleanDomain = domainCheck.domain;
-
-  const uniqueSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
-  const prefix = cleanName.replace(/[^a-zA-Z0-9]/g, '').substring(0, 3).toUpperCase() || 'ORG';
-  const orgCode = `${prefix}-${uniqueSuffix}`;
-
-  const contactName = (input.contactName || ownerName).trim().slice(0, 120);
-  const contactEmail = (input.contactEmail || ownerEmail).toLowerCase().trim().slice(0, 254);
-  const currentEmail = (input.currentEmail || '').toLowerCase().trim().slice(0, 254);
-  const contactPhone = (input.contactPhone || '').trim().slice(0, 40);
-
-  if (contactEmail && !STRICT_EMAIL_REGEX.test(contactEmail)) {
-    return { success: false, error: 'Primary contact email must be a valid email address.' };
-  }
-  if (currentEmail && !STRICT_EMAIL_REGEX.test(currentEmail)) {
-    return { success: false, error: 'General contact email must be a valid email address.' };
-  }
-  if (contactPhone && !PHONE_REGEX.test(contactPhone)) {
-    return { success: false, error: 'Contact phone number must be 7–20 digits.' };
-  }
-
-  const accounts = adminDb.collection('organizations');
-  const docRef = accounts.doc();
-  const domainRef = docRef.collection('domains').doc(cleanDomain);
-  const bindingRef = adminDb.collection('mailDomainBindings').doc(cleanDomain);
-  const verificationToken = crypto.randomBytes(32).toString('hex');
-  const now = new Date().toISOString();
-  const outcome = await adminDb.runTransaction(async tx => {
-    const erasure = await tx.get(accountErasureRef(uid));
-    if (erasure.exists) return { error: 'This account is being deleted.' };
-    const existing = await tx.get(accounts.where('ownerId', '==', uid).limit(2));
-    if (existing.size === 1 && existing.docs[0].get('domain') === cleanDomain) {
-      const account = existing.docs[0];
-      if (['suspended', 'pending deletion'].includes(String(account.get('status')).toLowerCase())) {
-        return { error: 'Your existing workspace is unavailable.' };
-      }
-      return { id: account.id, name: account.get('name') as string, code: account.get('code') as string };
+    // T2: Require explicit terms + age acceptance (contract basis, not consent)
+    if (!input.legalAccepted) {
+      return { success: false, error: 'You must accept the Terms of Service and Privacy Policy to continue.' };
     }
-    if (!existing.empty) return { error: 'You already own a RevletMail workspace.' };
-    const binding = await tx.get(bindingRef);
-    if (binding.exists) return { error: 'This domain is already verified by another workspace.' };
-    tx.create(docRef, {
+
+    const cleanName = (input.name || '').trim().slice(0, 120);
+    if (!cleanName || cleanName.length < 3) {
+      return { success: false, error: 'Organization name must be at least 3 characters.' };
+    }
+
+    const domainCheck = validateDomain(input.domain || '');
+    if (!domainCheck.valid) {
+      return { success: false, error: domainCheck.error || 'A valid root domain (e.g. example.com) is required.' };
+    }
+    const cleanDomain = domainCheck.domain;
+
+    // Check existing owned organizations (quota, email verification for additional orgs, duplicate domain)
+    const ownedSnap = await adminDb
+      .collection('organizations')
+      .where('ownerId', '==', uid)
+      .get();
+
+    if (ownedSnap.size >= MAX_OWNED_ORGS_PER_USER) {
+      return {
+        success: false,
+        error: `You have reached the maximum limit of ${MAX_OWNED_ORGS_PER_USER} owned organizations.`,
+      };
+    }
+
+    if (ownedSnap.size >= 1 && decoded.email_verified !== true) {
+      return {
+        success: false,
+        error: 'Please verify your account email address before registering additional organizations.',
+      };
+    }
+
+    const alreadyOwnedSameDomain = ownedSnap.docs.some(
+      (d) => String(d.data()?.domain || '').toLowerCase() === cleanDomain
+    );
+    if (alreadyOwnedSameDomain) {
+      return {
+        success: false,
+        error: `You already have an organization registered for ${cleanDomain}.`,
+      };
+    }
+
+    // Prevent claiming a domain that is already actively bound to another tenant's mail service
+    const mailBindingSnap = await adminDb.collection('mailDomainBindings').doc(cleanDomain).get();
+    if (mailBindingSnap.exists) {
+      const boundOrgId = String(mailBindingSnap.data()?.orgId || '');
+      if (boundOrgId) {
+        return {
+          success: false,
+          error: `The domain ${cleanDomain} is already verified and active under another organization.`,
+        };
+      }
+    }
+
+    const uniqueSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const prefix = cleanName.replace(/[^a-zA-Z0-9]/g, '').substring(0, 3).toUpperCase() || 'ORG';
+    const orgCode = `${prefix}-${uniqueSuffix}`;
+
+    const contactName = (input.contactName || ownerName).trim().slice(0, 120);
+    const contactEmail = (input.contactEmail || ownerEmail).toLowerCase().trim().slice(0, 254);
+    const currentEmail = (input.currentEmail || '').toLowerCase().trim().slice(0, 254);
+    const contactPhone = (input.contactPhone || '').trim().slice(0, 40);
+
+    if (contactEmail && !STRICT_EMAIL_REGEX.test(contactEmail)) {
+      return { success: false, error: 'Primary contact email must be a valid email address.' };
+    }
+    if (currentEmail && !STRICT_EMAIL_REGEX.test(currentEmail)) {
+      return { success: false, error: 'General contact email must be a valid email address.' };
+    }
+    if (contactPhone && !PHONE_REGEX.test(contactPhone)) {
+      return { success: false, error: 'Contact phone number must be 7–20 digits.' };
+    }
+
+    const docRef = adminDb.collection('organizations').doc();
+    const batch = adminDb.batch();
+    batch.set(docRef, {
       ownerId: uid,
       ownerName,
       ownerEmail: ownerEmail || null,
-      ...(signup && { recoveryEmail: signup.recoveryEmail }),
       memberIds: [uid],
       memberEmails: ownerEmail ? [ownerEmail] : [],
       name: cleanName,
       domain: cleanDomain,
-      primaryDomain: cleanDomain,
-      primaryDomainId: cleanDomain,
-      revenueCatAppUserId: docRef.id,
       code: orgCode,
       contactName,
       contactEmail,
@@ -153,45 +153,24 @@ async function provisionWorkspace(
       updatedAt: FieldValue.serverTimestamp(),
     });
     // Atomically write authoritative UID-keyed owner membership subdoc
-    tx.create(docRef.collection('members').doc(uid), {
+    batch.set(docRef.collection('members').doc(uid), {
       uid,
       email: ownerEmail || null,
       role: 'owner',
       permissions: ['*'],
-      roleGroupIds: ['SUPER_ADMIN'],
-      domainScope: { mode: 'all', domainIds: [], domains: [] },
       status: 'Active',
       joinedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
-    tx.create(domainRef, {
-      id: cleanDomain, domain: cleanDomain, role: 'primary', status: 'pending_verification',
-      verificationToken, ownershipVerifiedAt: null,
-      dnsStatus: { ownershipTxt: false, mx: false, spf: false, dkim: false, dmarc: false, lastCheckedAt: null },
-      dkimMode: 'byodkim', dkimSelector: '', dkimPublicKey: '', dkimTokens: [],
-      sesIdentityCreated: false, stalwartDomainId: null, catchAllUserId: null, catchAllEmail: null,
-      createdAt: now, updatedAt: now,
-    });
-    if (signup) {
-      const [firstName, ...lastNames] = ownerName.split(/\s+/);
-      tx.create(docRef.collection('mailUsers').doc(uid), {
-        firstName, lastName: lastNames.join(' '), displayName: ownerName,
-        status: 'active', role: 'ORG_ADMIN', orgUnitPath: '/',
-        primaryEmail: ownerEmail, primaryDomain: cleanDomain, aliases: [], aliasDomains: [],
-        passwordHash: signup.mailboxPasswordHash, stalwartProvisioned: false,
-        createdAt: now, updatedAt: now, deletedAt: null, recoverableUntil: null,
-      });
-    }
+    await batch.commit();
+
+    // T2: Persist terms acceptance on the user doc (server-only field, clients cannot write it)
     const userRef = adminDb.collection('users').doc(uid);
-    tx.set(userRef,
+    await userRef.set(
       {
-        ...(signup && {
-          email: ownerEmail, displayName: ownerName, recoveryEmail: signup.recoveryEmail,
-          createdAt: FieldValue.serverTimestamp(),
-        }),
         legal: {
-          termsVersion: TERMS_VERSION,
-          privacyVersion: PRIVACY_VERSION,
+          termsVersion: input.termsVersion || TERMS_VERSION,
+          privacyVersion: input.privacyVersion || PRIVACY_VERSION,
           acceptedAt: FieldValue.serverTimestamp(),
           minAgeConfirmed: true,
         },
@@ -199,128 +178,18 @@ async function provisionWorkspace(
       },
       { merge: true }
     );
-    return { id: docRef.id, name: cleanName, code: orgCode };
-  });
-  if ("error" in outcome || !outcome.id) return { success: false, error: outcome.error || "Could not create the workspace." };
 
-  return {
-    success: true,
-    data: {
-      id: outcome.id,
-      name: outcome.name,
-      domain: cleanDomain,
-      code: outcome.code,
-    },
-  };
-}
-
-const consumerDomains = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'yahoo.com', 'ymail.com', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com']);
-
-function workspaceSignupDomain(input: string) {
-  const result = validateDomain(domainToASCII(normalizeDomain(input)));
-  if (!result.valid) return { error: result.error || 'Enter a valid domain name.' };
-  if ([...consumerDomains].some(domain => result.domain === domain || result.domain.endsWith(`.${domain}`))) {
-    return { error: 'Enter a domain your business owns.' };
-  }
-  return { domain: result.domain };
-}
-
-async function signupIp() {
-  const request = await headers();
-  return (request.get('cf-connecting-ip') || request.get('x-forwarded-for') || '')
-    .split(',')[0].trim() || 'unknown';
-}
-
-export async function checkWorkspaceSignupDomain(input: string): Promise<{ domain?: string; error?: string }> {
-  if (typeof input !== 'string' || input.length > 253) return { error: 'Enter a valid domain name.' };
-  const candidate = workspaceSignupDomain(input);
-  if (!candidate.domain) return candidate;
-  try {
-    const limit = await enforceRateLimit({ key: await signupIp(), bucket: 'signupDomain', limit: 30, windowSec: 60 });
-    if (!limit.allowed) return { error: 'Too many domain checks. Try again in a minute.' };
-    const binding = await adminDb.collection('mailDomainBindings').doc(candidate.domain).get();
-    return binding.exists ? { error: 'This domain is already verified by another workspace.' } : candidate;
-  } catch {
-    return { error: 'Could not check the domain. Try again.' };
-  }
-}
-
-export async function completeWorkspaceSignup(input: unknown): Promise<
-  { success: true; data: { email: string; workspaceId: string } } | { success: false; error: string }
-> {
-  const parsed = z.object({
-    workspaceName: z.string().trim().min(3).max(120),
-    adminName: z.string().trim().min(1).max(120),
-    recoveryEmail: z.string().trim().email().max(254),
-    domain: z.string().min(1).max(253),
-    localPart: z.string().min(1).max(64),
-    password: z.string().min(12).max(128),
-    legalAccepted: z.literal(true),
-    turnstileToken: z.string().min(1).max(2048),
-  }).safeParse(input);
-  if (!parsed.success) return { success: false, error: 'Check your account information and try again.' };
-  const data = parsed.data;
-  const { domain, error } = workspaceSignupDomain(data.domain);
-  if (!domain) return { success: false, error: error || "Enter a valid domain." };
-  const local = validateEmailLocalPart(data.localPart, 'Admin username');
-  if (!local.valid) return { success: false, error: local.error || "Enter a valid admin username." };
-  const email = `${local.prefix}@${domain}`;
-  const recoveryEmail = data.recoveryEmail.toLowerCase();
-  if (recoveryEmail.endsWith(`@${domain}`)) {
-    return { success: false, error: 'Use a recovery email that already receives mail on a different domain.' };
-  }
-  const passwordError = validateMailPassword(data.password);
-  if (passwordError) return { success: false, error: passwordError };
-
-  const notifyWorkspaceOwner = (accountId: string) => {
-    after(async () => {
-      try {
-        const result = await sendWelcomeEmail({
-          uid: accountId,
-          to: recoveryEmail,
-          baseUrl: 'https://app.revlet.me',
-        });
-        if (result === 'failed') console.error('[workspace signup] Welcome email was not accepted.');
-      } catch (error) {
-        console.error('[workspace signup] Welcome email failed:', error instanceof Error ? error.name : 'Unknown error');
-      }
-    });
-  };
-  let uid: string | undefined;
-  try {
-    const ip = await signupIp();
-    const limit = await enforceRateLimit({ key: ip, bucket: 'workspaceSignup', limit: 5, windowSec: 60 });
-    if (!limit.allowed) return { success: false, error: 'Too many attempts. Try again in a minute.' };
-    const challenge = await verifyTurnstileToken({ token: data.turnstileToken, expectedAction: 'signup', clientIp: ip });
-    if (!challenge.ok) return { success: false, error: challenge.error || "Complete the security check again." };
-    if ((await adminDb.collection('mailDomainBindings').doc(domain).get()).exists) {
-      return { success: false, error: 'This domain is already verified by another workspace.' };
-    }
-    const mailboxPasswordHash = await hashMailPasswordAsync(data.password);
-    const account = await adminAuth.createUser({ email, password: data.password, displayName: data.adminName });
-    uid = account.uid;
-    const workspace = await provisionWorkspace(uid, email, data.adminName, {
-      name: data.workspaceName, domain, currentEmail: recoveryEmail, contactEmail: recoveryEmail, legalAccepted: true,
-    }, { recoveryEmail, mailboxPasswordHash });
-    if (!workspace.success) {
-      await adminAuth.deleteUser(uid);
-      return workspace;
-    }
-    notifyWorkspaceOwner(account.uid);
-    return { success: true, data: { email, workspaceId: workspace.data.id } };
-  } catch (error: unknown) {
-    const code = (error as { code?: string } | null)?.code;
-    if (uid) {
-      const owner = await adminDb.collection('organizations').where('ownerId', '==', uid).limit(1).get().catch(() => null);
-      if (owner?.empty) await adminAuth.deleteUser(uid).catch(() => {});
-      if (owner && !owner.empty) {
-        notifyWorkspaceOwner(uid);
-        return { success: true, data: { email, workspaceId: owner.docs[0].id } };
-      }
-    }
-    return { success: false, error: code === 'auth/email-already-exists'
-      ? 'This admin email is already registered. Sign in or choose another address.'
-      : 'Could not create the workspace. Try again.' };
+    return {
+      success: true,
+      data: {
+        id: docRef.id,
+        name: cleanName,
+        domain: cleanDomain,
+        code: orgCode,
+      },
+    };
+  } catch (error: any) {
+    return { success: false, error: error?.message || 'Failed to create organization.' };
   }
 }
 
@@ -593,12 +462,9 @@ export async function deleteOrganization(
       mailTransportSnap,
       mailQuarantineSnap,
       mailQuotaSubsSnap,
-      mailDomainUsageSnap,
       mailScheduledSnap,
       mailAuditLogsSnap,
       billingEventsSnap,
-      domainsSnap,
-      permissionGroupsSnap,
       dnsSnapshotsSnap,
       dnsAuditLogsSnap,
       teamAuditLogsSnap,
@@ -620,12 +486,9 @@ export async function deleteOrganization(
       orgRef.collection('mailTransportRules').get(),
       orgRef.collection('mailQuarantine').get(),
       orgRef.collection('mailQuotaSubmissions').get(),
-      orgRef.collection('mailDomainUsage').get(),
       orgRef.collection('mailScheduledMessages').get(),
       orgRef.collection('mailAuditLogs').get(),
       orgRef.collection('billingProcessedEvents').get(),
-      orgRef.collection('domains').get(),
-      orgRef.collection('permissionGroups').get(),
       orgRef.collection('dns_snapshots').get(),
       orgRef.collection('dnsAuditLogs').get(),
       orgRef.collection('teamAuditLogs').get(),
@@ -650,12 +513,7 @@ export async function deleteOrganization(
       }
     }
 
-    const additionalBindings = await Promise.all(domainsSnap.docs
-      .filter(record => record.id !== domain)
-      .map(record => adminDb.collection('mailDomainBindings').doc(record.id).get()));
-    const ownedBindings = additionalBindings.filter(binding => binding.get('orgId') === orgId);
-    const ownedDomains = [...new Set([...(ownsMailBinding && domain ? [domain] : []), ...ownedBindings.map(binding => binding.id)])];
-    for (const domain of ownedDomains) {
+    if (ownsMailBinding && domain) {
       const mailboxEmails = Array.from(
         new Set([
           ...mailUsersSnap.docs.map((uDoc) => String(uDoc.data().primaryEmail || '').toLowerCase().trim()),
@@ -697,11 +555,6 @@ export async function deleteOrganization(
             throw new Error('Mail server failed to remove the organization domain principal.');
           }
         }
-        const ownedBinding = ownedBindings.find(binding => binding.id === domain);
-        if (ownedBinding?.get('sesIdentityCreated') === true) {
-          const response = await callAwsSesV2Api('DELETE', `/v2/email/identities/${encodeURIComponent(domain)}`);
-          if (!response.ok && response.status !== 404) throw new Error('Could not remove the workspace sending identity.');
-        }
       } catch (stalwartErr: any) {
         // Revert status so the organization remains visible in Account Home for retry
         await orgRef
@@ -719,13 +572,39 @@ export async function deleteOrganization(
       }
     }
 
-    // Release domain bindings only after provider cleanup succeeds.
-    for (const domain of ownedDomains) {
-      const binding = adminDb.collection('mailDomainBindings').doc(domain);
-      await adminDb.runTransaction(async tx => {
-        if ((await tx.get(binding)).get('orgId') === orgId) tx.delete(binding);
+    // Release verified domain and DNS zone bindings if owned by this org
+    if (domain && ownsMailBinding) {
+      const mailBindingRef = adminDb.collection('mailDomainBindings').doc(domain);
+      await adminDb.runTransaction(async (tx) => {
+        const snap = await tx.get(mailBindingRef);
+        if (snap.exists && snap.data()?.orgId === orgId) {
+          tx.delete(mailBindingRef);
+        }
       });
     }
+    if (orgData.cloudflareZoneId) {
+      const zoneId = String(orgData.cloudflareZoneId);
+      // For Revlet-managed Cloudflare zones, delete the zone from Cloudflare so the owner
+      // is not locked out of re-registering the domain later.
+      const isManagedDns = orgData.dnsMode === 'managed' || (!orgData.dnsMode && Boolean(orgData.dnsRequested));
+      if (isManagedDns && process.env.CLOUDFLARE_DNS_TOKEN) {
+        await fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}`, {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${process.env.CLOUDFLARE_DNS_TOKEN.trim()}`,
+            'Content-Type': 'application/json',
+          },
+        }).catch(() => null);
+      }
+      const zoneBindingRef = adminDb.collection('system_zone_bindings').doc(zoneId);
+      await adminDb.runTransaction(async (tx) => {
+        const snap = await tx.get(zoneBindingRef);
+        if (snap.exists && snap.data()?.orgId === orgId) {
+          tx.delete(zoneBindingRef);
+        }
+      });
+    }
+
     // Clean up any top-level mailSnoozes linked to this org's mailboxes
     const orgSnoozesSnap = await adminDb
       .collection('mailSnoozes')
@@ -787,13 +666,10 @@ export async function deleteOrganization(
       ...mailDlpSnap.docs.map((d) => d.ref),
       ...mailTransportSnap.docs.map((d) => d.ref),
       ...mailQuarantineSnap.docs.map((d) => d.ref),
-      ...mailDomainUsageSnap.docs.map((d) => d.ref),
       ...mailQuotaSubsSnap.docs.map((d) => d.ref),
       ...mailScheduledSnap.docs.map((d) => d.ref),
       ...mailAuditLogsSnap.docs.map((d) => d.ref),
       ...billingEventsSnap.docs.map((d) => d.ref),
-      ...domainsSnap.docs.map((d) => d.ref),
-      ...permissionGroupsSnap.docs.map((d) => d.ref),
       ...dnsSnapshotsSnap.docs.map((d) => d.ref),
       ...dnsAuditLogsSnap.docs.map((d) => d.ref),
       ...teamAuditLogsSnap.docs.map((d) => d.ref),

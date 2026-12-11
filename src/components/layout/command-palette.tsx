@@ -2,81 +2,38 @@
 
 import * as React from "react"
 import { useRouter } from "next/navigation"
-import { LifeBuoy } from "lucide-react"
-import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
-import { adminNavigation } from "@/components/layout/admin-navigation"
-import { listAccountDomains, listMailGroups, listMailUsers } from "@/app/actions/email-service"
-import { getGovernanceOverview } from "@/app/actions/email-governance"
-import { listTeamManagementData } from "@/app/actions/team"
-import { useUser } from "@/firebase"
+import {
+  Building2,
+  Check,
+  ExternalLink,
+  Globe,
+  LayoutDashboard,
+  LifeBuoy,
+  Mail,
+  Settings,
+  ShieldAlert,
+  UserPlus,
+  Users,
+} from "lucide-react"
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+  CommandShortcut,
+} from "@/components/ui/command"
 import { useActiveOrg } from "@/hooks/use-active-org"
-
-type SearchEntry = { id: string; title: string; detail: string; href: string; aliases?: string[] }
-
-function searchPath(path: string, search: string) {
-  return `${path}?q=${encodeURIComponent(search)}`
-}
+import { buildOrgRoute } from "@/lib/org-routes"
+import { useToast } from "@/hooks/use-toast"
 
 export function CommandPalette() {
   const [open, setOpen] = React.useState(false)
   const router = useRouter()
-  const { user } = useUser()
-  const { activeOrgId } = useActiveOrg()
-  const [query, setQuery] = React.useState("")
-  const [search, setSearch] = React.useState<{ accountId: string; entries: SearchEntry[] }>()
-  const [isLoadingSearch, setIsLoadingSearch] = React.useState(false)
-
-  const queryReady = query.trim().length >= 2
-  React.useEffect(() => {
-    if (!open || !user || !activeOrgId || !queryReady || search?.accountId === activeOrgId) return
-    let current = true
-    setIsLoadingSearch(true)
-    void user.getIdToken().then(async token => {
-      const [users, groups, domains, governance, team] = await Promise.allSettled([
-        listMailUsers(token, activeOrgId), listMailGroups(token, activeOrgId), listAccountDomains(token, activeOrgId),
-        getGovernanceOverview(token, activeOrgId), listTeamManagementData(token),
-      ])
-      if (!current) return
-      const entries: SearchEntry[] = []
-      if (users.status === "fulfilled" && "data" in users.value) {
-        for (const row of users.value.data ?? []) {
-          const path = row.status === "deleted" ? "/deleted" : row.status === "active" ? "/accounts" : "/suspended"
-          entries.push({ id: `user-${row.id}`, title: row.displayName || row.primaryEmail, detail: row.primaryEmail,
-            aliases: row.aliases, href: searchPath(path, row.primaryEmail) })
-        }
-      }
-      if (groups.status === "fulfilled" && "data" in groups.value) {
-        for (const row of groups.value.data ?? []) entries.push({
-          id: `group-${row.id}`, title: row.name, detail: row.groupEmail, aliases: row.aliases, href: searchPath("/groups", row.groupEmail),
-        })
-      }
-      if (domains.status === "fulfilled" && domains.value.success) {
-        for (const row of domains.value.data) entries.push({ id: `domain-${row.domain}`, title: row.domain, detail: "Domain", href: "/domains" })
-      }
-      if (governance.status === "fulfilled" && "data" in governance.value && governance.value.data) {
-        for (const row of governance.value.data.sharedMailboxes) entries.push({
-          id: `shared-${row.id}`, title: row.displayName, detail: row.email, aliases: row.aliases, href: searchPath("/shared-inboxes", row.email),
-        })
-      }
-      if (team.status === "fulfilled" && team.value.data) {
-        for (const row of team.value.data.members) {
-          if (!(row.organizationIds ?? [row.organizationId]).includes(activeOrgId)) continue
-          entries.push({ id: `admin-${row.id}`, title: row.email, detail: "Admin", href: searchPath("/invite", row.email) })
-        }
-      }
-      setSearch({ accountId: activeOrgId, entries })
-    }).catch(() => {}).finally(() => { if (current) setIsLoadingSearch(false) })
-    return () => { current = false }
-  }, [open, queryReady, user, activeOrgId, search?.accountId])
-
-  const onOpenChange = React.useCallback((value: boolean) => {
-    setOpen(value)
-    if (!value) {
-      setQuery("")
-      setSearch(undefined)
-      setIsLoadingSearch(false)
-    }
-  }, [])
+  const { orgs, activeOrgId, setActiveOrgId } = useActiveOrg()
+  const { toast } = useToast()
 
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -91,7 +48,7 @@ export function CommandPalette() {
           )
         if (hasOtherOpenDialog) return
         e.preventDefault()
-        onOpenChange(!open)
+        setOpen((prev) => !prev)
       }
     }
     const onOpenEvent = () => setOpen(true)
@@ -102,39 +59,122 @@ export function CommandPalette() {
       window.removeEventListener("keydown", onKeyDown)
       window.removeEventListener("revlet:open-command-palette", onOpenEvent)
     }
-  }, [open, onOpenChange])
+  }, [open])
 
   const navigate = (href: string) => {
-    onOpenChange(false)
+    setOpen(false)
     router.push(href)
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange}>
-      <CommandInput value={query} onValueChange={setQuery} placeholder="Search mail, domains, admins, and settings…" />
+    <CommandDialog open={open} onOpenChange={setOpen}>
+      <CommandInput placeholder="Type a command, page, or organization (⌘K)..." />
       <CommandList className="max-h-[360px]">
-        <CommandEmpty>{isLoadingSearch ? "Searching workspace…" : "No matching results."}</CommandEmpty>
-        {search?.accountId === activeOrgId && query.trim().length >= 2 && (
-          <CommandGroup heading="Workspace results">
-            {search.entries.map(entry => (
-              <CommandItem key={entry.id} value={`${entry.title} ${entry.detail}`} keywords={entry.aliases} onSelect={() => navigate(entry.href)}>
-                <span className="truncate font-medium">{entry.title}</span>
-                {entry.detail !== entry.title && <span className="ml-2 truncate text-xs text-muted-foreground">{entry.detail}</span>}
-              </CommandItem>
-            ))}
-          </CommandGroup>
-        )}
-        <CommandGroup heading="Admin Center">
-          {adminNavigation.map(({ href, title, icon: Icon }) => (
-            <CommandItem key={href} value={title} onSelect={() => navigate(href)}>
-              <Icon className="mr-2 size-4" aria-hidden="true" />
-              {title}
-            </CommandItem>
-          ))}
-          <CommandItem value="Support" onSelect={() => navigate("/support")}>
-            <LifeBuoy className="mr-2 size-4" aria-hidden="true" /> Support
+        <CommandEmpty>No matching commands, pages, or organizations found.</CommandEmpty>
+
+        <CommandGroup heading="Navigation">
+          <CommandItem onSelect={() => navigate(buildOrgRoute("overview"))}>
+            <LayoutDashboard className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Workspace Overview</span>
+            <CommandShortcut>Home</CommandShortcut>
+          </CommandItem>
+          <CommandItem onSelect={() => navigate(buildOrgRoute("dns"))}>
+            <Globe className="mr-2 h-4 w-4 text-emerald-600 dark:text-emerald-400 group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>DNS Management</span>
+          </CommandItem>
+          <CommandItem onSelect={() => navigate(buildOrgRoute("email", "users"))}>
+            <Mail className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Email Service</span>
+          </CommandItem>
+          <CommandItem onSelect={() => navigate(buildOrgRoute("team"))}>
+            <Users className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Team Management</span>
+          </CommandItem>
+          <CommandItem onSelect={() => navigate(buildOrgRoute("settings"))}>
+            <Settings className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Account Settings</span>
           </CommandItem>
         </CommandGroup>
+
+        <CommandSeparator />
+
+        <CommandGroup heading="Email Directory">
+          <CommandItem onSelect={() => navigate(buildOrgRoute("email", "users"))}>
+            <Mail className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Email: Users Directory</span>
+          </CommandItem>
+          <CommandItem onSelect={() => navigate(buildOrgRoute("email", "groups"))}>
+            <Users className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Email: Groups</span>
+          </CommandItem>
+          <CommandItem onSelect={() => navigate(buildOrgRoute("email", "suspended"))}>
+            <ShieldAlert className="mr-2 h-4 w-4 text-amber-600 dark:text-amber-400 group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Email: Suspended Accounts</span>
+          </CommandItem>
+          <CommandItem onSelect={() => navigate(buildOrgRoute("email", "settings"))}>
+            <Settings className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Email: Settings &amp; DNS</span>
+          </CommandItem>
+        </CommandGroup>
+
+        <CommandSeparator />
+
+        <CommandGroup heading="Quick Actions">
+          <CommandItem onSelect={() => navigate("/management/team")}>
+            <UserPlus className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Invite Team Member</span>
+          </CommandItem>
+          <CommandItem onSelect={() => navigate("/support")}>
+            <LifeBuoy className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Help &amp; Support</span>
+          </CommandItem>
+          <CommandItem
+            onSelect={() => {
+              setOpen(false)
+              window.open("https://mail.revlet.me", "_blank", "noopener,noreferrer")
+            }}
+          >
+            <ExternalLink className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Open RevletMail Webmail</span>
+            <CommandShortcut>↗</CommandShortcut>
+          </CommandItem>
+        </CommandGroup>
+
+        {orgs.length > 0 && (
+          <>
+            <CommandSeparator />
+            <CommandGroup heading="Switch Organization">
+              {orgs.map((org) => {
+                const isActive = org.id === activeOrgId
+                return (
+                  <CommandItem
+                    key={org.id}
+                    value={`${org.name} ${org.domain}`}
+                    onSelect={() => {
+                      setActiveOrgId(org.id)
+                      setOpen(false)
+                      toast({
+                        title: "Organization switched",
+                        description: `Active workspace is now ${org.name || org.domain}.`,
+                      })
+                    }}
+                  >
+                    <Building2 className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                    <span className="truncate font-medium">{org.name}</span>
+                    {org.domain && (
+                      <span className="ml-2 text-xs text-muted-foreground group-hover:text-primary-foreground/85 group-data-[selected='true']:text-primary-foreground/85 truncate transition-colors">
+                        {org.domain}
+                      </span>
+                    )}
+                    {isActive && (
+                      <Check className="ml-auto h-4 w-4 text-primary group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                    )}
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+          </>
+        )}
       </CommandList>
     </CommandDialog>
   )

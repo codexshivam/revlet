@@ -1,5 +1,3 @@
-import { isMailRouteAvailable, sharedInboxAccess } from '@/lib/email/shared-inbox-access';
-import { activeAccountDomains, emailDomain, isMailAccountActive } from '@/lib/email/account-domains';
 import { log } from '@/lib/observability/logger';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { z } from 'zod';
@@ -95,10 +93,8 @@ async function resolveOrgAndVerifyUser(orgIdInput: string, emailInput: string) {
   let orgDoc: FirebaseFirestore.DocumentSnapshot | null = null;
 
   if (orgIdInput) {
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(orgIdInput)) return { error: 'Invalid organization', status: 400 as const };
     const snap = await adminDb.collection('organizations').doc(orgIdInput).get();
-    if (!snap.exists) return { error: 'Organization not found', status: 404 as const };
-    orgDoc = snap;
+    if (snap.exists) orgDoc = snap;
   }
   if (!orgDoc && domain) {
     const bindingSnap = await adminDb.collection('mailDomainBindings').doc(domain).get();
@@ -126,7 +122,7 @@ async function resolveOrgAndVerifyUser(orgIdInput: string, emailInput: string) {
     return { error: 'Organization not found', status: 404 as const };
   }
 
-  if (!isMailAccountActive(orgDoc.data() || {})) {
+  if (orgDoc.get('mailServiceActive') !== true || String(orgDoc.get('status')).toLowerCase() === 'suspended') {
     return { error: 'Organization mail service is unavailable', status: 403 as const };
   }
 
@@ -164,28 +160,13 @@ async function resolveOrgAndVerifyUser(orgIdInput: string, emailInput: string) {
     return { error: 'Mailbox user is suspended or deleted', status: 403 as const };
   }
 
-  const primaryEmail = typeof userData.primaryEmail === 'string' ? userData.primaryEmail.trim().toLowerCase() : '';
-  const domains = await activeAccountDomains(orgDoc);
-  const activeAddresses = (values: unknown[]) => values.flatMap(value =>
-    typeof value === 'string' && domains.has(emailDomain(value)) ? [value.trim().toLowerCase()] : []);
-  if (!activeAddresses([primaryEmail]).length) {
-    return { error: 'Mailbox domain is inactive', status: 403 as const };
-  }
-  const ownedEmails = activeAddresses([primaryEmail, ...(Array.isArray(userData.aliases) ? userData.aliases : [])]);
-  return { orgDoc, email: primaryEmail, mailboxId: userDoc.id, userDoc, ownedEmails, activeAddresses };
+  const ownedEmails = [userData.primaryEmail, ...(Array.isArray(userData.aliases) ? userData.aliases : [])]
+    .filter((value): value is string => typeof value === 'string').map(value => value.toLowerCase());
+  return { orgDoc, email, mailboxId: userDoc.id, ownedEmails };
 }
 
 function getEmailDocId(email: string): string {
   return encodeURIComponent(email.toLowerCase().trim());
-}
-
-async function readMailboxSettings(resolved: Exclude<Awaited<ReturnType<typeof resolveOrgAndVerifyUser>>, { error: string }>) {
-  const col = resolved.orgDoc.ref.collection('mailUserSettings');
-  const current = await col.doc(resolved.mailboxId).get();
-  if (current.exists) return { current, data: current.data() || {} };
-  const legacy = await col.doc(getEmailDocId(resolved.email)).get();
-  const data = legacy.data();
-  return { current, data: data && (!data.mailboxId || data.mailboxId === resolved.mailboxId) ? data : {} };
 }
 
 export async function GET(req: NextRequest) {
@@ -201,7 +182,21 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: false, error: resolved.error }, { status: resolved.status });
     }
 
-    const { data } = await readMailboxSettings(resolved);
+    const col = resolved.orgDoc.ref.collection('mailUserSettings');
+    const byIdSnap = await col.doc(resolved.mailboxId).get();
+    // Only fall back to legacy email-keyed settings if tagged with this mailboxId or untagged legacy
+    let data: Record<string, any> = {};
+    if (byIdSnap.exists) {
+      data = byIdSnap.data() || {};
+    } else {
+      const legacySnap = await col.doc(getEmailDocId(resolved.email)).get();
+      if (legacySnap.exists) {
+        const legacyData = legacySnap.data() || {};
+        if (!legacyData.mailboxId || legacyData.mailboxId === resolved.mailboxId) {
+          data = legacyData;
+        }
+      }
+    }
 
     const storedRules = data.sieveRules ?? data.rules;
     const parsedRules = rules.safeParse(storedRules);
@@ -300,8 +295,11 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ ok: false, error: resolved.error }, { status: resolved.status });
     }
 
-    const { current: existingSnap, data: existing } = await readMailboxSettings(resolved);
-    const docRef = existingSnap.ref;
+    const docRef = resolved.orgDoc.ref
+      .collection('mailUserSettings')
+      .doc(resolved.mailboxId);
+    const existingSnap = await docRef.get();
+    const existing = existingSnap.exists ? existingSnap.data() || {} : {};
 
     const updatePayload: FirebaseFirestore.DocumentData = {
       mailboxId: resolved.mailboxId,
@@ -406,37 +404,22 @@ export async function PUT(req: NextRequest) {
     }
     const batch = adminDb.batch();
     if (body.identityOverrides && typeof body.identityOverrides === 'object') {
-      const senders = new Set(resolved.ownedEmails);
-      const delegated = new Map<string, Array<string>>();
-      const shared = await resolved.orgDoc.ref.collection('mailSharedMailboxes').get();
-      for (const doc of shared.docs) {
-        const mailbox = doc.data();
-        const accessLevel = sharedInboxAccess(mailbox.delegates, resolved.email);
-        if (!isMailRouteAvailable(mailbox.routingStatus) || !accessLevel) continue;
-        if (!resolved.activeAddresses([mailbox.email]).length) continue;
-        const addresses = new Set(resolved.activeAddresses([mailbox.email, ...(Array.isArray(mailbox.aliases) ? mailbox.aliases : [])]));
-        for (const address of addresses) {
-          const grants = delegated.get(address) || [];
-          grants.push(accessLevel);
-          delegated.set(address, grants);
-        }
-      }
-      for (const [address, [level, ...conflicts]] of delegated) {
-        if (!conflicts.length && (level === 'FULL_ACCESS' || level === 'SEND_AS')) senders.add(address);
-      }
       updatePayload.identityOverrides = Object.fromEntries(Object.entries(body.identityOverrides)
-        .filter(([email]) => senders.has(email.toLowerCase())));
+        .filter(([email]) => resolved.ownedEmails.includes(email.toLowerCase())));
 
-      const edited = typeof body.editedIdentity === 'string' ? body.editedIdentity : null;
-      if (edited && !senders.has(edited)) {
-        return NextResponse.json({ ok: false, error: 'Sending identity no longer available.' }, { status: 409 });
-      }
-      const primaryOverride = updatePayload.identityOverrides[resolved.email];
-      if (edited === resolved.email && typeof primaryOverride?.name === 'string' && primaryOverride.name.trim()) {
-        batch.update(resolved.userDoc.ref, {
-          displayName: primaryOverride.name.trim(),
-          updatedAt: new Date().toISOString(),
-        }, { lastUpdateTime: resolved.userDoc.updateTime! });
+      const primaryOverride = (body.identityOverrides as Record<string, any>)[resolved.email];
+      if (primaryOverride && typeof primaryOverride.name === 'string' && primaryOverride.name.trim()) {
+        const mailUsersSnap = await resolved.orgDoc.ref
+          .collection('mailUsers')
+          .where('primaryEmail', '==', resolved.email)
+          .limit(1)
+          .get();
+        if (!mailUsersSnap.empty) {
+          batch.update(mailUsersSnap.docs[0].ref, {
+            displayName: primaryOverride.name.trim(),
+            updatedAt: new Date().toISOString(),
+          });
+        }
       }
     }
 
@@ -444,7 +427,7 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Settings changed. Reload and retry.' }, { status: 409 });
     updatePayload.version = (existing.version ?? 0) + 1;
     if (existingSnap.exists) batch.update(docRef, updatePayload, { lastUpdateTime: existingSnap.updateTime! });
-    else batch.create(docRef, { ...existing, ...updatePayload });
+    else batch.create(docRef, updatePayload);
     const leaseRef = resolved.orgDoc.ref.collection('mailSettingsWriters').doc(resolved.mailboxId);
     const lease = await leaseRef.get();
     if (body.writer || (lease.exists && lease.get('expiresAt').toMillis() > Date.now())) {

@@ -23,6 +23,21 @@ export interface Organization {
   memberEmails?: string[]
   memberPermissions?: Record<string, string[]>
   status?: string
+  dnsRequested?: boolean
+  dnsMode?: 'byot' | 'managed'
+  cloudflareZoneId?: string
+  cloudflareZoneName?: string
+  cloudflareTokenMasked?: string
+  cloudflareTokenAudit?: {
+    masked?: string
+    zoneId?: string
+    verifiedAt?: string
+    expiresOn?: string | null
+    connectedBy?: string
+  }
+  cloudflareTokenVerifiedAt?: string
+  cloudflareTokenExpiresOn?: string | null
+  cloudflareTokenScopedZone?: string
   emailServiceActive?: boolean
   mailServiceActive?: boolean
   mailMonthlyLimit?: number
@@ -80,15 +95,7 @@ function clearStoredOrgSelection(uid?: string | null) {
 }
 
 // Each branch must satisfy the organization read rule on its own.
-// Unverified workspace owners (e.g. fresh custom-domain signups before DNS verification)
-// only satisfy isResourceOwner(), whereas the memberIds branch requires email_verified == true.
-function organizationsForUser(db: Firestore, uid: string, emailVerified: boolean) {
-  if (!emailVerified) {
-    return query(
-      collection(db, "organizations"),
-      where("ownerId", "==", uid)
-    )
-  }
+function organizationsForUser(db: Firestore, uid: string) {
   return query(
     collection(db, "organizations"),
     or(where("ownerId", "==", uid), where("memberIds", "array-contains", uid))
@@ -105,7 +112,6 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setLoading] = useState(true)
   const [orgsError, setOrgsError] = useState<string | null>(null)
   const currentUid = userLoading ? undefined : user?.uid
-  const emailVerified = Boolean(user?.emailVerified)
   const uidRef = useRef(currentUid)
   const prevUidRef = useRef<string | undefined>(undefined)
   const activeOrgIdRef = useRef(activeOrgId)
@@ -151,7 +157,7 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
     setOrgs([])
     setActiveOrgId("")
     setResolvedUid(uid)
-    setOrgsError("We couldn’t load your workspace. Please try again.")
+    setOrgsError("We couldn’t load your organizations. Please try again.")
     setLoading(false)
   }, [])
 
@@ -159,12 +165,12 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
     if (!currentUid) return
     try {
       setLoading(true)
-      const snap = await getDocs(organizationsForUser(db, currentUid, emailVerified))
+      const snap = await getDocs(organizationsForUser(db, currentUid))
       applyOrganizations(currentUid, snap)
     } catch (error) {
       handleOrgLoadError(currentUid, error)
     }
-  }, [applyOrganizations, currentUid, db, emailVerified, handleOrgLoadError])
+  }, [applyOrganizations, currentUid, db, handleOrgLoadError])
 
   useEffect(() => {
     if (userLoading) return
@@ -185,14 +191,14 @@ export function OrgProvider({ children }: { children: React.ReactNode }) {
 
     setLoading(true)
     const unsubscribe = onSnapshot(
-      organizationsForUser(db, currentUid, emailVerified),
+      organizationsForUser(db, currentUid),
       (snap) => applyOrganizations(currentUid, snap),
       (error) => handleOrgLoadError(currentUid, error)
     )
     return () => {
       unsubscribe()
     }
-  }, [applyOrganizations, currentUid, db, emailVerified, handleOrgLoadError, userLoading])
+  }, [applyOrganizations, currentUid, db, handleOrgLoadError, userLoading])
 
   // Keep active workspace scoped to this tab only and validate against loaded orgs
   useEffect(() => {

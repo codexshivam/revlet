@@ -4,10 +4,7 @@ import { FeatureErrorBoundary } from "@/components/ui/feature-error-boundary"
 import * as React from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
-import { WifiOff } from "lucide-react"
-import { adminNavigation } from "@/components/layout/admin-navigation"
-import { mailAdminSection } from "@/lib/admin-routes"
-import { NetworkStatusGate } from "@/components/layout/network-status-gate"
+import { LayoutDashboard, Globe, Mail, Users, WifiOff } from "lucide-react"
 import { guardOfflineAction, isClientOffline } from "@/lib/network-status"
 import { toast } from "@/hooks/use-toast"
 import { RecursiveSidebar } from "@/components/layout/recursive-sidebar"
@@ -105,14 +102,14 @@ function DashboardShellInner({
   const buildLoginRedirect = React.useCallback(
     (mfaRequired = false) => {
       const qs = searchParams?.toString()
-      const rawReturn = pathname && pathname.startsWith("/") ? `${pathname}${qs ? `?${qs}` : ""}` : "/home"
+      const rawReturn = pathname && pathname.startsWith("/") ? `${pathname}${qs ? `?${qs}` : ""}` : "/account/home"
       const safeReturn =
         rawReturn.startsWith("/") && !rawReturn.startsWith("//") && !rawReturn.startsWith("/login")
           ? rawReturn
-          : "/home"
+          : "/account/home"
       const params = new URLSearchParams()
       if (mfaRequired) params.set("mfa", "1")
-      if (safeReturn !== "/home") params.set("next", safeReturn)
+      if (safeReturn !== "/account/home") params.set("next", safeReturn)
       const qStr = params.toString()
       return qStr ? `/login?${qStr}` : "/login"
     },
@@ -299,9 +296,9 @@ function DashboardShellInner({
               )}
             >
               <div className="min-w-0 flex-1 space-y-6">
-                {orgsError && (routeOrgKey || pathname === "/home" || pathname.startsWith("/services/")) ? (
+                {orgsError && (routeOrgKey || pathname === "/account/home" || pathname.startsWith("/services/")) ? (
                   <div role="alert" className="mx-auto my-12 max-w-lg space-y-3 rounded-xl border border-border bg-card p-6 text-center">
-                    <h1 className="text-base font-semibold text-foreground">Workspace unavailable</h1>
+                    <h1 className="text-base font-semibold text-foreground">Organizations unavailable</h1>
                     <p className="text-sm text-muted-foreground">{orgsError}</p>
                     <button
                       type="button"
@@ -330,7 +327,7 @@ function DashboardShellInner({
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                       {orgs[0] ? (
                         <Link
-                          href="/home"
+                          href="/account/home"
                           onClick={() => setActiveOrgId(orgs[0].id)}
                           className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
                         >
@@ -338,7 +335,7 @@ function DashboardShellInner({
                         </Link>
                       ) : null}
                       <Link
-                        href="/home"
+                        href="/account/home"
                         className="inline-flex items-center justify-center rounded-lg border border-border bg-card px-4 py-2 text-xs font-medium text-muted-foreground hover:bg-muted transition-colors"
                       >
                         Go to Account Home
@@ -358,18 +355,52 @@ function DashboardShellInner({
             aria-label="Mobile workspace navigation"
             className="md:hidden shrink-0 border-t border-border bg-card grid grid-cols-4 px-1 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
           >
-            {adminNavigation.filter(item => ["/home", "/accounts", "/domains", "/invite"].includes(item.href)).map((item) => (
+            {[
+              {
+                label: "Overview",
+                icon: LayoutDashboard,
+                href: "/account/home",
+                active: pathname === "/account/home" || /^\/orgs\/[^/]+\/overview(?:\/|$)/.test(pathname || ""),
+              },
+              {
+                label: "DNS",
+                icon: Globe,
+                href: "/services/dns",
+                active:
+                  pathname === "/services/dns" ||
+                  (pathname || "").startsWith("/services/dns/") ||
+                  /^\/orgs\/[^/]+\/dns(?:\/|$)/.test(pathname || ""),
+              },
+              {
+                label: "Email",
+                icon: Mail,
+                href: "/services/email",
+                active:
+                  pathname === "/services/email" ||
+                  (pathname || "").startsWith("/services/email/") ||
+                  /^\/orgs\/[^/]+\/email(?:\/|$)/.test(pathname || ""),
+              },
+              {
+                label: "Team",
+                icon: Users,
+                href: "/management/team",
+                active:
+                  pathname === "/management/team" ||
+                  (pathname || "").startsWith("/management/team/") ||
+                  /^\/orgs\/[^/]+\/team(?:\/|$)/.test(pathname || ""),
+              },
+            ].map((item) => (
               <Link
-                key={item.href}
+                key={item.label}
                 href={item.href}
-                aria-current={pathname === item.href ? "page" : undefined}
+                aria-current={item.active ? "page" : undefined}
                 className={cn(
                   "min-h-control-lg flex flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors",
-                  pathname === item.href ? "text-foreground font-semibold" : "text-muted-foreground hover:text-foreground"
+                  item.active ? "text-foreground font-semibold" : "text-muted-foreground hover:text-foreground"
                 )}
               >
                 <item.icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{item.title}</span>
+                <span>{item.label}</span>
               </Link>
             ))}
           </nav>
@@ -408,13 +439,13 @@ export function PersistentWorkspaceFrame({ children }: { children: React.ReactNo
   const pathname = usePathname()
   const isWorkspaceRoute = Boolean(
     pathname &&
-      (mailAdminSection(pathname) || pathname === "/home" || pathname === "/invite" || pathname === "/settings" || PERSISTENT_WORKSPACE_PREFIXES.some(
+      PERSISTENT_WORKSPACE_PREFIXES.some(
         (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-      ))
+      )
   )
 
   if (!isWorkspaceRoute) {
-    return <><NetworkStatusGate />{children}</>
+    return <>{children}</>
   }
 
   return <DashboardShell>{children}</DashboardShell>

@@ -106,20 +106,3 @@ export async function updateMailCatchAll(...args: Parameters<typeof domains.upda
 export async function setMailImapPopPolicy(...args: Parameters<typeof domains.setMailImapPopPolicy>) {
   return domains.setMailImapPopPolicy(...args);
 }
-
-
-export async function listAccountDomains(...args: Parameters<typeof domains.listAccountDomains>) {
-  return domains.listAccountDomains(...args);
-}
-
-export async function addAccountDomain(...args: Parameters<typeof domains.addAccountDomain>) {
-  return domains.addAccountDomain(...args);
-}
-
-export async function verifyAdditionalAccountDomain(...args: Parameters<typeof domains.verifyAdditionalAccountDomain>) {
-  return domains.verifyAdditionalAccountDomain(...args);
-}
-
-export async function removeAccountDomain(...args: Parameters<typeof domains.removeAccountDomain>) {
-  return domains.removeAccountDomain(...args);
-}

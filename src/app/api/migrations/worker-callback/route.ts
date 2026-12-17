@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { getStorage } from 'firebase-admin/storage';
 import { adminDb } from '@/firebase/admin';
 import { decryptToken } from '@/lib/security/encryption';
 
@@ -128,6 +129,18 @@ export async function POST(req: NextRequest) {
       }
       if (credentials.perUserPasswords) {
         credentials.perUserPasswords = { [data.sourceEmail]: credentials.perUserPasswords[data.sourceEmail] };
+      }
+      if (batch.get('sourceType') === 'archive' && data.archiveStoragePath) {
+        const bucketName =
+          process.env.FIREBASE_STORAGE_BUCKET ||
+          process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
+          `${process.env.FIREBASE_PROJECT_ID || 'revlet'}.firebasestorage.app`;
+        const [signedUrl] = await getStorage()
+          .bucket(bucketName)
+          .file(String(data.archiveStoragePath))
+          .getSignedUrl({ action: 'read', expires: Date.now() + 15 * 60 * 1000 });
+        credentials.archiveDownloadUrl = signedUrl;
+        credentials.archiveExt = data.archiveExt || 'mbox';
       }
 
       const now = new Date().toISOString();

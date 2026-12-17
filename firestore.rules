@@ -117,6 +117,14 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
+      match /migrationBatches/{batchId} {
+        allow read, write: if false;
+      }
+
+      match /migrationBatches/{batchId}/{sub=**} {
+        allow read, write: if false;
+      }
+
       match /billingProcessedEvents/{eventId} {
         allow read, write: if false;
       }

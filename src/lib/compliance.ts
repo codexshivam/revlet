@@ -11,8 +11,8 @@ export const COMPLIANCE = {
 
   // Policy versions — update on every policy change. TODO_OWNER: confirm with counsel.
   // Must match the versions shown on https://revlet.me/terms/ and https://revlet.me/privacy/
-  TERMS_VERSION: '2026-11-24',
-  PRIVACY_VERSION: '2026-11-24',
+  TERMS_VERSION: '2026-12-17',
+  PRIVACY_VERSION: '2026-12-17',
 
   // Retention periods in days (defaults only; owner may override via env).
   RETENTION_DAYS: {
@@ -20,6 +20,7 @@ export const COMPLIANCE = {
     teamAuditLogs: 365,
     billingProcessedEvents: 180,
     mailQuarantine: 90,
+    migrationArchives: 7,
   },
 
   // DSAR response time in days.

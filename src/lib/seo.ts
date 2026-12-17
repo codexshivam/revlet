@@ -3,14 +3,14 @@ import type { Metadata } from 'next';
 export const SITE_URL = 'https://app.revlet.me';
 export const MARKETING_URL = 'https://revlet.me';
 export const SITE_NAME = 'Revlet Admin Center';
-export const SITE_TITLE = 'Dashboard | Revlet Admin Center';
+export const SITE_TITLE = 'Revlet Admin Center | Business Email & Migration Console';
 export const SITE_DESCRIPTION =
   'Manage custom-domain business email (RevletMail), zero-downtime mail migration, shared inboxes, and secure team access — powered by Revlet Platform.';
 
 export const PAGE_SEO = {
   login: {
     path: '/login',
-    title: 'Sign In | Revlet Admin Center',
+    title: 'Sign In — Revlet Admin Center | Business Email Console',
     description:
       'Sign in to Revlet Admin Center to manage custom-domain RevletMail accounts, shared inboxes, mail migrations, and passkey security controls.',
     ogTitle: 'Sign in to Revlet Admin Center',
@@ -20,9 +20,9 @@ export const PAGE_SEO = {
   },
   signup: {
     path: '/signup',
-    title: 'Get Started | Revlet Admin Center',
+    title: 'Get Started — Revlet Admin Center | Business Email',
     description:
-      'Create your Revlet Admin Center account in minutes. Custom-domain business email, guided migration, and team access starting at $4.99/mo (₹400/mo in India & Nepal).',
+      'Create your Revlet Admin Center account for custom-domain business email, guided migration, and team access starting at $4.99/mo (₹400/mo IN/NP).',
     ogTitle: 'Get started with Revlet Admin Center',
     ogDescription: 'Custom-domain mailboxes, guided migration, and team access starting at $4.99/mo.',
     ogEyebrow: 'Get Started',

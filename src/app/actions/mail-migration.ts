@@ -5,6 +5,7 @@ import dns from 'node:dns/promises';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { adminDb } from '@/firebase/admin';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { assertStepUpMfa, verifyUserOrgAccess } from '@/app/actions/auth-helper';
 import { actionFailure, AppError } from '@/lib/security/api-error';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
@@ -103,6 +104,7 @@ export async function setSelfImportPolicyAction(idToken: string, orgId: string, 
     assertStepUpMfa(uid, token);
     await assertRate(uid, 'migration_policy', 5);
     await adminDb.collection('organizations').doc(orgId).update({ allowUserSelfMigration: enabled });
+    await invalidateOrgCache(orgId);
     await logMailAuditEvent({ orgId, actorUid: uid, actorEmail: email, action: 'migration.policy.updated',
       target: orgId, metadata: { enabled } });
     return { success: true as const };
@@ -693,13 +695,19 @@ export async function createAndLaunchMigrationBatchAction(
     await adminDb.runTransaction(async tx => {
       const batch = await tx.get(batchRef);
       if (batch.get('status') !== 'preflight') throw new AppError('INVALID_STATE', 409, 'Launch cancelled.');
-      for (const [archId, info] of archiveMap.entries()) {
-        const archRef = orgRef.collection('migrationArchives').doc(archId);
-        const archDoc = await tx.get(archRef);
+      const archRefs = Array.from(archiveMap.entries()).map(([archId, info]) => ({
+        archId,
+        info,
+        ref: orgRef.collection('migrationArchives').doc(archId),
+      }));
+      const archDocs = await Promise.all(archRefs.map((item) => tx.get(item.ref)));
+      for (const archDoc of archDocs) {
         if (!archDoc.exists || archDoc.get('claimedByBatchId')) {
           throw new AppError('INVALID_STATE', 409, 'Archive is unavailable or already claimed.');
         }
-        tx.update(archRef, { claimedByBatchId: batchId, claimedTargetEmail: info.targetEmail, claimedAt: nowIso });
+      }
+      for (const item of archRefs) {
+        tx.update(item.ref, { claimedByBatchId: batchId, claimedTargetEmail: item.info.targetEmail, claimedAt: nowIso });
       }
       tx.create(orgRef.collection('secrets').doc(`migration_${batchId}`), {
         ciphertext: encryptedEnvelope.ciphertext, iv: encryptedEnvelope.iv, tag: encryptedEnvelope.tag,
@@ -780,22 +788,32 @@ export async function controlMigrationBatchAction(
       if (batchSnap.get('status') !== expected) throw new AppError('INVALID_STATE', 409, 'Batch state changed.');
       requireMigrationQueue();
       const jobs: MigrationQueueJob[] = [];
+      const taskUpdates: Array<{ ref: FirebaseFirestore.DocumentReference; isDelta: boolean }> = [];
       for (const doc of mailboxesSnap.docs) {
         const status = doc.get('status');
+        if (action === 'resume' && doc.get('pausedByOperator') === true) continue;
         if (!delta && (action === 'retry_failed' ? status !== 'failed' : ['failed', 'synced'].includes(status))) continue;
         const isDelta = delta || status === 'delta_syncing';
-        await doc.ref.update({ status: isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null });
+        taskUpdates.push({ ref: doc.ref, isDelta });
         jobs.push({ type: isDelta ? 'DELTA_SYNC_MAILBOX' : 'SYNC_MAILBOX', orgId, batchId, taskId: doc.id, enqueuedAt: nowIso });
       }
-      await enqueueMigrationJobs(jobs).catch(() => {
-        throw new AppError('QUEUE_ERROR', 503, 'Queue unavailable. Batch state was preserved; please try again.');
-      });
-      await batchRef.update({
+      // Commit batch + task transitions before Redis enqueue so workers always see runnable state
+      const stateBatch = adminDb.batch();
+      for (const u of taskUpdates) {
+        stateBatch.update(u.ref, { status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null });
+      }
+      stateBatch.update(batchRef, {
         status: delta ? 'delta_running' : 'running', updatedAt: nowIso,
         ...(delta ? { 'cutover.lastDeltaSyncAt': nowIso, 'cutover.deltaSyncCount': FieldValue.increment(1),
           'stats.completedMailboxes': 0 } : {}),
         ...(action === 'retry_failed' || delta ? { 'stats.failedMailboxes': 0 } : {}),
       }, { lastUpdateTime: batchSnap.updateTime! });
+      await stateBatch.commit();
+
+      await enqueueMigrationJobs(jobs).catch(async () => {
+        await batchRef.update({ status: expected, updatedAt: new Date().toISOString() }).catch(() => {});
+        throw new AppError('QUEUE_ERROR', 503, 'Queue unavailable. Batch state was rolled back; please try again.');
+      });
     } else if (action === 'cancel' || action === 'complete_and_purge') {
       // Zeroize source credentials & uploaded archives immediately
       if (action === 'complete_and_purge' && (batchSnap.get('status') !== 'synced_awaiting_cutover' ||
@@ -803,22 +821,9 @@ export async function controlMigrationBatchAction(
         throw new AppError('INVALID_STATE', 409, 'All mailboxes must finish successfully first.');
       }
       const archiveDocs = await orgRef.collection('migrationArchives').where('claimedByBatchId', '==', batchId).get();
-      if (!archiveDocs.empty) {
-        const bucketName =
-          process.env.FIREBASE_STORAGE_BUCKET ||
-          process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
-          `${process.env.FIREBASE_PROJECT_ID || 'revlet'}.firebasestorage.app`;
-        const bucket = getStorage().bucket(bucketName);
-        await Promise.all(
-          archiveDocs.docs.map((ad) =>
-            bucket.file(String(ad.get('storagePath'))).delete({ ignoreNotFound: true }).catch(() => {})
-          )
-        );
-      }
       const purge = adminDb.batch();
       const secretDocs = await orgRef.collection('secrets').where('batchId', '==', batchId).get();
       for (const sd of secretDocs.docs) purge.delete(sd.ref);
-      for (const ad of archiveDocs.docs) purge.delete(ad.ref);
       purge.delete(orgRef.collection('secrets').doc(`migration_${batchId}`));
       purge.update(batchRef, {
         status: action === 'cancel' ? 'cancelled' : 'completed',
@@ -827,6 +832,26 @@ export async function controlMigrationBatchAction(
         updatedAt: nowIso,
       }, { lastUpdateTime: batchSnap.updateTime! });
       await purge.commit();
+
+      if (!archiveDocs.empty) {
+        const bucketName =
+          process.env.FIREBASE_STORAGE_BUCKET ||
+          process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
+          `${process.env.FIREBASE_PROJECT_ID || 'revlet'}.firebasestorage.app`;
+        const bucket = getStorage().bucket(bucketName);
+        for (const ad of archiveDocs.docs) {
+          const deleted = await bucket
+            .file(String(ad.get('storagePath')))
+            .delete({ ignoreNotFound: true })
+            .then(() => true)
+            .catch(() => false);
+          if (deleted) {
+            await ad.ref.delete().catch(() => {});
+          } else {
+            await ad.ref.update({ purgePending: true }).catch(() => {});
+          }
+        }
+      }
     }
 
     await logMailAuditEvent({
@@ -875,8 +900,12 @@ export async function controlMigrationMailboxAction(
       if (!valid || !['running', 'queued', 'delta_running', 'synced_awaiting_cutover', 'completed_with_errors'].includes(batch.get('status'))) {
         throw new AppError('INVALID_STATE', 409, 'Invalid mailbox transition.');
       }
-      tx.update(taskRef, { status: action === 'pause' ? 'paused' : action === 'delta_sync' ? 'delta_syncing' : 'queued',
-        workerLeaseId: null, lastError: null });
+      tx.update(taskRef, {
+        status: action === 'pause' ? 'paused' : action === 'delta_sync' ? 'delta_syncing' : 'queued',
+        pausedByOperator: action === 'pause',
+        workerLeaseId: null,
+        lastError: null,
+      });
       tx.update(batchRef, { status: 'running', updatedAt: nowIso,
         ...(status === 'failed' ? { 'stats.failedMailboxes': FieldValue.increment(-1) } : {}),
         ...(status === 'synced' ? { 'stats.completedMailboxes': FieldValue.increment(-1) } : {}) });
@@ -908,15 +937,17 @@ export async function checkCutoverMxStatusAction(idToken: string, orgId: string,
       targetDomains.map(async (domain) => {
         const records = await dns.resolveMx(domain).catch(() => []);
         const hosts = records.map((r) => r.exchange.toLowerCase().replace(/\.$/, ''));
-        const pointsToRevlet = hosts.some((h) => h === MAIL_MX_HOST || h.endsWith(`.${MAIL_MX_HOST}`));
+        const pointsToRevlet =
+          hosts.length > 0 &&
+          hosts.every((h) => h === MAIL_MX_HOST || h.endsWith(`.${MAIL_MX_HOST}`));
         return { domain, pointsToRevlet, mxRecords: hosts };
       })
     );
 
     const allVerified = results.length > 0 && results.every((r) => r.pointsToRevlet);
-    if (allVerified) {
-      await batchRef.update({ 'cutover.mxVerifiedAt': new Date().toISOString() });
-    }
+    await batchRef.update({
+      'cutover.mxVerifiedAt': allVerified ? new Date().toISOString() : null,
+    });
 
     return { success: true as const, data: { allVerified, expectedMx: MAIL_MX_HOST, domains: results } };
   } catch (error) {

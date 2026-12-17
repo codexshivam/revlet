@@ -12,8 +12,12 @@ import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Mail, Loader2, Copy, Check, ChevronRight } from "lucide-react"
+import { Mail, Loader2, Copy, Check, ChevronRight, ShieldCheck, ArrowUpRight } from "lucide-react"
+import Link from "next/link"
 import { useUser, useFirestore } from "@/firebase"
+import { useActiveOrg } from "@/hooks/use-active-org"
+import { resolveOrgPlanTier } from "@/lib/revenuecat-plans"
+import { TableRouteSkeleton } from "@/components/layout/route-skeleton"
 import { collection, addDoc, query, where, getDocs, serverTimestamp } from "firebase/firestore"
 import { stripScripts, containsMaliciousScript } from "@/lib/security/sanitize"
 import { toast } from "@/hooks/use-toast"
@@ -60,10 +64,12 @@ function getStatusBadge(status?: string) {
 
 export default function SupportPage() {
   const { user, loading: authLoading } = useUser()
+  const { activeOrg } = useActiveOrg()
   const db = useFirestore()
+  const isProTier = activeOrg ? resolveOrgPlanTier(activeOrg) === "pro" : false
 
   const [subject, setSubject] = useState("")
-  const [category, setCategory] = useState("DNS Management")
+  const [category, setCategory] = useState("Email Service")
   const [message, setMessage] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -188,6 +194,7 @@ export default function SupportPage() {
           event: "created",
           subject: cleanSubject,
           category: category.trim(),
+          orgId: activeOrg?.id,
           messagePreview: cleanMessage,
         })
       } catch {
@@ -196,12 +203,14 @@ export default function SupportPage() {
 
       toast({
         title: "Ticket created",
-        description: "Your support request has been registered. Our team will review it shortly.",
+        description: isProTier
+          ? "Your Pro Priority support request has been routed to our engineering queue."
+          : "Your support request has been registered. Our team will review it shortly.",
       })
 
       setSubject("")
       setMessage("")
-      setCategory("DNS Management")
+      setCategory("Email Service")
     } catch (error: any) {
       if (error?.code === "permission-denied") {
         const permissionError = new FirestorePermissionError({
@@ -252,14 +261,52 @@ export default function SupportPage() {
           }
         />
 
+        {/* Free vs Pro Tier Support Banner */}
+        <Card className="bg-card border-border shadow-none rounded-xl">
+          <CardContent className="p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Badge
+                  variant="outline"
+                  className={
+                    isProTier
+                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                      : "bg-muted text-muted-foreground border-border"
+                  }
+                >
+                  {isProTier ? "Priority Support · Pro Plan" : "Standard Support · Free Plan"}
+                </Badge>
+                <span className="text-xs font-mono text-muted-foreground">
+                  {isProTier ? "SLA: < 4 business hours" : "Response: 24–48 business hours"}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {isProTier
+                  ? "Your workspace has priority queue routing, migration engineering assistance, and deliverability escalation."
+                  : "Free workspaces include self-service documentation and standard best-effort ticket support."}
+              </p>
+            </div>
+            {!isProTier && (
+              <Button asChild size="sm" variant="outline">
+                <Link href="/services/email/billing">
+                  Upgrade to Pro <ArrowUpRight className="w-3.5 h-3.5 ml-1" />
+                </Link>
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+
         {/* Ticket Submission Card */}
         <Card className="bg-card border-border shadow-none rounded-xl">
           <CardHeader className="border-b border-border px-6 py-5">
-            <CardTitle className="font-semibold text-foreground">
+            <CardTitle className="font-semibold text-foreground flex items-center gap-2">
+              {isProTier && <ShieldCheck className="w-4 h-4 text-emerald-500" />}
               Open a support ticket
             </CardTitle>
             <CardDescription className="text-muted-foreground">
-              Describe your issue in detail. Our team typically responds within 24 hours.
+              {isProTier
+                ? "Priority queue enabled. Our engineering team responds within 4 business hours."
+                : "Describe your issue in detail. Our team typically responds within 24–48 business hours."}
             </CardDescription>
           </CardHeader>
           <CardContent className="p-6 space-y-6">
@@ -272,7 +319,7 @@ export default function SupportPage() {
                   id="subject"
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
-                  placeholder="e.g. DNS propagation delay"
+                  placeholder="e.g. Google Workspace migration or SPF/DKIM verification"
                   className="h-control border-border focus-visible:ring-primary/20 bg-card rounded-lg"
                 />
               </div>
@@ -286,12 +333,22 @@ export default function SupportPage() {
                     <SelectValue placeholder="Select a category" />
                   </SelectTrigger>
                   <SelectContent className="rounded-lg">
-                    <SelectItem value="DNS Management" className="text-xs">
-                      DNS Management
-                    </SelectItem>
                     <SelectItem value="Email Service" className="text-xs">
                       Email Service
                     </SelectItem>
+                    <SelectItem value="Data Migration" className="text-xs">
+                      Data Migration
+                    </SelectItem>
+                    {isProTier && (
+                      <>
+                        <SelectItem value="Deliverability & Incident Escalation" className="text-xs">
+                          Deliverability &amp; Incident Escalation (Pro)
+                        </SelectItem>
+                        <SelectItem value="Security & Compliance" className="text-xs">
+                          Security &amp; Compliance (Pro)
+                        </SelectItem>
+                      </>
+                    )}
                     <SelectItem value="Account & Team Access" className="text-xs">
                       Account &amp; Team Access
                     </SelectItem>

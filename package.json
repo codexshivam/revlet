@@ -1,7 +1,7 @@
 {
-  "name": "revlet-it-manager",
+  "name": "revlet-admin-center",
   "version": "0.1.0",
-  "description": "Open-source enterprise multi-tenant IT management control plane for Cloudflare DNS, Email Routing, and Google Workspace for Education.",
+  "description": "Revlet Admin Center — Multi-tenant business email administration and migration console powered by Revlet Platform.",
   "license": "Apache-2.0",
   "engines": {
     "node": "24.x"
@@ -16,11 +16,11 @@
   },
   "keywords": [
     "revlet",
-    "it-management",
-    "cloudflare-dns",
-    "email-routing",
-    "google-workspace",
-    "google-admin-sdk",
+    "revlet-admin-center",
+    "revletmail",
+    "business-email",
+    "email-migration",
+    "jmap",
     "multi-tenant",
     "zero-trust",
     "nextjs"

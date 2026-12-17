@@ -78,13 +78,13 @@ export function CommandPalette() {
             <span>Workspace Overview</span>
             <CommandShortcut>Home</CommandShortcut>
           </CommandItem>
-          <CommandItem onSelect={() => navigate(buildOrgRoute("dns"))}>
-            <Globe className="mr-2 h-4 w-4 text-emerald-600 dark:text-emerald-400 group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
-            <span>DNS Management</span>
-          </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("email", "users"))}>
             <Mail className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
-            <span>Email Service</span>
+            <span>Email Accounts</span>
+          </CommandItem>
+          <CommandItem onSelect={() => navigate("/migrations")}>
+            <Globe className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Data Migration</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("team"))}>
             <Users className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
@@ -113,7 +113,7 @@ export function CommandPalette() {
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("email", "settings"))}>
             <Settings className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
-            <span>Email: Settings &amp; DNS</span>
+            <span>Email Settings</span>
           </CommandItem>
         </CommandGroup>
 

@@ -309,9 +309,21 @@ export async function verifyGoogleDwdSetupAction(
           },
         };
       }
-      const parsed = JSON.parse(managedJson);
-      clientEmail = String(parsed.client_email);
-      privateKey = String(parsed.private_key);
+      let parsed: any;
+      try {
+        const unquoted = managedJson.startsWith('"') && managedJson.endsWith('"')
+          ? JSON.parse(managedJson)
+          : managedJson;
+        parsed = typeof unquoted === 'string' ? JSON.parse(unquoted) : unquoted;
+      } catch {
+        throw new AppError('CONFIG_ERROR', 500, 'Revlet-managed Google DWD JSON is malformed on the server.');
+      }
+      clientEmail = String(parsed.client_email || '');
+      privateKey = String(parsed.private_key || '').replace(/\\n/g, '\n');
+    }
+
+    if (!clientEmail || !privateKey.includes('BEGIN PRIVATE KEY')) {
+      throw new AppError('CONFIG_ERROR', 500, 'Google Service Account private key is missing or invalid.');
     }
 
     // Mint a short-lived JWT assertion for Gmail API readonly scope impersonating adminEmail
@@ -327,9 +339,14 @@ export async function verifyGoogleDwdSetupAction(
         exp: nowSec + 300,
       })
     ).toString('base64url');
-    const signer = crypto.createSign('RSA-SHA256');
-    signer.update(`${header}.${claim}`);
-    const signature = signer.sign(privateKey, 'base64url');
+    let signature: string;
+    try {
+      const signer = crypto.createSign('RSA-SHA256');
+      signer.update(`${header}.${claim}`);
+      signature = signer.sign(privateKey, 'base64url');
+    } catch {
+      throw new AppError('CONFIG_ERROR', 500, 'Failed to sign Google DWD JWT assertion with the configured private key.');
+    }
     const assertion = `${header}.${claim}.${signature}`;
 
     const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
@@ -340,6 +357,7 @@ export async function verifyGoogleDwdSetupAction(
         assertion,
       }).toString(),
       cache: 'no-store',
+      signal: AbortSignal.timeout(10000),
     });
 
     const tokenJson: any = await tokenRes.json().catch(() => ({}));

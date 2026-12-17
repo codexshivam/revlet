@@ -52,6 +52,20 @@ async function main() {
     for (const f of DNS_FIELDS) {
       if (f in data) updates[f] = FieldValue.delete();
     }
+    if (data.memberPermissions && typeof data.memberPermissions === 'object') {
+      const cleanedMap = {};
+      let mapChanged = false;
+      for (const [k, v] of Object.entries(data.memberPermissions)) {
+        if (Array.isArray(v)) {
+          const next = v.filter((p) => !String(p).startsWith('DNS:'));
+          if (next.length !== v.length) mapChanged = true;
+          cleanedMap[k] = next;
+        } else {
+          cleanedMap[k] = v;
+        }
+      }
+      if (mapChanged) updates.memberPermissions = cleanedMap;
+    }
     if (Object.keys(updates).length > 0) {
       orgsUpdated++;
       if (execute) await orgDoc.ref.update(updates);

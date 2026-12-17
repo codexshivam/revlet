@@ -271,8 +271,10 @@ export default function EmailServiceAdminPage() {
 
   const emailPathname = usePathname()
   const emailSearchParams = useSearchParams()
-  const legacySection = emailPathname.match(/^\/orgs\/[^/]+\/email\/([^/]+)/)?.[1]
-  const requestedTab = emailSlugToTab(legacySection || emailSearchParams.get("tab"))
+  const pathSection =
+    emailPathname.match(/^\/services\/email\/([^/]+)/)?.[1] ||
+    emailPathname.match(/^\/orgs\/[^/]+\/email\/([^/]+)/)?.[1]
+  const requestedTab = emailSlugToTab(pathSection || emailSearchParams.get("tab"))
   const activeTab = requestedTab === "routing" || requestedTab === "domains" ? "settings" : requestedTab || "users"
 
   useEffect(() => {
@@ -346,8 +348,8 @@ export default function EmailServiceAdminPage() {
   const setActiveTab = (nextTab: string) => {
     if (nextTab === activeTab) return
     const url = new URL(window.location.href)
-    url.pathname = "/services/email"
-    url.searchParams.set("tab", emailTabToSlug(nextTab))
+    url.pathname = `/services/email/${emailTabToSlug(nextTab)}`
+    url.searchParams.delete("tab")
     window.history.pushState(null, "", url.pathname + url.search + url.hash)
   }
   const [selectedUserOu, setSelectedUserOu] = useState<string>("ALL")

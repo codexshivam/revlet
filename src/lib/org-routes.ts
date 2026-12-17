@@ -1,6 +1,5 @@
 export type OrgSection =
   | "overview"
-  | "dns"
   | "email"
   | "team"
   | "settings"
@@ -51,7 +50,6 @@ export function emailTabToSlug(tab: string | undefined | null): string {
 
 const WORKSPACE_ROUTES: Record<OrgSection, string> = {
   overview: "/account/home",
-  dns: "/services/dns",
   email: "/services/email",
   team: "/management/team",
   settings: "/management/settings",
@@ -60,18 +58,21 @@ const WORKSPACE_ROUTES: Record<OrgSection, string> = {
 export function buildOrgRoute(section: OrgSection, subSection?: string): string {
   const path = WORKSPACE_ROUTES[section]
   if (section !== "email" || !subSection) return path
-  return `${path}?tab=${emailTabToSlug(subSection)}`
+  return `${path}/${emailTabToSlug(subSection)}`
 }
 
 export function legacyWorkspaceDestination(pathname: string, search: string, hash: string): string {
   const [, rawSection, emailSection] = pathname.match(/^\/orgs\/[^/]+\/([^/]+)(?:\/([^/]+))?/) || []
+  if (rawSection === "dns") {
+    return `/services/email/settings${hash}`
+  }
   const section = Object.hasOwn(WORKSPACE_ROUTES, rawSection) ? rawSection as OrgSection : "overview"
   const params = new URLSearchParams(search)
+  const resolvedEmailSection =
+    section === "email" ? normalizeEmailSectionSlug(emailSection || params.get("tab")) : null
   if (section === "email") {
-    const tab = normalizeEmailSectionSlug(emailSection || params.get("tab"))
-    if (tab) params.set("tab", tab)
-    else params.delete("tab")
+    params.delete("tab")
   }
   const query = params.toString()
-  return `${buildOrgRoute(section)}${query ? `?${query}` : ""}${hash}`
+  return `${buildOrgRoute(section, resolvedEmailSection || undefined)}${query ? `?${query}` : ""}${hash}`
 }

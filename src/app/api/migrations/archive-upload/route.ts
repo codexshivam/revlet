@@ -40,7 +40,30 @@ export async function POST(req: NextRequest) {
       throw new AppError('RATE_LIMITED', 429, `Too many uploads. Retry in ${rl.retryAfterSec}s.`);
     }
 
-    const formData = await req.formData().catch(() => null);
+    // Stream-cap request body before multipart parsing even when Content-Length is absent
+    const contentType = req.headers.get('content-type') || '';
+    const reader = req.body?.getReader();
+    if (!reader) {
+      throw new AppError('INVALID_INPUT', 400, 'Empty upload body.');
+    }
+    const bodyChunks: Uint8Array[] = [];
+    let bodyBytes = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bodyBytes += value.byteLength;
+      if (bodyBytes > MAX_ARCHIVE_BYTES + 256 * 1024) {
+        await reader.cancel();
+        throw new AppError('PAYLOAD_TOO_LARGE', 413, 'Archive upload exceeds the 50 MB maximum size.');
+      }
+      bodyChunks.push(value);
+    }
+    const boundedReq = new Request(req.url, {
+      method: 'POST',
+      headers: { 'content-type': contentType },
+      body: Buffer.concat(bodyChunks),
+    });
+    const formData = await boundedReq.formData().catch(() => null);
     const file = formData?.get('file');
 
     if (!(file instanceof File)) {

@@ -9,11 +9,10 @@ interface OgImageOptions {
   subline: string;
 }
 
-const PILLARS = ['Business Email', 'DNS Management', 'Team Access'];
+const PILLARS = ['Business Email', 'Data Migration', 'Team Access'];
 
 /**
- * Shared social preview card (Open Graph + X/Twitter) in Revlet's blue/black brand style.
- * Large, high-contrast headline so it stays legible as a small thumbnail in chats and feeds.
+ * Shared social preview card (Open Graph + X/Twitter) in Sovereign Obsidian brand style.
  */
 export function renderOgImage({ eyebrow, headline, subline }: OgImageOptions) {
   return new ImageResponse(
@@ -32,7 +31,10 @@ export function renderOgImage({ eyebrow, headline, subline }: OgImageOptions) {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: '40px', fontWeight: 800, letterSpacing: '-0.02em' }}>Revlet</span>
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            <span style={{ fontSize: '40px', fontWeight: 800, letterSpacing: '-0.02em' }}>Revlet Admin Center</span>
+            <span style={{ fontSize: '18px', color: '#A1A1AA' }}>Powered by Revlet Platform</span>
+          </div>
           {eyebrow ? (
             <span
               style={{

@@ -3,6 +3,7 @@
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { sendRevletAlertEmail } from '@/lib/revlet-alerts';
 import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
+import { enforceRateLimit } from '@/lib/security/rate-limit';
 
 export async function notifySupportTicketEvent(
   idToken: string,
@@ -17,7 +18,7 @@ export async function notifySupportTicketEvent(
   }
 ): Promise<{ success: boolean }> {
   try {
-    const decoded = await adminAuth.verifyIdToken(idToken);
+    const decoded = await adminAuth.verifyIdToken(idToken, true);
     const callerEmail = (decoded.email || '').toLowerCase().trim();
     const supportInbox = (process.env.REVLET_SUPPORT_EMAIL || 'hello@revlet.me')
       .toLowerCase()
@@ -40,6 +41,16 @@ export async function notifySupportTicketEvent(
     }
 
     if (params.event === 'created') {
+      const rl = await enforceRateLimit({ key: decoded.uid, bucket: 'support_notify', limit: 10, windowSec: 60 });
+      if (!rl.allowed) return { success: false };
+
+      const ticketSnap = params.ticketId
+        ? await adminDb.collection('supportTickets').doc(params.ticketId).get()
+        : null;
+      if (!ticketSnap?.exists || ticketSnap.data()?.ownerId !== decoded.uid) {
+        return { success: false };
+      }
+
       if (callerEmail) {
         await sendRevletAlertEmail({
           to: callerEmail,
@@ -108,7 +119,10 @@ export async function notifySupportTicketEvent(
 
     let targetEmail = '';
     if (decoded.admin === true) {
-      targetEmail = String(ticketData?.userEmail || ticketData?.ownerEmail || '').toLowerCase().trim();
+      if (ticketOwnerUid) {
+        const ownerRecord = await adminAuth.getUser(ticketOwnerUid).catch(() => null);
+        targetEmail = String(ownerRecord?.email || '').toLowerCase().trim();
+      }
     } else if (ticketData && ticketOwnerUid === decoded.uid) {
       targetEmail = supportInbox;
     } else {

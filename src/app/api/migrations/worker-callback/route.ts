@@ -1,0 +1,213 @@
+import crypto from 'node:crypto';
+import { NextRequest, NextResponse } from 'next/server';
+import { adminDb } from '@/firebase/admin';
+import { decryptToken } from '@/lib/security/encryption';
+
+import { findStalwartAccountByEmail } from '@/lib/mail-internal';
+import { validDocumentId } from '@/lib/migrations/access';
+import { prepareCryptoSecrets } from '@/lib/security/secret-loader';
+
+const MAX_SKEW_MS = 5 * 60 * 1000;
+
+function verifyWorkerSignature(
+  rawBody: string,
+  timestampHeader: string | null,
+  nonceHeader: string | null,
+  sigHeader: string | null
+): boolean {
+  const secret = (process.env.MIGRATION_WORKER_HMAC_SECRET || '').trim();
+  if (!secret || !timestampHeader || !nonceHeader || !sigHeader || !/^[a-f0-9]{64}$/.test(sigHeader)) return false;
+  if (nonceHeader.length < 16 || nonceHeader.length > 128) return false;
+
+  const ts = Number(timestampHeader);
+  if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > MAX_SKEW_MS) return false;
+
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`${ts}.${nonceHeader}.${rawBody}`, 'utf8')
+    .digest('hex');
+
+  const a = Buffer.from(expected, 'hex');
+  const b = Buffer.from(sigHeader.trim(), 'hex');
+  if (a.length !== b.length || a.length === 0) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export async function POST(req: NextRequest) {
+  const reader = req.body?.getReader();
+  if (!reader) return NextResponse.json({ ok: false }, { status: 400 });
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > 1024 * 1024) {
+      await reader.cancel();
+      return NextResponse.json({ ok: false }, { status: 413 });
+    }
+    chunks.push(value);
+  }
+  const rawBody = Buffer.concat(chunks).toString('utf8');
+  const tsHeader = req.headers.get('x-revlet-timestamp');
+  const nonceHeader = req.headers.get('x-revlet-nonce');
+  const sigHeader = req.headers.get('x-revlet-signature');
+
+  if (!verifyWorkerSignature(rawBody, tsHeader, nonceHeader, sigHeader)) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized worker signature' }, { status: 401 });
+  }
+
+  // Enforce single-use nonce to prevent replay of non-terminal callbacks
+  const nonceHash = crypto.createHash('sha256').update(`${tsHeader}:${nonceHeader}`).digest('hex').slice(0, 40);
+  try {
+    await adminDb
+      .collection('system')
+      .doc('migrationCallbackNonces')
+      .collection('seen')
+      .doc(nonceHash)
+      .create({ expireAt: new Date(Date.now() + MAX_SKEW_MS) });
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Replayed worker callback' }, { status: 409 });
+  }
+
+  let body: any;
+  try {
+    body = JSON.parse(rawBody);
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 });
+  }
+
+  const { action, orgId, batchId, taskId, workerLeaseId } = body ?? {};
+  if (![orgId, batchId, taskId, workerLeaseId].every(validDocumentId)) {
+    return NextResponse.json({ ok: false, error: 'Invalid identifiers' }, { status: 400 });
+  }
+
+  const orgRef = adminDb.collection('organizations').doc(orgId);
+  const batchRef = orgRef.collection('migrationBatches').doc(batchId);
+  const taskRef = batchRef.collection('mailboxes').doc(taskId);
+  const denied = () => NextResponse.json({ ok: false, error: 'Inactive lease' }, { status: 409 });
+  const skip = () => NextResponse.json({ ok: true, skip: true });
+  if (action === 'lease') {
+    await prepareCryptoSecrets();
+    const initial = await taskRef.get();
+    if (!initial.exists || !validDocumentId(initial.get('targetUserId'))) return skip();
+    const targetEmail = initial.get('targetEmail');
+    const account = await findStalwartAccountByEmail(targetEmail);
+    if (!account?.id) return denied();
+
+    return adminDb.runTransaction(async tx => {
+      const [batch, task, org, user, secret] = await tx.getAll(batchRef, taskRef, orgRef,
+        orgRef.collection('mailUsers').doc(initial.get('targetUserId')),
+        orgRef.collection('secrets').doc(`migration_${batchId}`));
+      if (!batch.exists || !task.exists || !secret.exists ||
+          !['queued', 'running', 'delta_running'].includes(batch.get('status')) ||
+          !['queued', 'syncing', 'delta_syncing'].includes(task.get('status'))) return skip();
+      // The Redis delivery becomes visible after 180 seconds without renewal.
+      if (task.get('workerLeaseId') && Date.parse(task.get('workerHeartbeatAt')) > Date.now() - 120_000) {
+        return denied();
+      }
+
+      const data = task.data()!;
+      if (org.get('mailServiceActive') !== true || org.get('status') === 'suspended' ||
+          !user.exists || user.get('status') !== 'active' || user.get('primaryEmail') !== targetEmail ||
+          data.targetEmail !== targetEmail || data.targetUserId !== user.id ||
+          (user.get('stalwartAccountId') && user.get('stalwartAccountId') !== account.id)) return denied();
+
+      const envelope = secret.data()!;
+      const credentials = JSON.parse(decryptToken({ ciphertext: envelope.ciphertext,
+        iv: envelope.iv, tag: envelope.tag, keyVersion: envelope.keyVersion }));
+      const domains = new Set<string>([targetEmail.split('@')[1]]);
+      if (['google_workspace', 'google_oauth'].includes(batch.get('sourceType')) &&
+          !credentials.serviceAccountJson &&
+          !(batch.get('sourceConfig.googleAuthMode') === 'single_oauth' && credentials.oauthRefreshToken)) {
+        domains.add(data.sourceEmail.split('@')[1]);
+      }
+      for (const domain of domains) {
+        const binding = await tx.get(adminDb.collection('mailDomainBindings').doc(domain));
+        if (!binding.exists || binding.get('orgId') !== orgId) return denied();
+      }
+      if (credentials.perUserPasswords) {
+        credentials.perUserPasswords = { [data.sourceEmail]: credentials.perUserPasswords[data.sourceEmail] };
+      }
+
+      const now = new Date().toISOString();
+      tx.update(taskRef, {
+        status: data.status === 'delta_syncing' ? 'delta_syncing' : 'syncing',
+        workerLeaseId, workerHeartbeatAt: now, startedAt: data.startedAt || now,
+      });
+      if (batch.get('status') === 'queued') tx.update(batchRef, { status: 'running', updatedAt: now });
+      return NextResponse.json({
+        ok: true, skip: false,
+        batch: { id: batchId, sourceType: batch.get('sourceType'), sourceConfig: batch.get('sourceConfig'), options: batch.get('options') },
+        task: { ...data, id: taskId, targetAccountId: account.id },
+        credentials,
+      }, { headers: { 'Cache-Control': 'no-store' } });
+    });
+  }
+
+  return adminDb.runTransaction(async tx => {
+    const [batch, task] = await tx.getAll(batchRef, taskRef);
+    if (!batch.exists || !task.exists || task.get('workerLeaseId') !== workerLeaseId ||
+        !['running', 'delta_running'].includes(batch.get('status')) ||
+        !['syncing', 'delta_syncing'].includes(task.get('status'))) return denied();
+    const nowIso = new Date().toISOString();
+    if (action === 'heartbeat') {
+      tx.update(taskRef, { workerHeartbeatAt: nowIso });
+      return NextResponse.json({ ok: true });
+    }
+    if (action === 'progress') {
+      if (!['syncing', 'delta_syncing', 'synced', 'failed'].includes(body.status)) return denied();
+      const previous = task.get('progress') || {};
+      const progress = body.progress || previous;
+      const terminal = ['synced', 'failed'].includes(body.status);
+      const status = terminal && progress.failedMessages > 0 ? 'failed' : body.status;
+      const updates: Record<string, string | number> = { updatedAt: nowIso };
+      for (const key of ['estimatedMessages', 'migratedMessages', 'skippedDuplicates', 'failedMessages', 'migratedBytes']) {
+        const value = Number(progress[key] || 0);
+        if (!Number.isSafeInteger(value) || value < 0) return denied();
+        updates[`stats.${key}`] = Number(batch.get(`stats.${key}`) || 0) + value - Number(previous[key] || 0);
+      }
+      if (terminal) {
+        const completed = Number(batch.get('stats.completedMailboxes')) + Number(status === 'synced');
+        const failed = Number(batch.get('stats.failedMailboxes')) + Number(status === 'failed');
+        updates['stats.completedMailboxes'] = completed;
+        updates['stats.failedMailboxes'] = failed;
+        if (completed + failed === batch.get('stats.totalMailboxes')) {
+          updates.status = failed ? 'completed_with_errors' : 'synced_awaiting_cutover';
+        }
+      }
+      tx.update(taskRef, {
+        status, progress,
+        ...(body.watermark ? { watermark: body.watermark } : {}),
+        lastError: body.lastError || null, workerHeartbeatAt: nowIso, lastSyncedAt: nowIso,
+        ...(terminal ? { workerLeaseId: null, completedAt: nowIso } : {}),
+      });
+      tx.update(batchRef, updates);
+      return NextResponse.json({ ok: true });
+    }
+    if (action === 'errors') {
+      const errors: any[] = Array.isArray(body.errors) ? body.errors.slice(0, 100) : [];
+
+      for (const e of errors) {
+        const errRef = batchRef.collection('errors').doc();
+        tx.set(errRef, {
+          mailboxTaskId: taskId || '',
+          sourceEmail: String(e.sourceEmail || ''),
+          folder: String(e.folder || ''),
+          sourceMessageId: String(e.sourceMessageId || ''),
+          subject: null,
+          receivedAt: e.receivedAt || null,
+          errorCode: String(e.errorCode || 'UNKNOWN'),
+          errorMessage: String(e.errorMessage || 'Message failed to migrate').slice(0, 500),
+          retryable: Boolean(e.retryable),
+          retriedAt: null,
+          createdAt: nowIso,
+        });
+      }
+
+      return NextResponse.json({ ok: true, recorded: errors.length });
+    }
+
+    return NextResponse.json({ ok: false, error: 'Unsupported action' }, { status: 400 });
+  });
+}

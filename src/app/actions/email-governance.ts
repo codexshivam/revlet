@@ -420,9 +420,18 @@ export async function createLegalHold(
       createdAt: new Date().toISOString(),
     };
 
-    const ref = adminDb.collection('organizations').doc(orgId).collection('mailLegalHolds').doc();
+    const orgRef = adminDb.collection('organizations').doc(orgId);
+    const ref = orgRef.collection('mailLegalHolds').doc();
+    await adminDb.runTransaction(async (tx) => {
+      const orgSnap = await tx.get(orgRef);
+      if (!orgSnap.exists) throw new Error('Organization not found.');
+      if (orgSnap.get('status') === 'Pending Deletion') {
+        throw new Error('Organization is pending deletion and cannot accept new legal holds.');
+      }
+      tx.create(ref, { ...record, timestamp: FieldValue.serverTimestamp() });
+      tx.update(orgRef, { activeLegalHoldCount: FieldValue.increment(1) });
+    });
     const batch = adminDb.batch();
-    batch.create(ref, { ...record, timestamp: FieldValue.serverTimestamp() });
     const job = enqueueDeviceSync(batch, orgId, record.holdAllMailboxes ? [] : custodians);
     await batch.commit();
 

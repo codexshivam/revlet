@@ -64,6 +64,8 @@ export const SERVICE_PERMISSION_OPTIONS = [
   { id: 'Email: Read', label: 'Email: Read', group: 'Email Service', description: 'View mailboxes, aliases, and delivery status' },
   { id: 'Email: Add', label: 'Email: Add', group: 'Email Service', description: 'Create mailboxes, aliases, and groups' },
   { id: 'Email: Admin', label: 'Email: Admin', group: 'Email Service', description: 'Full Email Service and quota administration' },
+  { id: 'Migration: Read', label: 'Migration: Read', group: 'Email Service', description: 'View mail migration batches, progress, and error logs' },
+  { id: 'Migration: Manage', label: 'Migration: Manage', group: 'Email Service', description: 'Create, launch, pause, delta-sync, and purge mail migrations' },
   { id: 'Security: Admin', label: 'Security: Admin', group: 'Security & Compliance', description: 'Manage DLP rules, Quarantine Console, MFA & SIEM' },
   { id: 'Compliance: Admin', label: 'Compliance: Admin', group: 'Security & Compliance', description: 'Manage Legal Hold, eDiscovery & Transport rules' },
   { id: 'HelpDesk: Admin', label: 'HelpDesk: Admin', group: 'Security & Compliance', description: 'Reset mailbox passwords & unlock/suspend users' },

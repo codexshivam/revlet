@@ -405,20 +405,7 @@ export async function deleteOrganization(
 
     const orgRef = adminDb.collection('organizations').doc(orgId);
 
-    // Refuse deletion if any active Legal Hold protects this organization's mail data
-    const activeHoldsSnap = await orgRef
-      .collection('mailLegalHolds')
-      .where('status', '==', 'active')
-      .limit(1)
-      .get();
-    if (!activeHoldsSnap.empty) {
-      return {
-        success: false,
-        error: 'This organization has an active Legal Hold and cannot be deleted until all holds are released.',
-      };
-    }
-
-    // Atomically claim deletion lock inside a transaction so concurrent calls cannot race
+    // Atomically check active Legal Holds and claim deletion lock inside one transaction
     const claimResult = await adminDb.runTransaction(async (tx) => {
       const snap = await tx.get(orgRef);
       if (!snap.exists) {
@@ -427,6 +414,12 @@ export async function deleteOrganization(
       const data = snap.data() || {};
       if (data.status === 'Pending Deletion') {
         throw new Error('Deletion is already in progress for this organization.');
+      }
+      const holdsSnap = await tx.get(
+        orgRef.collection('mailLegalHolds').where('status', '==', 'active').limit(1)
+      );
+      if (!holdsSnap.empty || Number(data.activeLegalHoldCount || 0) > 0) {
+        throw new Error('LEGAL_HOLD_ACTIVE: This organization has an active Legal Hold and cannot be deleted until all holds are released.');
       }
       const prevStatus = String(data.status || 'Active');
       tx.update(orgRef, {
@@ -437,6 +430,8 @@ export async function deleteOrganization(
       });
       return { orgData: data, previousStatus: prevStatus };
     });
+
+    await invalidateOrgCache(orgId);
 
     const { orgData, previousStatus } = claimResult;
     const orgName = String(orgData.name || orgData.domain || orgId);
@@ -655,6 +650,39 @@ export async function deleteOrganization(
       ...privateSecretsSnap.docs.map((d) => d.ref),
       ...snsEventsSnap.docs.map((d) => d.ref),
     ];
+
+    // Also delete migrationBatches (+ mailboxes & errors), migrationArchives (+ Storage), and nested mailAppPasswords
+    const [migBatchesSnap, migArchivesSnap] = await Promise.all([
+      orgRef.collection('migrationBatches').get(),
+      orgRef.collection('migrationArchives').get(),
+    ]);
+    for (const mbDoc of migBatchesSnap.docs) {
+      const [tasksSnap, errsSnap] = await Promise.all([
+        mbDoc.ref.collection('mailboxes').get(),
+        mbDoc.ref.collection('errors').get(),
+      ]);
+      for (const t of tasksSnap.docs) subRefs.push(t.ref);
+      for (const e of errsSnap.docs) subRefs.push(e.ref);
+      subRefs.push(mbDoc.ref);
+    }
+    if (!migArchivesSnap.empty) {
+      const { getStorage } = await import('firebase-admin/storage');
+      const bucketName =
+        process.env.FIREBASE_STORAGE_BUCKET ||
+        process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
+        `${process.env.FIREBASE_PROJECT_ID || 'revlet'}.firebasestorage.app`;
+      const bucket = getStorage().bucket(bucketName);
+      await Promise.all(
+        migArchivesSnap.docs.map((ad) =>
+          bucket.file(String(ad.get('storagePath'))).delete({ ignoreNotFound: true }).catch(() => {})
+        )
+      );
+      for (const ad of migArchivesSnap.docs) subRefs.push(ad.ref);
+    }
+    for (const uDoc of mailUsersSnap.docs) {
+      const appPwSnap = await uDoc.ref.collection('appPasswords').get().catch(() => null);
+      if (appPwSnap) for (const ap of appPwSnap.docs) subRefs.push(ap.ref);
+    }
     for (const ref of subRefs) {
       ops.push((b) => b.delete(ref));
     }

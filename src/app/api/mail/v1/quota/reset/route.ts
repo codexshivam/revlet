@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
       );
     }
     try {
-      decodedToken = await adminAuth.verifyIdToken(bearerToken);
+      decodedToken = await adminAuth.verifyIdToken(bearerToken, true);
       if (!decodedToken?.uid) {
         return NextResponse.json(
           { ok: false, error: 'Unauthorized: Invalid authentication credentials.' },

@@ -110,6 +110,7 @@ export async function GET(req: NextRequest) {
         name: String(orgData.name || ''),
         domain: String(orgData.mailDomain || orgData.domain || '').toLowerCase(),
         mailServiceActive: Boolean(orgData.mailServiceActive),
+        allowUserSelfMigration: orgData.allowUserSelfMigration === true,
         enforceMfa: Boolean(orgData.enforceMfa),
       },
       mailbox: {

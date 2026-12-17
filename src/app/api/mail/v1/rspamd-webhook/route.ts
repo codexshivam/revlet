@@ -81,14 +81,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Unsupported content type' }, { status: 415 });
     }
 
-    const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
-    const rateLimit = await enforceRateLimit({ key: `rspamd:${clientIp}`, limit: 100, windowSec: 60, bucket: 'rspamd-webhook' });
-    if (!rateLimit.allowed) {
-      return NextResponse.json({ ok: false, error: 'Rate limited' }, {
-        status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) },
-      });
-    }
-
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       return NextResponse.json({ ok: false, error: 'Invalid hook payload.' }, { status: 400 });
     }
@@ -97,6 +89,15 @@ export async function POST(req: NextRequest) {
     // Stalwart sends original message headers before its own spam verdict, so never
     // trust sender-supplied X-Spam-Flag / X-Virus-* headers from this payload.
     const isStalwartHook = 'context' in payload || 'envelope' in payload;
+    if (!isStalwartHook) {
+      const clientIp = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || 'unknown';
+      const rateLimit = await enforceRateLimit({ key: `rspamd:${clientIp}`, limit: 100, windowSec: 60, bucket: 'rspamd-webhook' });
+      if (!rateLimit.allowed) {
+        return NextResponse.json({ ok: false, error: 'Rate limited' }, {
+          status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) },
+        });
+      }
+    }
     const action = typeof payload.action === 'string'
       ? payload.action.trim().toLowerCase()
       : sanitizeHeader(req.headers.get('x-spam-action') || '').toLowerCase();

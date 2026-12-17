@@ -42,3 +42,14 @@ export function reconcileUsage(org: Usage, now: Date) {
     },
   };
 }
+
+// Send only minute-level release totals to the billing panel.
+export function quotaReleases(buckets: Record<string, number>) {
+  const minutes = new Map<number, number>();
+  for (const [key, count] of Object.entries(buckets)) {
+    const sent = Date.parse(key.length === 13 ? key + ':59:59.999Z' : key);
+    const at = Math.ceil((sent + 86400000) / 60000) * 60000;
+    minutes.set(at, (minutes.get(at) ?? 0) + count);
+  }
+  return Array.from(minutes, ([at, count]) => ({ at, count })).sort((a, b) => a.at - b.at);
+}

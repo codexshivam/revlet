@@ -80,7 +80,7 @@ export function CommandPalette() {
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("email", "users"))}>
             <Mail className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
-            <span>Email Accounts</span>
+            <span>Users &amp; Alias</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate("/migrations")}>
             <Globe className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />

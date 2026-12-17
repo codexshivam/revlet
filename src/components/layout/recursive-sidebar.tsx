@@ -93,7 +93,7 @@ export function RecursiveSidebar({
         ]
       : [
           {
-            title: "Email Accounts",
+            title: "Users & Alias",
             icon: Mail,
             href: "/services/email/users",
             matchPrefixes: ["/services/email/users"],
@@ -132,7 +132,7 @@ export function RecursiveSidebar({
               ]
             : []),
           {
-            title: "Billing & Plan",
+            title: "Usage & Subscription",
             icon: CreditCard,
             href: "/services/email/billing",
             matchPrefixes: ["/services/email/billing"],
@@ -237,14 +237,8 @@ export function RecursiveSidebar({
 
       {/* Scrollable Navigation Sections */}
       <nav aria-label="Primary navigation" className="flex-1 min-h-0 overflow-y-auto px-4 custom-scrollbar space-y-4 pb-4">
-        <div>{renderNavList(generalItems)}</div>
-
-        <div>
-          <div className="px-2 pb-2 text-xs font-semibold text-muted-foreground">
-            Email Service
-          </div>
-          {renderNavList(serviceItems)}
-        </div>
+        <div className="border-y border-border py-3">{renderNavList(generalItems)}</div>
+        {renderNavList(serviceItems)}
       </nav>
 
       {/* Bottom Pinned Items */}

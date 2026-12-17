@@ -90,7 +90,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     const title = mfaStep === "enroll" ? "Set Up 2-Step Verification" : mfaStep === "verify" ? "2-Step Verification" : "Sign In"
-    document.title = `${title} | Revlet Platform`
+    document.title = `${title} | Revlet Admin Center`
   }, [mfaStep])
 
   const [mfaMethod, setMfaMethod] = useState<"totp" | "passkey" | "secondary_email">("totp")

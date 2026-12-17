@@ -1,6 +1,5 @@
 "use client"
 
-import Link from "next/link"
 
 import { DashboardShell } from "@/components/layout/dashboard-shell"
 import { Button } from "@/components/ui/button"
@@ -67,7 +66,6 @@ import {
   Eye,
   EyeOff,
   ShieldOff,
-  ArrowUpRight,
   ChevronDown,
   Inbox,
   CreditCard,
@@ -82,6 +80,7 @@ import { useActiveOrg } from "@/hooks/use-active-org"
 import { emailSlugToTab, emailTabToSlug } from "@/lib/org-routes"
 import { cn } from "@/lib/utils"
 import dynamic from "next/dynamic"
+import { BillingAttribution } from "@/components/services/billing-attribution"
 import { PageHeader } from "@/components/layout/page-header"
 import { EmptyOrgState } from "@/components/services/empty-org-state"
 import { EmailDomainRecords } from "@/components/services/email-domain-records"
@@ -141,35 +140,14 @@ function getDaysRemaining(recoverableUntil: string | null): number {
 }
 
 const EMAIL_SECTIONS = [
-  { value: "users", label: "Email Accounts", icon: Mail },
+  { value: "users", label: "Users & Alias", icon: Mail },
   { value: "groups", label: "Groups", icon: Users },
   { value: "shared", label: "Shared Inboxes", icon: Inbox },
   { value: "suspended", label: "Paused & Deleted", icon: Ban },
   { value: "governance", label: "Security & Compliance", icon: ShieldCheck },
-  { value: "billing", label: "Billing & Plan", icon: CreditCard },
+  { value: "billing", label: "Usage & Subscription", icon: CreditCard },
   { value: "settings", label: "Email Settings", icon: Settings2 },
 ] as const
-
-function SendingLimit({
-  label,
-  sent,
-  limit,
-}: {
-  label: string
-  sent: number
-  limit: number
-}) {
-  return (
-    <div className="min-w-0 space-y-2">
-      <p className="text-sm font-medium text-foreground">{label}</p>
-      <p className="text-sm tabular-nums text-muted-foreground">
-        {sent.toLocaleString()} of {limit.toLocaleString()} sent
-      </p>
-      {limit > 0 && <progress className="block h-2 w-full accent-zinc-800" aria-label={label} max={limit} value={Math.min(sent, limit)} />}
-      <p className="text-sm text-muted-foreground">{Math.max(0, limit - sent).toLocaleString()} sends remaining</p>
-    </div>
-  )
-}
 
 export default function EmailServiceAdminPage() {
   const { user, loading: authLoading } = useUser()
@@ -197,9 +175,11 @@ export default function EmailServiceAdminPage() {
     orgId: string
     canManage: boolean
     canCreateAccounts: boolean
+    releases: { at: number; count: number }[]
+    usageMonth: string
+    planExpiry: string | null
     assignedTier: "standard" | "pro" | null
     canDeactivate: boolean
-    canInvite: boolean
   } | null>(null)
   const canCreateAccounts = lifecycleAccess?.orgId === selectedOrgId && lifecycleAccess?.canCreateAccounts
   const canManageMailService = lifecycleAccess?.orgId === selectedOrgId && lifecycleAccess?.canManage
@@ -265,9 +245,15 @@ export default function EmailServiceAdminPage() {
   const requestedTab = emailSlugToTab(pathSection || emailSearchParams.get("tab"))
   const activeTab = requestedTab === "routing" || requestedTab === "domains" ? "settings" : requestedTab || "users"
 
+  const resolvedActiveTab = activeTab === "governance" && monthlyOutboundLimit < 25000 ? "users" : activeTab
+  const activeSectionTitle = EMAIL_SECTIONS.find((s) => s.value === resolvedActiveTab)?.label || "Users & Alias"
+
+  // Legacy query-string navigation can switch sections without changing layouts.
   useEffect(() => {
-    document.title = "Email Service | Revlet Platform"
-  }, [activeTab, isEffectiveServiceActive])
+    if (selectedOrgId && !isLoadingQuota) {
+      document.title = (isEffectiveServiceActive ? activeSectionTitle : "Email Setup") + " | Revlet Admin Center"
+    }
+  }, [activeSectionTitle, isEffectiveServiceActive, selectedOrgId, isLoadingQuota])
 
   type OrgImapPopDefaults = {
     popStatus: 'disabled' | 'all' | 'from_now';
@@ -651,11 +637,13 @@ export default function EmailServiceAdminPage() {
               })
               setLifecycleAccess({
                 orgId: selectedOrgId,
+                releases: stateRes.data.releases,
+                usageMonth: stateRes.data.usageMonth,
+                planExpiry: stateRes.data.planExpiry,
                 assignedTier: stateRes.data.assignedTier,
                 canManage: stateRes.data.canManageMailService,
                 canCreateAccounts: stateRes.data.canCreateMailAccounts,
                 canDeactivate: stateRes.data.canDeactivateMailService,
-                canInvite: stateRes.data.canInviteTeamMembers,
               })
               setServiceState({ orgId: selectedOrgId, active: stateRes.data.mailServiceActive })
               setDnsServiceActive(stateRes.data.dnsServiceActive)
@@ -1675,7 +1663,7 @@ export default function EmailServiceAdminPage() {
     return (
       <DashboardShell>
         <div className="space-y-5" aria-busy="true">
-          <PageHeader title="Email Service" description={<span role="status">Loading your workspace…</span>} />
+          <PageHeader title="Email Setup" description={<span role="status">Loading your workspace…</span>} />
           <Skeleton className="h-28 w-full rounded-xl" />
           <Skeleton className="h-52 w-full rounded-xl" />
         </div>
@@ -1732,7 +1720,7 @@ export default function EmailServiceAdminPage() {
     return (
       <DashboardShell>
         <div className="space-y-5">
-          <PageHeader title="Email Service" description={<span className="break-all text-sm">{selectedOrg.domain}</span>} />
+          <PageHeader title="Email Setup" description={<span className="break-all text-sm">{selectedOrg.domain}</span>} />
 
           {purgeDateLabel && (
             <div role="status" className="flex gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm text-amber-950 dark:text-amber-300">
@@ -1830,33 +1818,13 @@ export default function EmailServiceAdminPage() {
     )
   }
 
-  // Active Email Service Admin Center
-  const resolvedActiveTab = activeTab === "governance" && monthlyOutboundLimit < 25000 ? "users" : activeTab
-  const activeSectionTitle =
-    EMAIL_SECTIONS.find((s) => s.value === resolvedActiveTab)?.label || "Email Service"
-
   return (
     <DashboardShell>
       <div className="min-w-0 w-full space-y-6">
         <PageHeader
           title={activeSectionTitle}
           description={<span className="break-all text-sm">{selectedOrg.domain}</span>}
-          actions={
-            <>
-              {lifecycleAccess?.orgId === selectedOrgId && lifecycleAccess.canInvite && (
-                <Button asChild variant="outline" className="min-h-control-lg">
-                  <Link href={`/management/team?inviteOrg=${encodeURIComponent(selectedOrgId)}&preset=email-viewer`}>
-                    Invite to manage email
-                  </Link>
-                </Button>
-              )}
-              <Button asChild variant="outline" className="min-h-control-lg">
-                <a href="https://mail.revlet.me" target="_blank" rel="noreferrer">
-                  Open RevletMail <ArrowUpRight className="ml-1.5 size-4" aria-label="Opens in a new tab" />
-                </a>
-              </Button>
-            </>
-          }
+          actions={resolvedActiveTab === "billing" ? <BillingAttribution /> : undefined}
         />
 
         {activeTab !== "settings" && (missingDnsRecords.length > 0 || setupError) && !isLoadingQuota && (
@@ -1877,7 +1845,7 @@ export default function EmailServiceAdminPage() {
             <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
               <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
                 <div className="space-y-1">
-                  <h2 className="text-base font-semibold text-foreground">Email Accounts</h2>
+                  <h2 className="text-base font-semibold text-foreground">Users &amp; Alias</h2>
                   <p className="text-sm text-muted-foreground">Give each person their own address and inbox.</p>
                 </div>
                 {canCreateAccounts && (
@@ -2974,27 +2942,6 @@ export default function EmailServiceAdminPage() {
               <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} />
             </section>
 
-            <section aria-labelledby="email-limits-heading" aria-busy={isLoadingQuota} className="rounded-xl border border-border bg-card p-4 sm:p-6">
-              <h2 id="email-limits-heading" className="text-base font-semibold text-foreground">Sending Limits</h2>
-              <p className="mt-1 text-sm text-muted-foreground">These limits are shared by the whole workspace. An email sent to three recipients uses three sends.</p>
-              {isLoadingQuota ? <Skeleton className="mt-4 h-16" /> : lifecycleAccess?.orgId === selectedOrgId ? (
-                <div className="mt-4 grid gap-5 sm:grid-cols-2">
-                  <SendingLimit
-                    label="Last 24 Hours"
-                    sent={dailySentCount}
-                    limit={dailyOutboundLimit}
-                  />
-                  <SendingLimit
-                    label="This Calendar Month (UTC)"
-                    sent={monthlySentCount}
-                    limit={monthlyOutboundLimit}
-                  />
-                </div>
-              ) : (
-                <p className="mt-4 text-sm text-muted-foreground">Sending limits are unavailable. Refresh status to try again.</p>
-              )}
-            </section>
-
             <section aria-labelledby="email-imap-pop-heading" className="rounded-xl border border-border bg-card p-4 sm:p-6 space-y-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
@@ -3289,6 +3236,7 @@ export default function EmailServiceAdminPage() {
                 key={selectedOrgId}
                 orgId={selectedOrgId}
                 orgName={selectedOrg?.name || selectedOrg?.domain || "Organization"}
+                usage={lifecycleAccess?.orgId === selectedOrgId ? lifecycleAccess : null}
                 assignedTier={lifecycleAccess?.orgId === selectedOrgId ? lifecycleAccess.assignedTier : null}
                 dailySent={dailySentCount}
                 dailyLimit={dailyOutboundLimit}

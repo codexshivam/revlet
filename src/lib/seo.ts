@@ -30,7 +30,7 @@ export const PAGE_SEO = {
   },
   support: {
     path: '/support',
-    title: 'Help & Support | Revlet Admin Center',
+    title: 'Support | Revlet Admin Center',
     description:
       'Get answers about RevletMail setup, domain verification, mail migration, and team access in Revlet Admin Center.',
     ogTitle: 'Revlet Admin Center Help & Support',
@@ -43,12 +43,12 @@ export const PAGE_SEO = {
     description: 'See all your organizations and email status at a glance, and switch between them in one click.',
   },
   email: {
-    title: 'Email Service | Revlet Admin Center',
-    description: 'Manage business email accounts, groups, shared inboxes, compliance, and billing on your domain.',
+    title: 'Email Setup | Revlet Admin Center',
+    description: 'Connect your domain, verify mail records and set up RevletMail for your organization.',
   },
   migrations: {
     title: 'Data Migration | Revlet Admin Center',
-    description: 'Migrate email with zero downtime from Google Workspace, Microsoft 365, IMAP servers, or archives.',
+    description: 'Plan and track email transfers from Google Workspace, Microsoft 365, IMAP servers, or archives.',
   },
   team: {
     title: 'Team Management | Revlet Admin Center',
@@ -59,7 +59,7 @@ export const PAGE_SEO = {
     description: 'Manage your profile, security preferences, and account settings in Revlet Admin Center.',
   },
   notFound: {
-    title: 'Not Found Error',
+    title: 'Page Not Found | Revlet Admin Center',
     description: 'The page you are looking for does not exist or has moved.',
   },
 } as const;
@@ -85,6 +85,8 @@ export function buildPageMetadata({
     return {
       title: { absolute: title },
       description,
+      openGraph: { title, description },
+      twitter: { card: "summary", title, description },
       robots: { index: false, follow: false, googleBot: { index: false, follow: false } },
     };
   }

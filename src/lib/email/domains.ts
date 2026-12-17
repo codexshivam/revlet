@@ -1,3 +1,4 @@
+import { quotaReleases } from '@/lib/mail-usage';
 import { hasMailAccess, resolveOrgPlanTier, sendingLimits } from '@/lib/revenuecat-plans';
 import { log } from '@/lib/observability/logger';
 import { actionFailure } from '@/lib/security/api-error';
@@ -457,6 +458,9 @@ export async function getMailServiceState(idToken: string, orgId: string) {
         canDeactivateMailService: isOwner,
         canInviteTeamMembers: hasOrgPermission(permissions, "Org: Admin"),
         domain,
+        releases: quotaReleases(rolling.cleanedHourly),
+        usageMonth: new Date().toISOString().slice(0, 7),
+        planExpiry: typeof orgData.mailBillingExpiresAt === 'string' ? orgData.mailBillingExpiresAt : null,
         assignedTier: orgData.mailBillingProvider === 'admin_override' && hasMailAccess(orgData)
           ? resolveOrgPlanTier(orgData) : null,
         monthlyOutboundLimit: sendingLimits(orgData).monthlyLimit,

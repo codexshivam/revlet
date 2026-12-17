@@ -12,8 +12,7 @@ import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Mail, Loader2, Copy, Check, ChevronRight, ShieldCheck, ArrowUpRight } from "lucide-react"
-import Link from "next/link"
+import { Mail, Loader2, Copy, Check, ChevronRight, ShieldCheck } from "lucide-react"
 import { useUser, useFirestore } from "@/firebase"
 import { useActiveOrg } from "@/hooks/use-active-org"
 import { resolveOrgPlanTier } from "@/lib/revenuecat-plans"
@@ -260,41 +259,6 @@ export default function SupportPage() {
             </Button>
           }
         />
-
-        {/* Free vs Pro Tier Support Banner */}
-        <Card className="bg-card border-border shadow-none rounded-xl">
-          <CardContent className="p-5 flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <Badge
-                  variant="outline"
-                  className={
-                    isProTier
-                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                      : "bg-muted text-muted-foreground border-border"
-                  }
-                >
-                  {isProTier ? "Priority Support · Pro Plan" : "Standard Support · Standard Plan"}
-                </Badge>
-                <span className="text-xs font-mono text-muted-foreground">
-                  {isProTier ? "SLA: < 4 business hours" : "Response: 24–48 business hours"}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {isProTier
-                  ? "Your workspace has priority queue routing, migration engineering assistance, and deliverability escalation."
-                  : "Free workspaces include self-service documentation and standard best-effort ticket support."}
-              </p>
-            </div>
-            {!isProTier && (
-              <Button asChild size="sm" variant="outline">
-                <Link href="/services/email/billing">
-                  Upgrade to Pro <ArrowUpRight className="w-3.5 h-3.5 ml-1" />
-                </Link>
-              </Button>
-            )}
-          </CardContent>
-        </Card>
 
         {/* Ticket Submission Card */}
         <Card className="bg-card border-border shadow-none rounded-xl">

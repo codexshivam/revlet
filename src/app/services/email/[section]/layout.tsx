@@ -3,7 +3,7 @@ import { buildPageMetadata } from '@/lib/seo';
 
 const SECTION_SEO: Record<string, { title: string; description: string }> = {
   users: {
-    title: 'Email Accounts | Revlet Admin Center',
+    title: 'Users & Alias | Revlet Admin Center',
     description: 'Create, manage, suspend, and configure custom-domain business email accounts and aliases.',
   },
   groups: {
@@ -23,8 +23,8 @@ const SECTION_SEO: Record<string, { title: string; description: string }> = {
     description: 'Configure Quarantine Console, outbound DLP rules, Transport rules, Legal Holds, and SIEM audit logs.',
   },
   billing: {
-    title: 'Billing & Plan | Revlet Admin Center',
-    description: 'Manage your RevletMail subscription, sending quotas, and invoices.',
+    title: 'Usage & Subscription | Revlet Admin Center',
+    description: 'Check daily and monthly sending usage, review plan limits and manage your RevletMail subscription.',
   },
   settings: {
     title: 'Email Settings | Revlet Admin Center',
@@ -38,8 +38,10 @@ export async function generateMetadata({
   params: Promise<{ section: string }>;
 }): Promise<Metadata> {
   const { section } = await params;
-  const entry = SECTION_SEO[section] || {
-    title: 'Email Service | Revlet Admin Center',
+  const slug = section === 'shared' ? 'shared-mailboxes' :
+    ['routing', 'domains'].includes(section) ? 'settings' : section;
+  const entry = Object.hasOwn(SECTION_SEO, slug) ? SECTION_SEO[slug] : {
+    title: 'Email Setup | Revlet Admin Center',
     description: 'Manage custom-domain business email accounts, groups, shared inboxes, and settings.',
   };
   return buildPageMetadata(entry);

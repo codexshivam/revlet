@@ -7,8 +7,8 @@ import {
   ExternalLink,
   Loader2,
   Minus,
-  RefreshCw,
-  ShieldCheck,
+  Plus,
+
   Sparkles,
   AlertCircle,
 } from 'lucide-react';
@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import {
-  MAIL_CAPABILITY_MATRIX,
+
   REVENUECAT_PACKAGES,
   REVLET_MAIL_PLANS,
   type RevletBillingInterval,
@@ -38,6 +38,7 @@ interface EmailBillingPanelProps {
   dailyLimit: number;
   monthlySent: number;
   monthlyLimit: number;
+  usage: { releases: { at: number; count: number }[]; usageMonth: string; planExpiry: string | null } | null;
   assignedTier: RevletMailPlanTier | null;
   canManage: boolean;
   onPlanSynced?: (limits: {
@@ -67,9 +68,10 @@ export function EmailBillingPanel(props: EmailBillingPanelProps) {
 function OrganizationBilling({
   orgId,
   orgName,
-  dailySent,
+  dailySent: reportedDaily,
+  usage,
   dailyLimit,
-  monthlySent,
+  monthlySent: reportedMonthly,
   monthlyLimit,
   assignedTier,
   canManage,
@@ -104,7 +106,7 @@ function OrganizationBilling({
   const [synced, setVerified] = useState<State | null>(null);
   const verified: State | null = synced ?? (assignedTier ? {
     status: 'admin_override', tier: assignedTier, dailyLimit, monthlyLimit,
-    packageId: null, expires: null, legacy: false, blocked: true, reserved: false, pending: false,
+    packageId: null, expires: usage?.planExpiry ?? null, legacy: false, blocked: true, reserved: false, pending: false,
   } : null);
   const assigned = verified?.status === 'admin_override';
   const busy = React.useRef(false);
@@ -135,25 +137,17 @@ function OrganizationBilling({
   );
 
   const reconcile = useCallback(
-    async (manual = false) => {
+    async () => {
       if (!canManage || !user || busy.current) return;
       busy.current = true;
       setSyncing(true);
       try {
-        const data = await verify();
-        if (manual)
-          toast({
-            title: data.pending
-              ? 'Payment verification pending'
-              : data.tier
-                ? 'Subscription verified'
-                : 'No active plan confirmed',
-          });
+        await verify();
       } catch {
         setVerified(null);
         toast({
           title: 'Could not verify subscription',
-          description: 'Check your connection and sync again before paying.',
+          description: 'Check your connection and refresh this page before paying.',
         });
       } finally {
         busy.current = false;
@@ -184,6 +178,21 @@ function OrganizationBilling({
   }, [verified?.pending, verified?.blocked, verified?.tier, purchasingTier, reconcile]);
 
   const activePlan = verified?.tier ? REVLET_MAIL_PLANS[verified.tier] : null;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = window.setInterval(tick, 15000);
+    window.addEventListener('focus', tick);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', tick); };
+  }, []);
+  const date = new Date(now);
+  const nextMonth = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth()+1, 1));
+  const monthlySent = usage && usage.usageMonth < date.toISOString().slice(0,7) ? 0 : reportedMonthly;
+  const remaining = usage?.releases.filter(r => r.at > now);
+  const dailySent = remaining?.reduce((total,r)=>total+r.count,0) ?? reportedDaily;
+  const minutes = remaining?.length ? Math.ceil((remaining[0].at-now)/60000) : 0;
+  const days = verified?.expires ? Math.ceil((Date.parse(verified.expires)-now)/86400000) : Infinity;
+  const status = days <= 0 ? 'Expired' : days <= 7 ? 'Expiring in '+days+(days===1?' day':' days') : 'Active';
   const monthlyPct = Math.min(100, Math.round((monthlySent / Math.max(1, monthlyLimit)) * 100));
   const dailyPct = Math.min(100, Math.round((dailySent / Math.max(1, dailyLimit)) * 100));
   const isIndiaOrNepalLocale = useMemo(() => {
@@ -295,13 +304,13 @@ function OrganizationBilling({
       else
         toast({
           title: 'Payment awaiting verification',
-          description: 'Sync your plan before taking further action.',
+          description: 'Refresh this page before taking further action.',
         });
       if (mounted.current) void loadSnapshot();
     } catch {
       toast({
         title: 'Payment status unknown',
-        description: 'Do not pay again. Sync your plan or contact support.',
+        description: 'Do not pay again. Refresh this page or contact support.',
       });
       try {
         await verify();
@@ -325,12 +334,7 @@ function OrganizationBilling({
                 {activePlan?.name ??
                   (verified?.legacy ? 'Legacy access' : verified ? 'No active plan' : 'Plan unverified')}
               </h2>
-              <span className="inline-flex items-center rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-semibold text-foreground">
-                {activePlan?.slaLabel ?? 'Billing'}
-              </span>
-              <span className="inline-flex items-center rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-                {verified?.status === 'admin_override' ? 'Assigned by administrator' : 'Managed by RevenueCat'}
-              </span>
+              {activePlan && <span className={cn('inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold',days<=7?'border-amber-300 bg-amber-50 text-amber-900':'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300')}>{status}</span>}
             </div>
             <p className="text-xs text-muted-foreground">
               Email plan and sending usage for{' '}
@@ -358,20 +362,6 @@ function OrganizationBilling({
                 </a>
               </Button>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!canManage || loading || syncing || Boolean(purchasingTier)}
-              onClick={() => {
-                if (!assigned) void loadSnapshot();
-                void reconcile(true);
-              }}
-              className="h-control-sm"
-            >
-              <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', (loading || syncing) && 'animate-spin')} />
-              {syncing ? 'Syncing…' : 'Sync plan'}
-            </Button>
           </div>
         </div>
 
@@ -393,13 +383,10 @@ function OrganizationBilling({
                 style={{ width: `${monthlyPct}%` }}
               />
             </div>
-            <p className="text-xs">
-              Each recipient counts once. Daily usage rolls over 24 hours. Monthly usage resets on the first
-              day of each month at 00:00 UTC. No paid overages.
-            </p>
+            <p className="text-[11px] text-muted-foreground">Resets at {nextMonth.toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'})}, 12:00 AM UTC</p>
             {(verified?.pending || (verified?.blocked && !activePlan)) && (
               <p role="status">
-                Payment verification pending. Do not pay again. Sync or contact support if this continues.
+                Payment verification pending. Do not pay again. Refresh the page or contact support if this continues.
               </p>
             )}
             {verified?.status === 'billing_issue' && (
@@ -429,7 +416,7 @@ function OrganizationBilling({
               />
             </div>
             <p className="text-[11px] text-muted-foreground">
-              Incoming emails are always free and unlimited for every member of your organization.
+               {minutes ? 'Resets in '+Math.floor(minutes/60)+' hours '+minutes%60+' minutes' : 'No sends pending reset'}
             </p>
           </div>
         </div>
@@ -457,12 +444,8 @@ function OrganizationBilling({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-headline text-sm font-bold tracking-tight text-foreground">
-              Simple, Predictable Plans for Your Whole Team
+              Pricing Plans
             </h3>
-            <p className="text-xs text-muted-foreground">
-              Add unlimited team members on every plan. Upgrade only when your team sends more email or needs
-              compliance tools.
-            </p>
           </div>
 
           <div
@@ -610,59 +593,24 @@ function OrganizationBilling({
         </div>
       </div>
 
-      {/* 3. Plan Feature Comparison */}
-      <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
-        <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-          <div>
-            <h3 className="font-headline text-sm font-bold text-foreground">Compare Plans</h3>
-            <p className="text-xs text-muted-foreground">
-              Everything included in Standard and Pro, with no hidden per-user fees.
-            </p>
-          </div>
-          <ShieldCheck className="hidden h-5 w-5 text-muted-foreground sm:block" />
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-border bg-background text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <th className="px-5 py-2.5">Capability</th>
-                <th className="px-4 py-2.5">Standard ($4.99/mo · ₹400/mo IN/NP)</th>
-                <th className="px-4 py-2.5 text-foreground">Pro ($44.99/mo · ₹3,500/mo IN/NP)</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/80">
-              {MAIL_CAPABILITY_MATRIX.map((row) => (
-                <tr key={row.label} className="hover:bg-background/70">
-                  <td className="px-5 py-2.5 font-semibold text-foreground">{row.label}</td>
-                  <td className="px-4 py-2.5 text-muted-foreground">{row.standard}</td>
-                  <td className="px-4 py-2.5 font-semibold text-foreground">{row.pro}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 bg-background/70 px-5 py-3 text-[11px] text-muted-foreground">
-          <span>Billing and subscriptions managed by RevenueCat. Cancel anytime.</span>
-          <div className="flex items-center gap-3 font-medium">
-            <a
-              href="https://revlet.me/refund-policy/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline underline-offset-2 hover:text-foreground"
-            >
-              Refund Policy
-            </a>
-            <a
-              href="https://revlet.me/terms/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-foreground underline underline-offset-2 hover:text-foreground"
-            >
-              Terms of Service
-            </a>
-          </div>
-        </div>
-      </div>
+      <section className="divide-y rounded-xl border border-border/80 bg-card px-5">
+        <h3 className="py-4 text-sm font-bold">FAQs</h3>
+        {[
+          ['How are sends counted?', 'Each recipient counts as one send. Incoming email does not count toward your limits.'],
+          ['When do my limits reset?', 'Each send leaves the daily total after 24 hours. The countdown shows the next release. Monthly usage resets at midnight UTC on the first of each month.'],
+          ['What happens when I reach a limit?', 'Sending pauses until both limits have room. You can still receive email. There are no overage charges.'],
+          ['How do I change or cancel my plan?', assigned ? 'Your administrator manages this plan. Contact them to change or remove it.' : 'Open Manage subscription to review your renewal options. Contact support if you need help changing plans.'],
+          ['What if checkout closes before confirmation?', 'Refresh this page to check your payment. If verification is pending, contact support before paying again.'],
+        ].map(([question,answer])=><details key={question} className="group">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3.5 text-sm font-medium [&::-webkit-details-marker]:hidden">{question}<Plus className="size-4 shrink-0 text-muted-foreground group-open:rotate-45"/></summary>
+          <p className="pb-4 text-sm leading-6 text-muted-foreground">{answer}</p>
+        </details>)}
+      </section>
+      <footer className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+        <span>Cancel your subscription anytime.</span>
+        <a className="underline underline-offset-4" href="https://revlet.me/refund-policy/">Refund Policy</a>
+        <a className="underline underline-offset-4" href="https://revlet.me/terms/">Terms of Service</a>
+      </footer>
     </div>
   );
 }

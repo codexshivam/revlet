@@ -9,6 +9,7 @@ import {
   Settings,
   LayoutDashboard,
   Mail,
+  ArrowRightLeft,
   ExternalLink,
   LifeBuoy,
 } from "lucide-react"
@@ -74,6 +75,12 @@ export function RecursiveSidebar({
       icon: Mail,
       href: "/services/email",
       matchPrefixes: ["/services/email"],
+    },
+    {
+      title: "Data Migration",
+      icon: ArrowRightLeft,
+      href: "/migrations",
+      matchPrefixes: ["/migrations"],
     },
   ]
 

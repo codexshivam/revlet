@@ -93,8 +93,15 @@
       "indexes": []
     },
     {
-      "collectionGroup": "dns_snapshots",
-      "fieldPath": "records",
+      "collectionGroup": "migrationArchives",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "seen",
+      "fieldPath": "expireAt",
+      "ttl": true,
       "indexes": []
     },
     {

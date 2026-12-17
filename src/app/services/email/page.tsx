@@ -147,7 +147,7 @@ const EMAIL_SECTIONS = [
   { value: "suspended", label: "Paused & Deleted", icon: Ban },
   { value: "governance", label: "Security & Compliance", icon: ShieldCheck },
   { value: "billing", label: "Billing & Plan", icon: CreditCard },
-  { value: "settings", label: "Settings", icon: Settings2 },
+  { value: "settings", label: "Email Settings", icon: Settings2 },
 ] as const
 
 function SendingLimit({
@@ -1856,11 +1856,15 @@ export default function EmailServiceAdminPage() {
   }
 
   // Active Email Service Admin Center
+  const resolvedActiveTab = activeTab === "governance" && monthlyOutboundLimit < 25000 ? "users" : activeTab
+  const activeSectionTitle =
+    EMAIL_SECTIONS.find((s) => s.value === resolvedActiveTab)?.label || "Email Service"
+
   return (
     <DashboardShell>
       <div className="min-w-0 w-full space-y-6">
         <PageHeader
-          title="Email Service"
+          title={activeSectionTitle}
           description={<span className="break-all text-sm">{selectedOrg.domain}</span>}
           actions={
             <>
@@ -1890,15 +1894,7 @@ export default function EmailServiceAdminPage() {
           </div>
         )}
 
-        <Tabs value={activeTab === "governance" && monthlyOutboundLimit < 25000 ? "users" : activeTab} onValueChange={setActiveTab} activationMode="manual" className="space-y-4">
-          <TabsList aria-label="Email Service Sections" className="workspace-sections h-auto w-full justify-start rounded-none bg-transparent px-0 pt-0">
-            {EMAIL_SECTIONS.filter(({ value }) => value !== "governance" || monthlyOutboundLimit >= 25000).map(({ value, label, icon: Icon }) => (
-              <TabsTrigger key={value} value={value} className="min-h-control justify-start gap-2 whitespace-normal px-4 text-left text-sm font-medium text-muted-foreground data-[state=active]:bg-secondary data-[state=active]:text-secondary-foreground data-[state=active]:shadow-none">
-                <Icon className="size-4 shrink-0" aria-hidden="true" />{label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-
+        <Tabs value={resolvedActiveTab} onValueChange={setActiveTab} activationMode="manual" className="space-y-4">
           {/* =====================================================================
               TAB 1: USERS DIRECTORY
           ===================================================================== */}

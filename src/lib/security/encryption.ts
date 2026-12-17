@@ -81,7 +81,7 @@ export function decryptToken(
     if (prev) candidates.push(prev);
     // Dev v2 historically wrote SHA-256-derived records. Former fallback keys are read-only.
     if (process.env.NODE_ENV !== 'production') {
-      for (const secret of [readRuntimeSecret('TOKEN_ENCRYPTION_SECRET').previous, process.env.FIREBASE_SERVICE_ACCOUNT_KEY, process.env.CLOUDFLARE_DNS_TOKEN]) {
+      for (const secret of [readRuntimeSecret('TOKEN_ENCRYPTION_SECRET').previous, process.env.FIREBASE_SERVICE_ACCOUNT_KEY]) {
         if (secret?.trim()) candidates.push(crypto.createHash('sha256').update(secret.trim()).digest());
       }
     }
@@ -92,7 +92,6 @@ export function decryptToken(
       readRuntimeSecret('TOKEN_ENCRYPTION_SECRET').current,
       readRuntimeSecret('TOKEN_ENCRYPTION_SECRET').previous,
       process.env.FIREBASE_SERVICE_ACCOUNT_KEY,
-      process.env.CLOUDFLARE_DNS_TOKEN,
     ].filter((v): v is string => !!v && v.trim().length > 0);
     for (const sec of legacySecrets) {
       candidates.push(crypto.createHash('sha256').update(sec.trim()).digest());

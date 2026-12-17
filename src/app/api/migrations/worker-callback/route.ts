@@ -58,8 +58,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Unauthorized worker signature' }, { status: 401 });
   }
 
-  // Enforce single-use nonce to prevent replay of non-terminal callbacks
-  const nonceHash = crypto.createHash('sha256').update(`${tsHeader}:${nonceHeader}`).digest('hex').slice(0, 40);
+  // Enforce single-use nonce using canonical numeric timestamp and distinguish duplicate vs DB failure
+  const canonicalTs = Number(tsHeader);
+  const nonceHash = crypto.createHash('sha256').update(`${canonicalTs}:${nonceHeader}`).digest('hex').slice(0, 40);
   try {
     await adminDb
       .collection('system')
@@ -67,8 +68,11 @@ export async function POST(req: NextRequest) {
       .collection('seen')
       .doc(nonceHash)
       .create({ expireAt: new Date(Date.now() + MAX_SKEW_MS) });
-  } catch {
-    return NextResponse.json({ ok: false, error: 'Replayed worker callback' }, { status: 409 });
+  } catch (err: any) {
+    if (err?.code === 6 || /already exists/i.test(String(err?.message || ''))) {
+      return NextResponse.json({ ok: false, error: 'Replayed worker callback' }, { status: 409 });
+    }
+    return NextResponse.json({ ok: false, error: 'Temporary callback replay store error' }, { status: 503 });
   }
 
   let body: any;

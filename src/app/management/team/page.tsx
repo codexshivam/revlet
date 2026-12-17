@@ -184,8 +184,9 @@ export default function TeamManagementPage() {
   }, [user])
 
   useEffect(() => {
+    const reqRef = teamRequestRef
     void fetchTeamData()
-    return () => { teamRequestRef.current++ }
+    return () => { reqRef.current++ }
   }, [fetchTeamData])
 
   // Support ?inviteOrg={orgId}&preset=dns-viewer shortcut from the DNS page
@@ -204,7 +205,7 @@ export default function TeamManagementPage() {
     setInviteOrgAccess({
       [matched.id]: {
         mode: "services",
-        permissions: preset === "dns-viewer" ? ["DNS: Read"] : ["Email: Read"],
+        permissions: ["Email: Read"],
       },
     })
     setIsInviteOpen(true)
@@ -222,7 +223,7 @@ export default function TeamManagementPage() {
   const buildOrgPermissionsPayload = (orgIds: string[], accessMap: OrgAccessMap): Record<string, string[]> => {
     const out: Record<string, string[]> = {}
     for (const oid of orgIds) {
-      const cfg = accessMap[oid] || { mode: "services", permissions: ["DNS: Read", "Email: Read"] }
+      const cfg = accessMap[oid] || { mode: "services", permissions: ["Email: Read"] }
       out[oid] = cfg.mode === "admin" ? [...ADMIN_ALL_PERMISSIONS] : cfg.permissions
     }
     return out
@@ -243,7 +244,7 @@ export default function TeamManagementPage() {
     setInviteOrgIds(initialIds)
     const initialMap: OrgAccessMap = {}
     for (const oid of initialIds) {
-      initialMap[oid] = { mode: "services", permissions: ["DNS: Read", "Email: Read"] }
+      initialMap[oid] = { mode: "services", permissions: ["Email: Read"] }
     }
     setInviteOrgAccess(initialMap)
     setIsInviteOpen(true)
@@ -349,7 +350,7 @@ export default function TeamManagementPage() {
                 ? servicePerms
                 : fallbackServicePerms.length > 0
                 ? fallbackServicePerms
-                : ["DNS: Read", "Email: Read"],
+                : ["Email: Read"],
           }
     }
     setEditOrgAccess(initialMap)
@@ -542,7 +543,7 @@ export default function TeamManagementPage() {
       if (!selectedOrgIds.includes(orgId) && !orgAccessMap[orgId]) {
         setOrgAccessMap((prev) => ({
           ...prev,
-          [orgId]: { mode: "services", permissions: ["DNS: Read", "Email: Read"] },
+          [orgId]: { mode: "services", permissions: ["Email: Read"] },
         }))
       }
     }
@@ -558,7 +559,7 @@ export default function TeamManagementPage() {
         const next = { ...prev }
         for (const oid of allIds) {
           if (!next[oid]) {
-            next[oid] = { mode: "services", permissions: ["DNS: Read", "Email: Read"] }
+            next[oid] = { mode: "services", permissions: ["Email: Read"] }
           }
         }
         return next
@@ -627,10 +628,7 @@ export default function TeamManagementPage() {
                       permissions:
                         mode === "admin"
                           ? [...ADMIN_ALL_PERMISSIONS]
-                          : prev[oid]?.permissions.filter((p) => p !== ORG_ADMIN_PERMISSION) || [
-                              "DNS: Read",
-                              "Email: Read",
-                            ],
+                          : ["Email: Read"],
                     },
                   }))
                 }

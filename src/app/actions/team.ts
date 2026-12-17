@@ -30,6 +30,7 @@ const PRIVILEGED_PERMISSIONS = new Set<string>([
   ORG_ADMIN_PERMISSION,
   'DNS: Admin',
   'Email: Admin',
+  'Migration: Manage',
   'Security: Admin',
   'Compliance: Admin',
   'HelpDesk: Admin',

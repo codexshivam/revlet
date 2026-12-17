@@ -231,7 +231,7 @@ export default function EmailServiceAdminPage() {
     ? serviceState.active
     : Boolean(selectedOrg?.mailServiceActive)
 
-  const [dnsServiceActive, setDnsServiceActive] = useState<boolean>(() => Boolean(selectedOrg?.cloudflareZoneId))
+  const [dnsServiceActive, setDnsServiceActive] = useState<boolean>(false)
   const [monthlyOutboundLimit, setMonthlyOutboundLimit] = useState<number>(() => selectedOrg?.mailMonthlyLimit ?? 1000)
   const [dailyOutboundLimit, setDailyOutboundLimit] = useState<number>(() => selectedOrg?.mailDailyLimit ?? 100)
   const [monthlySentCount, setMonthlySentCount] = useState<number>(() => selectedOrg?.mailMonthlySent ?? 0)
@@ -243,7 +243,7 @@ export default function EmailServiceAdminPage() {
 
   useEffect(() => {
     if (selectedOrg) {
-      setDnsServiceActive(Boolean(selectedOrg.cloudflareZoneId))
+      setDnsServiceActive(false)
       setMonthlyOutboundLimit(selectedOrg.mailMonthlyLimit ?? 1000)
       setDailyOutboundLimit(selectedOrg.mailDailyLimit ?? 100)
       setMonthlySentCount(selectedOrg.mailMonthlySent ?? 0)
@@ -1789,11 +1789,9 @@ export default function EmailServiceAdminPage() {
                 <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
                   {areCoreRecordsVerified
                     ? "All required DNS records are verified. Turn on email to start creating accounts for your team."
-                    : dnsServiceActive
-                      ? "Revlet can automatically add the required DNS records to your domain. If you currently use another email provider, review your MX records in DNS Management first."
-                      : hasDomainRecords
-                        ? "Open the DNS settings at your domain provider, add each required record shown below, and then click Check My Records."
-                        : "Revlet will prepare the DNS records you need to publish at your domain provider."}
+                    : hasDomainRecords
+                      ? "Open the DNS settings at your domain provider, add each required record shown below, and then click Check My Records."
+                      : "Revlet Admin Center will prepare the DNS records you need to publish at your domain provider."}
                 </p>
               </div>
               {hasDomainRecords && (
@@ -1830,19 +1828,8 @@ export default function EmailServiceAdminPage() {
                 <Button onClick={areCoreRecordsVerified ? handleActivateService : handleSyncDnsRecords} disabled={!canManageMailService || setupBusy} className="min-h-control-lg w-full bg-primary text-primary-foreground hover:bg-primary/90 sm:w-auto">
                   {setupBusy && <Loader2 className="mr-2 size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />}
                   {isActivating ? "Turning On Email…" : isSyncingDns ? "Checking Domain…" : isLoadingQuota
-                    ? "Loading Setup…" : areCoreRecordsVerified ? "Turn On Email" : dnsServiceActive
-                      ? "Add Required Records" : hasDomainRecords ? "Check My Records" : "Prepare Records"}
+                    ? "Loading Setup…" : areCoreRecordsVerified ? "Turn On Email" : hasDomainRecords ? "Check My Records" : "Prepare Records"}
                 </Button>
-                {dnsServiceActive && !areCoreRecordsVerified && hasDomainRecords && (
-                  <Button variant="outline" className="min-h-control-lg w-full sm:w-auto" onClick={() => loadAllMailData(true)} disabled={setupBusy}>
-                    Re-check DNS
-                  </Button>
-                )}
-                {dnsServiceActive && !areCoreRecordsVerified && (
-                  <Button variant="outline" asChild className="min-h-control-lg w-full sm:w-auto">
-                    <Link href="/services/dns">Open DNS Management</Link>
-                  </Button>
-                )}
                 {!isLoadingQuota && !lifecycleAccess && (
                   <Button variant="outline" className="min-h-control-lg" onClick={() => loadAllMailData(true)} disabled={setupBusy}>Try Again</Button>
                 )}

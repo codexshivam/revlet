@@ -29,7 +29,6 @@ export function SetupChecklist() {
   if (!activeOrg || dismissed || activeOrg.ownerId !== user?.uid) return null
 
   const hasDomain = Boolean(activeOrg.domain)
-  const hasDns = Boolean(activeOrg.cloudflareZoneId || activeOrg.dnsRequested)
   const hasMail = Boolean(activeOrg.mailServiceActive)
   const memberCount = Array.isArray((activeOrg as any).memberIds)
     ? (activeOrg as any).memberIds.length
@@ -44,12 +43,6 @@ export function SetupChecklist() {
       label: "Register organization",
       done: hasDomain,
       href: buildOrgRoute("overview"),
-    },
-    {
-      id: "dns",
-      label: "Connect DNS management",
-      done: hasDns,
-      href: buildOrgRoute("dns"),
     },
     {
       id: "email",

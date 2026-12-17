@@ -28,7 +28,6 @@ const ALLOWED_ALL_PERMISSIONS = new Set<string>([
 
 const PRIVILEGED_PERMISSIONS = new Set<string>([
   ORG_ADMIN_PERMISSION,
-  'DNS: Admin',
   'Email: Admin',
   'Migration: Manage',
   'Security: Admin',

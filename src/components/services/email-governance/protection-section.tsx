@@ -40,11 +40,11 @@ export function MailProtectionSection({ visible, user, orgId, canSecurityAdmin, 
             Protect sensitive information (DLP)
           </CardTitle>
           <CardDescription>
-            Data Loss Prevention &amp; compliance scanning is disabled on the Free plan.
+            Data Loss Prevention &amp; compliance scanning is disabled on the Standard plan.
           </CardDescription>
         </CardHeader>
         <CardContent className="text-xs text-muted-foreground">
-          Upgrade to the <strong>Paid plan ($29/mo · ₹2,700/mo)</strong> in the Billing tab to enable DLP rules, Legal Holds, and SIEM audit logging.
+          Upgrade to the <strong>Pro plan ($44.99/mo · ₹3,500/mo IN/NP)</strong> in the Billing tab to enable DLP rules, Legal Holds, and SIEM audit logging.
         </CardContent>
       </Card>
       )}

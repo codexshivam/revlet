@@ -1,3 +1,4 @@
+import { sendingLimits } from '@/lib/revenuecat-plans';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { readBoundedJson } from '@/lib/security/request-json';
 import { resolveMailRole } from '@/lib/mail-role';
@@ -195,8 +196,8 @@ export async function POST(req: NextRequest) {
         name: orgData.name,
         domain,
         enforceMfa: Boolean(orgData.enforceMfa),
-        monthlyOutboundLimit: orgData.mailMonthlyLimit ?? 1000,
-        dailyOutboundLimit: orgData.mailDailyLimit ?? 100,
+        monthlyOutboundLimit: sendingLimits(orgData).monthlyLimit,
+        dailyOutboundLimit: sendingLimits(orgData).dailyLimit,
         monthlySentCount: rolling.monthlySentCount,
         dailySentCount: rolling.dailySentCount,
       },

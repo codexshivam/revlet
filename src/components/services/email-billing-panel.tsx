@@ -12,6 +12,7 @@ import {
   Sparkles,
   AlertCircle,
 } from 'lucide-react';
+import { knownPackage, productFor } from '@/lib/billing-catalog';
 import { useUser } from '@/firebase';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/hooks/use-toast';
@@ -20,7 +21,6 @@ import {
   MAIL_CAPABILITY_MATRIX,
   REVENUECAT_PACKAGES,
   REVLET_MAIL_PLANS,
-  resolvePlanFromLimits,
   type RevletBillingInterval,
   type RevletMailPlanTier,
 } from '@/lib/revenuecat-plans';
@@ -38,19 +38,39 @@ interface EmailBillingPanelProps {
   dailyLimit: number;
   monthlySent: number;
   monthlyLimit: number;
-  monthlyOverageSent?: number;
   canManage: boolean;
-  onPlanSynced?: (limits: { dailyLimit: number; monthlyLimit: number; tier: RevletMailPlanTier }) => void;
+  onPlanSynced?: (limits: {
+    dailyLimit: number;
+    monthlyLimit: number;
+    tier: RevletMailPlanTier | null;
+  }) => void;
 }
 
-export function EmailBillingPanel({
+type State = {
+  status: string;
+  expires: string | null;
+  tier: RevletMailPlanTier | null;
+  dailyLimit: number;
+  monthlyLimit: number;
+  packageId: string | null;
+  legacy: boolean;
+  blocked: boolean;
+  reserved: boolean;
+  pending: boolean;
+};
+
+export function EmailBillingPanel(props: EmailBillingPanelProps) {
+  return <OrganizationBilling key={props.orgId} {...props} />;
+}
+
+function OrganizationBilling({
   orgId,
   orgName,
   dailySent,
   dailyLimit,
   monthlySent,
   monthlyLimit,
-  monthlyOverageSent = 0,
+
   canManage,
   onPlanSynced,
 }: EmailBillingPanelProps) {
@@ -80,108 +100,131 @@ export function EmailBillingPanel({
     }
   }, [orgId]);
 
-  useEffect(() => {
-    void loadSnapshot();
-  }, [loadSnapshot]);
+  const [verified, setVerified] = useState<State | null>(null);
+  const busy = React.useRef(false);
+  const mounted = React.useRef(true);
+  const notify = React.useRef(onPlanSynced);
+  notify.current = onPlanSynced;
 
-  const syncWithServer = useCallback(
-    async (currentSnap: OrgBillingSnapshot, silent = false) => {
-      if (!user || !orgId) return;
+  const verify = useCallback(
+    async (action = 'sync', attempt?: string, packageId?: string): Promise<State> => {
+      if (!user || !canManage) throw Error('Billing permission required');
+      const token = await user.getIdToken();
+      const response = await fetch('/api/billing/revenuecat/sync', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orgId, action, attempt, packageId }),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!response.ok) throw Error('Verification failed');
+      const data = await response.json();
+      if (!data.ok) throw Error('Verification failed');
+      if (mounted.current) {
+        setVerified(data);
+        if (!data.legacy) notify.current?.(data);
+      }
+      return data;
+    },
+    [canManage, user, orgId],
+  );
+
+  const reconcile = useCallback(
+    async (manual = false) => {
+      if (!canManage || !user || busy.current) return;
+      busy.current = true;
       setSyncing(true);
       try {
-        const idToken = await user.getIdToken();
-        const res = await fetch('/api/billing/revenuecat/sync', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            orgId,
-            activeEntitlements: currentSnap.activeEntitlements,
-            productId: currentSnap.activeProductIds[0] || null,
-            expirationDate: currentSnap.expirationDate,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) {
-          throw new Error(data.error || 'Could not synchronize plan limits.');
-        }
-        onPlanSynced?.({
-          dailyLimit: Number(data.dailyLimit),
-          monthlyLimit: Number(data.monthlyLimit),
-          tier: data.tier as RevletMailPlanTier,
-        });
-        if (!silent) {
+        const data = await verify();
+        if (manual)
           toast({
-            title: 'Plan synchronized',
-            description: `${data.planName} quotas (${Number(data.monthlyLimit).toLocaleString()}/mo, ${Number(data.dailyLimit).toLocaleString()}/day) are now active for ${orgName}.`,
+            title: data.pending
+              ? 'Payment verification pending'
+              : data.tier
+                ? 'Subscription verified'
+                : 'No active plan confirmed',
           });
-        }
-      } catch (err: unknown) {
-        if (!silent) {
-          toast({
-            title: 'Sync failed',
-            description: err instanceof Error ? err.message : 'Could not update organization quotas.',
-            variant: 'destructive',
-          });
-        }
+      } catch {
+        setVerified(null);
+        toast({
+          title: 'Could not verify subscription',
+          description: 'Check your connection and sync again before paying.',
+        });
       } finally {
+        busy.current = false;
         setSyncing(false);
       }
     },
-    [user, orgId, orgName, onPlanSynced]
+    [canManage, user, verify],
   );
 
-  const effectiveTier: RevletMailPlanTier = useMemo(() => {
-    const limitTier = resolvePlanFromLimits(monthlyLimit);
-    if (snapshot?.configured && snapshot.tier === 'pro') return 'pro';
-    return limitTier;
-  }, [snapshot, monthlyLimit]);
+  useEffect(() => {
+    mounted.current = true;
+    if (canManage) {
+      void loadSnapshot();
+      void reconcile();
+    } else setLoading(false);
+    const online = () => void reconcile();
+    window.addEventListener('online', online);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('online', online);
+    };
+  }, [canManage, loadSnapshot, reconcile]);
 
-  const activePlan = REVLET_MAIL_PLANS[effectiveTier];
+  useEffect(() => {
+    if (!(verified?.pending || (verified?.blocked && !verified.tier)) || purchasingTier) return;
+    const timers = [3000, 12000, 45000].map((ms) => window.setTimeout(() => void reconcile(), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [verified?.pending, verified?.blocked, verified?.tier, purchasingTier, reconcile]);
 
+  const activePlan = verified?.tier ? REVLET_MAIL_PLANS[verified.tier] : null;
   const monthlyPct = Math.min(100, Math.round((monthlySent / Math.max(1, monthlyLimit)) * 100));
   const dailyPct = Math.min(100, Math.round((dailySent / Math.max(1, dailyLimit)) * 100));
-  const effectiveMonthlyOverage =
-    effectiveTier === 'pro' ? Math.max(monthlyOverageSent, Math.max(0, monthlySent - monthlyLimit)) : 0;
-  const estimatedOverageUsd = ((effectiveMonthlyOverage / 1000) * 0.2).toFixed(2);
-
-  const isIndiaLocale = useMemo(() => {
+  const isIndiaOrNepalLocale = useMemo(() => {
     if (typeof window === 'undefined') return false;
     try {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
       const lang = (navigator.language || '').toLowerCase();
-      return tz === 'Asia/Kolkata' || tz === 'Asia/Calcutta' || lang.endsWith('-in');
+      return (
+        tz === 'Asia/Kolkata' ||
+        tz === 'Asia/Calcutta' ||
+        tz === 'Asia/Kathmandu' ||
+        lang.endsWith('-in') ||
+        lang.endsWith('-np')
+      );
     } catch {
       return false;
     }
   }, []);
 
-  const getPackageFor = (tier: 'pro', billingInterval: RevletBillingInterval) => {
+  const getPackageFor = (tier: RevletMailPlanTier, billingInterval: RevletBillingInterval) => {
     const key =
-      billingInterval === 'annual'
-        ? REVENUECAT_PACKAGES.pro_annual
-        : REVENUECAT_PACKAGES.pro_monthly;
+      tier === 'pro'
+        ? billingInterval === 'annual'
+          ? REVENUECAT_PACKAGES.pro_annual
+          : REVENUECAT_PACKAGES.pro_monthly
+        : billingInterval === 'annual'
+          ? REVENUECAT_PACKAGES.standard_annual
+          : REVENUECAT_PACKAGES.standard_monthly;
     return snapshot?.packagesById?.[key] || null;
   };
 
-  const formatDisplayPrice = (tier: 'pro') => {
+  const formatDisplayPrice = (tier: RevletMailPlanTier) => {
     const pkg = getPackageFor(tier, interval);
     const liveFormatted = pkg?.webBillingProduct?.currentPrice?.formattedPrice;
     if (liveFormatted) return liveFormatted;
     const spec = REVLET_MAIL_PLANS[tier];
-    if (isIndiaLocale) {
+    if (isIndiaOrNepalLocale) {
       return interval === 'annual'
         ? `₹${spec.annualPriceInr.toLocaleString('en-IN')}`
         : `₹${spec.monthlyPriceInr.toLocaleString('en-IN')}`;
     }
     return interval === 'annual'
-      ? `$${spec.annualPriceUsd}`
-      : `$${spec.monthlyPriceUsd}`;
+      ? `$${spec.annualPriceUsd.toFixed(2)}`
+      : `$${spec.monthlyPriceUsd.toFixed(2)}`;
   };
 
-  const handleUpgrade = async (tier: 'pro') => {
+  const handleUpgrade = async (tier: RevletMailPlanTier) => {
     if (!canManage) {
       toast({
         title: 'Permission required',
@@ -194,7 +237,8 @@ export function EmailBillingPanel({
     if (!snapshot?.configured) {
       toast({
         title: 'Billing checkout unavailable',
-        description: 'Online plan upgrades are temporarily unavailable. Please try again later or contact support.',
+        description:
+          'Online plan upgrades are temporarily unavailable. Please try again later or contact support.',
         variant: 'destructive',
       });
       return;
@@ -204,32 +248,62 @@ export function EmailBillingPanel({
     if (!pkg) {
       toast({
         title: 'Plan unavailable',
-        description: 'The selected billing plan is not currently available. Please try again later or contact support.',
+        description:
+          'The selected billing plan is not currently available. Please try again later or contact support.',
         variant: 'destructive',
       });
       return;
     }
 
+    if (busy.current || verified?.blocked || verified?.pending || !verified) return;
+    if (
+      !pkg.webBillingProduct ||
+      !knownPackage(pkg.identifier) ||
+      pkg.identifier !== tier + '_' + interval ||
+      pkg.webBillingProduct.identifier !== productFor(pkg.identifier, snapshot.isTestStore)
+    ) {
+      toast({ title: 'Checkout product mismatch', description: 'Contact support before purchasing.' });
+      return;
+    }
+    const attempt = crypto.randomUUID();
+    busy.current = true;
     setPurchasingTier(tier);
     try {
-      const { snapshot: updatedSnap, cancelled } = await purchaseOrgPackage({
+      const approval = await verify('begin', attempt, pkg.identifier);
+      if (!approval.reserved) {
+        toast({ title: 'An existing subscription or checkout needs review.' });
+        return;
+      }
+      if (!mounted.current) {
+        await verify('cancel', attempt);
+        return;
+      }
+      const { cancelled } = await purchaseOrgPackage({
         orgId,
         rcPackage: pkg,
         customerEmail: user?.email || undefined,
       });
-      setSnapshot(updatedSnap);
-      if (cancelled) {
-        toast({ title: 'Checkout cancelled' });
-        return;
-      }
-      await syncWithServer(updatedSnap, false);
-    } catch (err: unknown) {
+      const result = await verify(cancelled ? 'cancel' : 'sync', attempt);
+      if (result.packageId === pkg.identifier) toast({ title: 'Subscription verified' });
+      else if (cancelled && !result.blocked && !result.pending) toast({ title: 'Checkout cancelled' });
+      else
+        toast({
+          title: 'Payment awaiting verification',
+          description: 'Sync your plan before taking further action.',
+        });
+      if (mounted.current) void loadSnapshot();
+    } catch {
       toast({
-        title: 'Checkout failed',
-        description: err instanceof Error ? err.message : 'Unable to complete purchase.',
-        variant: 'destructive',
+        title: 'Payment status unknown',
+        description: 'Do not pay again. Sync your plan or contact support.',
       });
+      try {
+        await verify();
+      } catch {
+        setVerified(null);
+      }
     } finally {
+      busy.current = false;
       setPurchasingTier(null);
     }
   };
@@ -242,25 +316,34 @@ export function EmailBillingPanel({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-headline text-base font-semibold text-foreground">
-                Current Plan: {activePlan.name}
+                {activePlan?.name ??
+                  (verified?.legacy ? 'Legacy access' : verified ? 'No active plan' : 'Plan unverified')}
               </h2>
               <span className="inline-flex items-center rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] font-semibold text-foreground">
-                {activePlan.slaLabel}
+                {activePlan?.slaLabel ?? 'Billing'}
               </span>
               <span className="inline-flex items-center rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
                 Managed by RevenueCat
               </span>
             </div>
             <p className="text-xs text-muted-foreground">
-              Email plan and sending usage for <span className="font-semibold text-foreground">{orgName}</span>.
-              {snapshot?.expirationDate && effectiveTier !== 'free' && (
-                <> Next billing date: <span className="font-medium text-foreground">{new Date(snapshot.expirationDate).toLocaleDateString()}</span>.</>
+              Email plan and sending usage for{' '}
+              <span className="font-semibold text-foreground">{orgName}</span>.
+              {canManage && verified?.expires && (
+                <>
+                  {' '}
+                  Access verified through{' '}
+                  <span className="font-medium text-foreground">
+                    {new Date(verified.expires).toLocaleDateString()}
+                  </span>
+                  .
+                </>
               )}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {snapshot?.managementUrl && (
+            {canManage && snapshot?.managementUrl && (
               <Button variant="outline" size="sm" asChild className="h-control-sm">
                 <a href={snapshot.managementUrl} target="_blank" rel="noopener noreferrer">
                   <CreditCard className="mr-1.5 h-3.5 w-3.5" />
@@ -273,12 +356,10 @@ export function EmailBillingPanel({
               type="button"
               variant="outline"
               size="sm"
-              disabled={!canManage || loading || syncing}
-              onClick={async () => {
-                const fresh = await loadSnapshot();
-                if (fresh?.configured) {
-                  await syncWithServer(fresh, false);
-                }
+              disabled={!canManage || loading || syncing || Boolean(purchasingTier)}
+              onClick={() => {
+                void loadSnapshot();
+                void reconcile(true);
               }}
               className="h-control-sm"
             >
@@ -301,21 +382,30 @@ export function EmailBillingPanel({
               <div
                 className={cn(
                   'h-full rounded-full transition-all duration-300',
-                  effectiveMonthlyOverage > 0 ? 'bg-amber-600' : 'bg-primary'
+                  monthlySent > monthlyLimit ? 'bg-amber-600' : 'bg-primary',
                 )}
                 style={{ width: `${monthlyPct}%` }}
               />
             </div>
-            {effectiveTier === 'pro' && effectiveMonthlyOverage > 0 ? (
-              <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
-                Overage This Month: {effectiveMonthlyOverage.toLocaleString()} extra emails (${estimatedOverageUsd} estimated at $0.20 / 1,000).
+            <p className="text-xs">
+              Each recipient counts once. Daily usage rolls over 24 hours. Monthly usage resets on the first
+              day of each month at 00:00 UTC. No paid overages.
+            </p>
+            {(verified?.pending || (verified?.blocked && !activePlan)) && (
+              <p role="status">
+                Payment verification pending. Do not pay again. Sync or contact support if this continues.
               </p>
-            ) : (
-              <p className="text-[11px] text-muted-foreground">
-                {activePlan.overagePer1kUsd !== null
-                  ? `Includes 25,000 sends/month, plus seamless overages at $${activePlan.overagePer1kUsd.toFixed(2)} per 1,000 extra emails.`
-                  : 'Upgrade to Paid for 25,000 monthly sends, unlimited aliases, compliance tools, and priority support.'}
+            )}
+            {verified?.status === 'billing_issue' && (
+              <p role="alert">
+                Renewal payment needs attention. Update your payment method in subscription management.
               </p>
+            )}
+            {verified?.status === 'canceling' && (
+              <p role="status">Renewal is canceled. Access continues until the date shown above.</p>
+            )}
+            {activePlan && (
+              <p>Use subscription management or contact support to change your plan or billing interval.</p>
             )}
           </div>
 
@@ -342,7 +432,8 @@ export function EmailBillingPanel({
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-950 dark:text-amber-300">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
             <div>
-              Online checkout is currently being finalized. Please check back shortly or contact support to upgrade your plan.
+              Online checkout is currently being finalized. Please check back shortly or contact support to
+              upgrade your plan.
             </div>
           </div>
         )}
@@ -363,7 +454,8 @@ export function EmailBillingPanel({
               Simple, Predictable Plans for Your Whole Team
             </h3>
             <p className="text-xs text-muted-foreground">
-              Add unlimited team members on every plan. Upgrade only when your team sends more email or needs compliance tools.
+              Add unlimited team members on every plan. Upgrade only when your team sends more email or needs
+              compliance tools.
             </p>
           </div>
 
@@ -379,7 +471,7 @@ export function EmailBillingPanel({
                 'rounded-md px-3 py-1.5 font-semibold transition-all',
                 interval === 'monthly'
                   ? 'bg-card text-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
+                  : 'text-muted-foreground hover:text-foreground',
               )}
             >
               Monthly
@@ -391,7 +483,7 @@ export function EmailBillingPanel({
                 'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition-all',
                 interval === 'annual'
                   ? 'bg-card text-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground'
+                  : 'text-muted-foreground hover:text-foreground',
               )}
             >
               <span>Annual</span>
@@ -403,20 +495,19 @@ export function EmailBillingPanel({
         </div>
 
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {(['free', 'pro'] as const).map((tierKey) => {
+          {(['standard', 'pro'] as const).map((tierKey) => {
             const plan = REVLET_MAIL_PLANS[tierKey];
-            const isCurrent = effectiveTier === tierKey;
-            const isPaid = tierKey !== 'free';
+            const isCurrent = verified?.packageId === tierKey + '_' + interval;
+            const isPro = tierKey === 'pro';
             const isPurchasing = purchasingTier === tierKey;
+            const monthlyEquivInr = Math.round(plan.annualPriceInr / 12).toLocaleString('en-IN');
 
             return (
               <div
                 key={tierKey}
                 className={cn(
                   'flex flex-col rounded-xl border bg-card p-5 transition-shadow',
-                  isPaid
-                    ? 'border-zinc-950 shadow-sm ring-1 ring-ring/10'
-                    : 'border-border/90'
+                  isPro ? 'border-zinc-950 shadow-sm ring-1 ring-ring/10' : 'border-border/90',
                 )}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -439,22 +530,20 @@ export function EmailBillingPanel({
                 <div className="mt-4 pb-4 border-b border-border">
                   <div className="flex items-baseline gap-1.5">
                     <span className="font-headline text-3xl font-bold tracking-tight text-foreground">
-                      {isPaid ? formatDisplayPrice(tierKey) : isIndiaLocale ? '₹0' : '$0'}
+                      {formatDisplayPrice(tierKey)}
                     </span>
                     <span className="text-xs font-medium text-muted-foreground">
-                      {!isPaid ? '/ month' : interval === 'annual' ? '/ year' : '/ month'}
+                      {interval === 'annual' ? '/ year' : '/ month'}
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] font-medium text-muted-foreground">
-                    {!isPaid
-                      ? 'Free forever — no credit card required'
-                      : interval === 'annual'
-                      ? isIndiaLocale
-                        ? '₹2,250/mo equivalent · 2 months free ($290 USD)'
-                        : `$${plan.annualMonthlyEquivalentUsd.toFixed(2)}/mo equivalent · 2 months free (₹27,000 INR)`
-                      : isIndiaLocale
-                      ? 'Billed monthly · $29 USD / month'
-                      : 'Billed monthly · ₹2,700 INR / month'}
+                    {interval === 'annual'
+                      ? isIndiaOrNepalLocale
+                        ? `₹${monthlyEquivInr}/mo equivalent · 2 months free ($${plan.annualPriceUsd.toFixed(2)} USD)`
+                        : `$${plan.annualMonthlyEquivalentUsd.toFixed(2)}/mo equivalent · 2 months free (₹${plan.annualPriceInr.toLocaleString('en-IN')} INR IN/NP)`
+                      : isIndiaOrNepalLocale
+                        ? `Billed monthly · India & Nepal INR ($${plan.monthlyPriceUsd.toFixed(2)} USD)`
+                        : `Billed monthly · ₹${plan.monthlyPriceInr.toLocaleString('en-IN')} INR in India & Nepal`}
                   </p>
                 </div>
 
@@ -474,34 +563,38 @@ export function EmailBillingPanel({
                 </ul>
 
                 <div className="mt-5 pt-2">
-                  {!isPaid ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled
-                      className="w-full h-control font-semibold"
-                    >
-                      {isCurrent ? 'Active Default Plan' : 'Included Base Tier'}
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      disabled={isCurrent || Boolean(purchasingTier) || !canManage}
-                      onClick={() => void handleUpgrade(tierKey)}
-                      className="w-full h-control font-semibold bg-primary text-primary-foreground hover:bg-primary/90"
-                    >
-                      {isPurchasing ? (
-                        <>
-                          <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                          Opening checkout…
-                        </>
-                      ) : isCurrent ? (
-                        'Current Plan'
-                      ) : (
-                        `Upgrade to ${plan.name}`
-                      )}
-                    </Button>
-                  )}
+                  <Button
+                    type="button"
+                    variant={isPro ? 'default' : 'outline'}
+                    disabled={
+                      !verified ||
+                      verified.blocked ||
+                      verified.pending ||
+                      loading ||
+                      syncing ||
+                      !canManage ||
+                      Boolean(purchasingTier) ||
+                      !getPackageFor(tierKey, interval)
+                    }
+                    onClick={() => void handleUpgrade(tierKey)}
+                    className={cn(
+                      'w-full h-control font-semibold',
+                      isPro && 'bg-primary text-primary-foreground hover:bg-primary/90',
+                    )}
+                  >
+                    {isPurchasing ? (
+                      <>
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                        Opening checkout…
+                      </>
+                    ) : isCurrent ? (
+                      'Current Plan'
+                    ) : verified?.blocked ? (
+                      'Manage existing subscription'
+                    ) : (
+                      `Subscribe to ${plan.name}`
+                    )}
+                  </Button>
                 </div>
               </div>
             );
@@ -513,11 +606,9 @@ export function EmailBillingPanel({
       <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
           <div>
-            <h3 className="font-headline text-sm font-bold text-foreground">
-              Compare Plans
-            </h3>
+            <h3 className="font-headline text-sm font-bold text-foreground">Compare Plans</h3>
             <p className="text-xs text-muted-foreground">
-              Everything included in Free and Paid, with no hidden per-user fees.
+              Everything included in Standard and Pro, with no hidden per-user fees.
             </p>
           </div>
           <ShieldCheck className="hidden h-5 w-5 text-muted-foreground sm:block" />
@@ -527,25 +618,23 @@ export function EmailBillingPanel({
             <thead>
               <tr className="border-b border-border bg-background text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 <th className="px-5 py-2.5">Capability</th>
-                <th className="px-4 py-2.5">Free</th>
-                <th className="px-4 py-2.5 text-foreground">Paid ($29/mo · ₹2,700/mo)</th>
+                <th className="px-4 py-2.5">Standard ($4.99/mo · ₹400/mo IN/NP)</th>
+                <th className="px-4 py-2.5 text-foreground">Pro ($44.99/mo · ₹3,500/mo IN/NP)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/80">
               {MAIL_CAPABILITY_MATRIX.map((row) => (
                 <tr key={row.label} className="hover:bg-background/70">
                   <td className="px-5 py-2.5 font-semibold text-foreground">{row.label}</td>
-                  <td className="px-4 py-2.5 text-muted-foreground">{row.free}</td>
-                  <td className="px-4 py-2.5 font-semibold text-foreground">{row.paid}</td>
+                  <td className="px-4 py-2.5 text-muted-foreground">{row.standard}</td>
+                  <td className="px-4 py-2.5 font-semibold text-foreground">{row.pro}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/80 bg-background/70 px-5 py-3 text-[11px] text-muted-foreground">
-          <span>
-            Billing and subscriptions managed by RevenueCat. Cancel anytime.
-          </span>
+          <span>Billing and subscriptions managed by RevenueCat. Cancel anytime.</span>
           <div className="flex items-center gap-3 font-medium">
             <a
               href="https://revlet.me/refund-policy/"

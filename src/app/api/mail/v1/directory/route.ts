@@ -1,3 +1,4 @@
+import { sendingLimits } from '@/lib/revenuecat-plans';
 import { handleApiError } from '@/lib/security/api-error';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import crypto from 'crypto';
@@ -176,8 +177,8 @@ export async function GET(req: NextRequest) {
         mailServiceActive: Boolean(orgData.mailServiceActive),
         catchAllUserId: orgData.mailCatchAllUserId || null,
         catchAllEmail: orgData.mailCatchAllEmail || null,
-        monthlyOutboundLimit: orgData.mailMonthlyLimit ?? 1000,
-        dailyOutboundLimit: orgData.mailDailyLimit ?? 100,
+        monthlyOutboundLimit: sendingLimits(orgData).monthlyLimit,
+        dailyOutboundLimit: sendingLimits(orgData).dailyLimit,
         monthlySentCount: rolling.monthlySentCount,
         dailySentCount: rolling.dailySentCount,
       },

@@ -24,7 +24,7 @@ const SECTION_SEO: Record<string, { title: string; description: string }> = {
   },
   billing: {
     title: 'Billing & Plan | Revlet Admin Center',
-    description: 'Manage your RevletMail subscription, sending quotas, overages, and invoices.',
+    description: 'Manage your RevletMail subscription, sending quotas, and invoices.',
   },
   settings: {
     title: 'Email Settings | Revlet Admin Center',

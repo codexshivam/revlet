@@ -257,14 +257,14 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
         <Card className="border-border/80 shadow-none">
           <CardHeader>
             <CardTitle className="font-medium text-foreground">
-              Legal &amp; Compliance Tools Disabled on Free Plan
+              Legal &amp; Compliance Tools Disabled on Standard Plan
             </CardTitle>
             <CardDescription>
-              Litigation holds, eDiscovery bundle exports, and compliance retention are not active on the Free plan.
+              Litigation holds, eDiscovery bundle exports, and compliance retention are not active on the Standard plan.
             </CardDescription>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Upgrade to the <strong>Paid plan ($29/mo · ₹2,700/mo)</strong> in the Billing tab to unlock Legal Holds, eDiscovery exports, DLP rules, and SIEM audit logs.
+            Upgrade to the <strong>Pro plan ($44.99/mo · ₹3,500/mo IN/NP)</strong> in the Billing tab to unlock Legal Holds, eDiscovery exports, DLP rules, and SIEM audit logs.
           </CardContent>
         </Card>
       )}
@@ -280,14 +280,14 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
         <Card className="border-border/80 shadow-none">
           <CardHeader>
             <CardTitle className="font-medium text-foreground">
-              SIEM Activity Logging Disabled on Free Plan
+              SIEM Activity Logging Disabled on Standard Plan
             </CardTitle>
             <CardDescription>
-              SIEM audit log recording and exports (JSON, NDJSON, CSV, CEF) are disabled for Free organizations to minimize storage and operating costs.
+              SIEM audit log recording and exports (JSON, NDJSON, CSV, CEF) are disabled on the Standard plan to minimize storage and operating costs.
             </CardDescription>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Upgrade to the <strong>Paid plan ($29/mo · ₹2,700/mo)</strong> in the Billing tab to enable immutable SIEM audit logging and exports.
+            Upgrade to the <strong>Pro plan ($44.99/mo · ₹3,500/mo IN/NP)</strong> in the Billing tab to enable immutable SIEM audit logging and exports.
           </CardContent>
         </Card>
       )}

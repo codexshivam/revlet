@@ -5,7 +5,8 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
-import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
+import { rollingUsage } from '@/lib/mail-usage';
+import { sendingLimits } from '@/lib/revenuecat-plans';
 
 // Short-TTL in-memory caches to cut Firestore reads by ~80% on outbound mail bursts
 const CACHE_TTL_MS = 60_000;
@@ -194,6 +195,8 @@ export async function POST(req: NextRequest) {
         return { allowed: false, smtpCode: 451, smtpMessage: 'Organization outbound email is paused.' };
       }
 
+      const {dailyLimit,monthlyLimit}=sendingLimits(d);
+      if (!dailyLimit || !monthlyLimit) return {allowed:false,smtpCode:451,smtpMessage:'451 4.7.1 Active mail subscription required.'};
       // Idempotent reservation: return existing submission state so callers reconcile instead of re-sending
       if (existingSubmissionSnap?.get('refunded') === true && existingSubmissionSnap.get('smtpQueueId') === body.smtpQueueId) {
         return { allowed: false, smtpCode: 451, smtpMessage: 'Prior queue attempt was refunded.' };
@@ -225,61 +228,30 @@ export async function POST(req: NextRequest) {
           },
           dailySent: d.mailDailySent ?? 0,
           monthlySent: d.mailMonthlySent ?? 0,
-          dailyLimit: d.mailDailyLimit ?? 100,
-          monthlyLimit: d.mailMonthlyLimit ?? 1000,
+          dailyLimit,
+          monthlyLimit,
         };
       }
 
       const now = new Date();
       const nowMs = now.getTime();
-      const oneDayAgo = nowMs - 24 * 60 * 60 * 1000;
-      const thirtyDaysAgo = nowMs - 30 * 24 * 60 * 60 * 1000;
-
-      const currentHourKey = now.toISOString().slice(0, 13); // e.g. "2026-11-13T11"
-      const currentDayKey = now.toISOString().slice(0, 10); // e.g. "2026-11-13"
-
-      const dailyLimit = d.mailDailyLimit ?? 100;
-      const monthlyLimit = d.mailMonthlyLimit ?? 1000;
-
-      // 1. Calculate 24-hour rolling sent count from hourly buckets
-      const existingHourly: Record<string, number> = d.mailHourlyBuckets || {};
-      const activeHourly: Record<string, number> = {};
-      let rollingDailySent = 0;
-
-      for (const [key, count] of Object.entries(existingHourly)) {
-        const bucketTime = new Date(key + ':00:00.000Z').getTime();
-        if (!isNaN(bucketTime) && bucketTime >= oneDayAgo) {
-          const val = typeof count === 'number' ? count : 0;
-          rollingDailySent += val;
-          activeHourly[key] = val;
-        }
-      }
-
-      // If hourly buckets not initialized but legacy dailyBucket was set within last 24h:
-      if (Object.keys(existingHourly).length === 0 && d.mailDailyBucket) {
-        const legacyTime = new Date(d.mailDailyBucket + 'T00:00:00.000Z').getTime();
-        if (!isNaN(legacyTime) && legacyTime >= oneDayAgo) {
-          rollingDailySent = d.mailDailySent ?? 0;
-        }
-      }
+      const thirtyDaysAgo = nowMs - 30 * 86400000;
+      const currentDayKey = now.toISOString().slice(0,10);
+      const instant = now.toISOString();
+      const {buckets:activeHourly,count:rollingDailySent,hourly}=rollingUsage(d,nowMs);
 
       // 2. Calculate Monthly Sent Count for Current UTC Calendar Month independently
       // (never pull last month's rolling 24h sends into a new calendar month).
       const currentMonthKey = now.toISOString().slice(0, 7); // e.g. "2026-11"
-      const isNewMonth = Boolean(d.mailMonthlyBucket && d.mailMonthlyBucket !== currentMonthKey);
+      const isNewMonth = Boolean(d.mailMonthlyBucket && d.mailMonthlyBucket < currentMonthKey);
       const currentMonthlySent = isNewMonth ? 0 : Math.max(0, Number(d.mailMonthlySent ?? 0));
 
-      if (typeof d.mailHourlyLimit === 'number' && (activeHourly[currentHourKey] || 0) + recipientCount > d.mailHourlyLimit) {
+      if (typeof d.mailHourlyLimit === 'number' && hourly + recipientCount > d.mailHourlyLimit) {
         return { allowed: false, dailySent: rollingDailySent, monthlySent: currentMonthlySent, dailyLimit, monthlyLimit, smtpCode: 451, smtpMessage: '451 4.7.1 Organization hourly outbound quota reached.' };
       }
       const projectedDaily = rollingDailySent + recipientCount;
       const projectedMonthly = currentMonthlySent + recipientCount;
-      const overagesEnabled = resolveOrgPlanTier(d) === 'pro' && d.mailOveragesEnabled !== false;
-      // Paid plans with overages allow sends up to a 2x abuse ceiling while metering overage counts.
-      const effectiveDailyCap = overagesEnabled ? dailyLimit * 2 : dailyLimit;
-      const effectiveMonthlyCap = overagesEnabled ? monthlyLimit * 2 : monthlyLimit;
-
-      if (projectedDaily > effectiveDailyCap || projectedMonthly > effectiveMonthlyCap) {
+      if (projectedDaily > dailyLimit || projectedMonthly > monthlyLimit) {
         return {
           allowed: false,
           smtpCode: 451,
@@ -291,13 +263,8 @@ export async function POST(req: NextRequest) {
         };
       }
 
-      const prevMonthlyOverage = isNewMonth ? 0 : Math.max(0, Number(d.mailMonthlyOverageSent ?? 0));
-      const newMonthlyOverage = overagesEnabled
-        ? Math.max(prevMonthlyOverage, Math.max(0, projectedMonthly - monthlyLimit))
-        : 0;
-      const newDailyOverage = overagesEnabled
-        ? Math.max(0, projectedDaily - dailyLimit)
-        : 0;
+      const newMonthlyOverage = isNewMonth ? 0 : Number(d.mailMonthlyOverageSent || 0);
+      const newDailyOverage = 0;
 
       if (submissionRef) {
         const groupRecipients: Record<string, string[]> = {};
@@ -347,13 +314,14 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      activeHourly[currentHourKey] = (activeHourly[currentHourKey] || 0) + recipientCount;
+      activeHourly[instant] = hourly + recipientCount;
       activeDaily[currentDayKey] = (activeDaily[currentDayKey] || 0) + recipientCount;
 
       tx.update(orgRef, {
         mailHourlyBuckets: activeHourly,
         mailDailyBuckets: activeDaily,
         mailDailySent: projectedDaily,
+        mailQuotaSentToday: projectedDaily,
         mailMonthlySent: projectedMonthly,
         mailDailyOverageSent: newDailyOverage,
         mailMonthlyOverageSent: newMonthlyOverage,
@@ -485,15 +453,14 @@ export async function PATCH(req: NextRequest) {
         const created = String(record.get('createdAt'));
         const hour = created.slice(0,13), day = created.slice(0,10), month = created.slice(0,7);
         const hourly = { ...org.mailHourlyBuckets }, daily = { ...org.mailDailyBuckets };
-        if (hour in hourly) hourly[hour] = Math.max(0, hourly[hour] - count);
-        if (day in daily) daily[day] = Math.max(0, daily[day] - count);
-        const rolling = Object.entries(hourly).reduce((sum,[key,v]) =>
-          Date.parse(key + ':00:00Z') >= nowMs - 86400000 ? sum + Number(v) : sum, 0);
-        const monthly = Math.max(0, Number(org.mailMonthlySent || 0) - (org.mailMonthlyBucket === month ? count : 0));
-        const overagesEnabled = resolveOrgPlanTier(org) === 'pro' && org.mailOveragesEnabled !== false;
-        tx.update(orgRef, { mailHourlyBuckets: hourly, mailDailyBuckets: daily, mailDailySent: rolling, mailMonthlySent: monthly,
-          mailDailyOverageSent: overagesEnabled ? Math.max(0, rolling - (org.mailDailyLimit ?? 100)) : 0,
-          mailMonthlyOverageSent: overagesEnabled ? Math.max(0, monthly - (org.mailMonthlyLimit ?? 1000)) : 0 });
+        const key = created in hourly ? created : hour;
+        if (Date.parse(created)>Number(org.mailDailyResetMs || 0) && key in hourly) hourly[key] = Math.max(0, hourly[key] - count);
+        const samePeriod=org.mailMonthlyBucket===month && Date.parse(created)>Number(org.mailMonthlyResetMs || 0);
+        if (samePeriod && day in daily) daily[day] = Math.max(0, daily[day] - count);
+        const rolling=rollingUsage({mailHourlyBuckets:hourly},nowMs);
+        const monthly=Math.max(0,Number(org.mailMonthlySent || 0)-(samePeriod?count:0));
+        tx.update(orgRef,{mailHourlyBuckets:rolling.buckets,mailDailyBuckets:daily,mailDailySent:rolling.count,
+          mailQuotaSentToday:rolling.count,mailMonthlySent:monthly,mailDailyOverageSent:0});
         tx.update(docRef, { refunded: true, submissionStatus: 'failed', updatedAt: new Date(nowMs).toISOString() });
         return;
       }

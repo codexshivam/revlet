@@ -1,3 +1,4 @@
+import { sendingLimits } from '@/lib/revenuecat-plans';
 import { log } from '@/lib/observability/logger';
 import { actionFailure } from '@/lib/security/api-error';
 import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
@@ -456,8 +457,8 @@ export async function getMailServiceState(idToken: string, orgId: string) {
         canDeactivateMailService: isOwner,
         canInviteTeamMembers: hasOrgPermission(permissions, "Org: Admin"),
         domain,
-        monthlyOutboundLimit: orgData.mailMonthlyLimit ?? 1000,
-        dailyOutboundLimit: orgData.mailDailyLimit ?? 100,
+        monthlyOutboundLimit: sendingLimits(orgData).monthlyLimit,
+        dailyOutboundLimit: sendingLimits(orgData).dailyLimit,
         monthlySentCount: rolling.monthlySentCount,
         dailySentCount: rolling.dailySentCount,
         monthlyOverageSent:
@@ -561,10 +562,7 @@ export async function activateMailService(idToken: string, orgId: string) {
       emailForwardingActive: false,
       emailRoutingActive: false,
       emailServiceActive: false,
-      mailMonthlyLimit: orgData.mailMonthlyLimit ?? 1000,
-      mailDailyLimit: orgData.mailDailyLimit ?? 100,
-      mailMonthlySent: orgData.mailMonthlySent ?? 0,
-      mailDailySent: orgData.mailDailySent ?? 0,
+      // Billing and quota transactions own plan limits and usage counters.
       mailCatchAllUserId: orgData.mailCatchAllUserId ?? null,
       mailCatchAllEmail: orgData.mailCatchAllEmail ?? null,
       mailDeactivatedAt: null,

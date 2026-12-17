@@ -2,20 +2,18 @@
 
 import {
   Purchases,
+  ErrorCode,
   type CustomerInfo,
   type Offering,
   type Package,
 } from '@revenuecat/purchases-js';
-import {
-  resolvePlanFromEntitlements,
-  type RevletMailPlanTier,
-} from '@/lib/revenuecat-plans';
+import { resolvePlanFromEntitlements, type RevletMailPlanTier } from '@/lib/revenuecat-plans';
 
 export interface OrgBillingSnapshot {
   configured: boolean;
   isTestStore: boolean;
   orgId: string;
-  tier: RevletMailPlanTier;
+  tier: RevletMailPlanTier | null;
   activeEntitlements: string[];
   activeProductIds: string[];
   expirationDate: string | null;
@@ -62,19 +60,13 @@ function summarizeCustomerInfo(
   orgId: string,
   customerInfo: CustomerInfo,
   offering: Offering | null,
-  isTestStore: boolean
+  isTestStore: boolean,
 ): OrgBillingSnapshot {
   const activeEntitlements = Object.keys(customerInfo.entitlements.active || {});
   const resolved = resolvePlanFromEntitlements(activeEntitlements);
 
-  const activeEntObj =
-    customerInfo.entitlements.active?.[resolved.tier] ||
-    Object.values(customerInfo.entitlements.active || {})[0] ||
-    null;
-
-  const expDate = activeEntObj?.expirationDate
-    ? new Date(activeEntObj.expirationDate).toISOString()
-    : null;
+  const activeEntObj = resolved.tier ? customerInfo.entitlements.active?.[resolved.tier] : null;
+  const expDate = activeEntObj?.expirationDate ? new Date(activeEntObj.expirationDate).toISOString() : null;
 
   const packagesById: Record<string, Package> = {};
   for (const pkg of offering?.availablePackages || []) {
@@ -98,14 +90,14 @@ function summarizeCustomerInfo(
   };
 }
 
-export async function fetchOrgBillingSnapshot(orgId: string): Promise<OrgBillingSnapshot> {
+async function readSnapshot(orgId: string): Promise<OrgBillingSnapshot> {
   const apiKey = getRevenueCatPublicApiKey();
   if (!apiKey) {
     return {
       configured: false,
       isTestStore: false,
       orgId,
-      tier: 'free',
+      tier: null,
       activeEntitlements: [],
       activeProductIds: [],
       expirationDate: null,
@@ -126,43 +118,34 @@ export async function fetchOrgBillingSnapshot(orgId: string): Promise<OrgBilling
   return summarizeCustomerInfo(orgId, customerInfo, currentOffering, isRevenueCatTestStoreKey(apiKey));
 }
 
-export async function purchaseOrgPackage(params: {
-  orgId: string;
-  rcPackage: Package;
-  customerEmail?: string;
-}): Promise<{
-  snapshot: OrgBillingSnapshot;
-  cancelled: boolean;
-}> {
-  const apiKey = getRevenueCatPublicApiKey();
-  const purchases = await getPurchasesForOrg(params.orgId);
+// The SDK has one mutable app user per tab. Hold it through purchase completion.
+let tail: Promise<void> = Promise.resolve();
+function serialized<T>(work: () => Promise<T>): Promise<T> {
+  const result = tail.then(work);
+  tail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+export function fetchOrgBillingSnapshot(orgId: string) {
+  return serialized(() => readSnapshot(orgId));
+}
 
-  try {
-    const result = await purchases.purchase({
-      rcPackage: params.rcPackage,
-      ...(params.customerEmail ? { customerEmail: params.customerEmail } : {}),
-    });
-    const offerings = await purchases.getOfferings();
-    const currentOffering = offerings.current || offerings.all?.default || null;
-    return {
-      snapshot: summarizeCustomerInfo(
-        params.orgId,
-        result.customerInfo,
-        currentOffering,
-        isRevenueCatTestStoreKey(apiKey)
-      ),
-      cancelled: false,
-    };
-  } catch (err: unknown) {
-    const maybeErr = err as { errorCode?: number | string; userCancelled?: boolean; message?: string };
-    if (
-      maybeErr?.userCancelled ||
-      String(maybeErr?.errorCode || '').toLowerCase().includes('cancel') ||
-      String(maybeErr?.message || '').toLowerCase().includes('cancel')
-    ) {
-      const snapshot = await fetchOrgBillingSnapshot(params.orgId);
-      return { snapshot, cancelled: true };
+export function purchaseOrgPackage(params: { orgId: string; rcPackage: Package; customerEmail?: string }) {
+  return serialized(async () => {
+    const purchases = await getPurchasesForOrg(params.orgId);
+    try {
+      await purchases.purchase({
+        rcPackage: params.rcPackage,
+        ...(params.customerEmail ? { customerEmail: params.customerEmail } : {}),
+      });
+      return { cancelled: false };
+    } catch (err) {
+      if ((err as { errorCode?: unknown })?.errorCode === ErrorCode.UserCancelledError) {
+        return { cancelled: true };
+      }
+      throw err;
     }
-    throw err;
-  }
+  });
 }

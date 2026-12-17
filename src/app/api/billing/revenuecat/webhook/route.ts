@@ -1,16 +1,12 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { adminDb } from '@/firebase/admin';
-import { invalidateOrgCache } from '@/lib/cache/upstash';
-import { Timestamp } from 'firebase-admin/firestore';
-import {
-  resolvePlanFromEntitlements,
-  REVLET_MAIL_PLANS,
-} from '@/lib/revenuecat-plans';
-import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
+import { reconcileBilling, sandboxBilling } from '@/lib/billing-reconcile';
 
 function verifyWebhookAuth(req: NextRequest): boolean {
-  const expected = (process.env.REVENUECAT_WEBHOOK_AUTH_KEY || '').trim();
+  const expected = (process.env.REVENUECAT_WEBHOOK_AUTH_KEY || '')
+    .trim()
+    .replace(/^Bearer\s+/i, '')
+    .trim();
   if (!expected) return false;
 
   const header = (req.headers.get('authorization') || '').trim();
@@ -42,72 +38,9 @@ const LIFECYCLE_EVENTS = new Set([
   'SUBSCRIPTION_EXTENDED',
 ]);
 
-async function fetchAuthoritativeEntitlements(orgId: string, rcSecretKey: string): Promise<
-  | {
-      ok: true;
-      activeEntitlements: string[];
-      productId: string | null;
-      expirationDate: string | null;
-    }
-  | { ok: false; status: number }
-> {
-  let res: Response;
-  try {
-    res = await fetch(
-      `https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(orgId)}`,
-      {
-        headers: {
-          Authorization: `Bearer ${rcSecretKey}`,
-          Accept: 'application/json',
-        },
-        cache: 'no-store',
-        signal: AbortSignal.timeout(8000),
-      }
-    );
-  } catch {
-    return { ok: false, status: 504 };
-  }
-
-  if (res.status === 404) {
-    return { ok: true, activeEntitlements: [], productId: null, expirationDate: null };
-  }
-  if (!res.ok) {
-    return { ok: false, status: res.status };
-  }
-
-  const data = await res.json();
-  const entitlementsMap = (data?.subscriber?.entitlements || {}) as Record<
-    string,
-    Record<string, unknown>
-  >;
-  const nowMs = Date.now();
-  const activeEntitlements: string[] = [];
-  const activeMeta: Record<string, { productId: string | null; expiresAt: string | null }> = {};
-  for (const [entId, entInfo] of Object.entries(entitlementsMap)) {
-    const expRaw = typeof entInfo?.expires_date === 'string' ? entInfo.expires_date : null;
-    const expMs = expRaw ? Date.parse(expRaw) : null;
-    if (expMs === null || (Number.isFinite(expMs) && expMs > nowMs)) {
-      const normalized = entId.trim().toLowerCase();
-      activeEntitlements.push(normalized);
-      activeMeta[normalized] = {
-        productId: typeof entInfo?.product_identifier === 'string' ? entInfo.product_identifier : null,
-        expiresAt: expRaw,
-      };
-    }
-  }
-  const winningTier = resolvePlanFromEntitlements(activeEntitlements).tier;
-  const meta = activeMeta[winningTier] || Object.values(activeMeta)[0] || null;
-  return {
-    ok: true,
-    activeEntitlements,
-    productId: meta?.productId ?? null,
-    expirationDate: meta?.expiresAt ?? null,
-  };
-}
-
 /**
  * POST /api/billing/revenuecat/webhook
- * Receives signed RevenueCat subscription lifecycle webhooks and updates
+ * Receives authenticated RevenueCat subscription lifecycle webhooks and updates
  * organizations/{orgId} mail quotas & plan metadata atomically.
  */
 export async function POST(req: NextRequest) {
@@ -122,7 +55,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const payload = await req.json();
+    const payload = await req.json().catch(() => null);
     const event = payload?.event;
     if (!event || typeof event !== 'object') {
       return NextResponse.json({ ok: false, error: 'Missing event payload.' }, { status: 400 });
@@ -137,16 +70,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, ignored: `non_lifecycle_event:${eventType}` });
     }
 
-    const eventEnv = String(event.environment || 'PRODUCTION').toUpperCase();
-    const isTestStoreConfigured = (process.env.NEXT_PUBLIC_REVENUECAT_API_KEY || '').trim().startsWith('test_');
-    const isProductionRuntime =
-      process.env.NODE_ENV === 'production';
     if (
-      eventEnv === 'SANDBOX' &&
-      isProductionRuntime &&
-      !isTestStoreConfigured
+      !(eventType === 'TRANSFER' && !event.environment) &&
+      event.environment !== (sandboxBilling() ? 'SANDBOX' : 'PRODUCTION')
     ) {
-      return NextResponse.json({ ok: true, ignored: 'sandbox_event_in_production' });
+      return NextResponse.json({ ok: true, ignored: 'different_environment' });
     }
 
     const candidateOrgIds = new Set<string>();
@@ -187,169 +115,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Event timestamp too far in future' }, { status: 400 });
     }
 
-    const rcSecretKey = (process.env.REVENUECAT_SECRET_API_KEY || '').trim();
-    const results: Array<{
-      orgId: string;
-      applied: boolean;
-      reason?: string;
-      tier?: string;
-      dailyLimit?: number;
-      monthlyLimit?: number;
-    }> = [];
-
+    if (!eventId || eventTimestampMs <= 0) {
+      return NextResponse.json({ ok: false, error: 'Missing event identity' }, { status: 400 });
+    }
+    const results = [];
     for (const orgId of candidateOrgIds) {
-      const orgRef = adminDb.collection('organizations').doc(orgId);
-      const orgSnap = await orgRef.get();
-      if (!orgSnap.exists) {
-        results.push({ orgId, applied: false, reason: 'org_not_found' });
-        continue;
-      }
-
-      // Prefer authoritative REST lookup when REVENUECAT_SECRET_API_KEY is available
-      // so partial expirations, transfers, and multi-entitlement states stay accurate.
-      // On transient REST failure, return 502 so RevenueCat retries instead of
-      // silently downgrading to unverified webhook payload fields.
-      let authoritative: Extract<
-        Awaited<ReturnType<typeof fetchAuthoritativeEntitlements>>,
-        { ok: true }
-      > | null = null;
-      if (rcSecretKey) {
-        const lookup = await fetchAuthoritativeEntitlements(orgId, rcSecretKey);
-        if (!lookup.ok) {
-          return NextResponse.json(
-            { ok: false, error: `RevenueCat subscriber verification failed (HTTP ${lookup.status})` },
-            { status: 502 }
-          );
-        }
-        authoritative = lookup;
-      }
-
-      let resolved;
-      let productId: string | null;
-      let expirationIso: string | null;
-
-      if (authoritative) {
-        resolved = resolvePlanFromEntitlements(authoritative.activeEntitlements);
-        productId = authoritative.productId;
-        expirationIso = authoritative.expirationDate;
-      } else {
-        const entitlementIds: string[] = Array.isArray(event.entitlement_ids)
-          ? event.entitlement_ids.filter((v: unknown): v is string => typeof v === 'string')
-          : typeof event.entitlement_id === 'string' && event.entitlement_id
-          ? [event.entitlement_id]
-          : [];
-        const isTransferSource =
-          eventType === 'TRANSFER' &&
-          Array.isArray(event.transferred_from) &&
-          event.transferred_from.includes(orgId) &&
-          !(Array.isArray(event.transferred_to) && event.transferred_to.includes(orgId));
-        const isRevoking =
-          eventType === 'EXPIRATION' || eventType === 'SUBSCRIPTION_PAUSED' || isTransferSource;
-        resolved = isRevoking
-          ? {
-              tier: 'free' as const,
-              dailyLimit: REVLET_MAIL_PLANS.free.dailyLimit,
-              monthlyLimit: REVLET_MAIL_PLANS.free.monthlyLimit,
-              overagesEnabled: false,
-              slaLabel: REVLET_MAIL_PLANS.free.slaLabel,
-            }
-          : resolvePlanFromEntitlements(entitlementIds);
-        productId = typeof event.product_id === 'string' ? event.product_id : null;
-        const expirationMs = typeof event.expiration_at_ms === 'number' ? event.expiration_at_ms : null;
-        expirationIso = expirationMs ? new Date(expirationMs).toISOString() : null;
-      }
-
-      const status =
-        eventType === 'SUBSCRIPTION_PAUSED' && resolved.tier === 'free'
-          ? 'paused'
-          : resolved.tier === 'free'
-          ? eventType === 'EXPIRATION'
-            ? 'expired'
-            : 'free'
-          : eventType === 'BILLING_ISSUE'
-          ? 'billing_issue'
-          : eventType === 'CANCELLATION'
-          ? 'canceling'
-          : 'active';
-
-      const txOutcome = await adminDb.runTransaction(async (tx) => {
-        const freshOrg = await tx.get(orgRef);
-        if (!freshOrg.exists) return { applied: false, reason: 'org_not_found' as const };
-
-        if (eventId) {
-          const eventDocRef = orgRef.collection('billingProcessedEvents').doc(eventId);
-          const eventDoc = await tx.get(eventDocRef);
-          if (eventDoc.exists) {
-            return { applied: false, reason: 'duplicate_event' as const };
-          }
-          tx.set(eventDocRef, {
-            eventType,
-            eventTimestampMs,
-            processedAt: new Date().toISOString(),
-            ...(isRetentionEnabled('billingProcessedEvents') && {
-              expireAt: Timestamp.fromMillis(
-                Date.now() + getRetentionDays('billingProcessedEvents') * 24 * 60 * 60 * 1000
-              ),
-            }),
-          });
-        }
-
-        const lastEventTs = Number(freshOrg.data()?.mailBillingLastEventTimestampMs || 0);
-        if (lastEventTs > 0 && eventTimestampMs < lastEventTs) {
-          return { applied: false, reason: 'out_of_order_event' as const };
-        }
-
-        tx.update(orgRef, {
-          mailPlanTier: resolved.tier,
-          mailDailyLimit: resolved.dailyLimit,
-          mailMonthlyLimit: resolved.monthlyLimit,
-          mailOveragesEnabled: resolved.overagesEnabled,
-          mailBillingProvider: 'revenuecat',
-          mailBillingEnvironment: eventEnv.toLowerCase(),
-          mailBillingStatus: status,
-          mailBillingProductId: productId,
-          mailBillingExpiresAt: expirationIso,
-          mailBillingUpdatedAt: new Date().toISOString(),
-          mailBillingLastEventType: eventType,
-          mailBillingLastEventTimestampMs: eventTimestampMs,
-        });
-
-        return {
-          applied: true as const,
-          tier: resolved.tier,
-          dailyLimit: resolved.dailyLimit,
-          monthlyLimit: resolved.monthlyLimit,
-        };
+      const outcome = await reconcileBilling(orgId, {
+        type: 'event',
+        id: eventId,
+        timestamp: eventTimestampMs,
+        name: eventType,
       });
-
-      if (txOutcome.applied) {
-        await invalidateOrgCache(orgId);
-      }
-      results.push({ orgId, ...txOutcome });
+      results.push({ orgId, applied: !('ignored' in outcome), ignored: outcome.ignored });
     }
-
-    if (results.length === 1) {
-      const single = results[0];
-      if (!single.applied) {
-        return NextResponse.json({ ok: true, ignored: single.reason });
-      }
-      return NextResponse.json({
-        ok: true,
-        orgId: single.orgId,
-        eventType,
-        tier: single.tier,
-        dailyLimit: single.dailyLimit,
-        monthlyLimit: single.monthlyLimit,
-      });
-    }
-
-    return NextResponse.json({
-      ok: true,
-      eventType,
-      results,
-    });
-  } catch (err) {
-    console.error('[RevenueCat Webhook Error]', err);
-    return NextResponse.json({ ok: false, error: 'Webhook processing failed.' }, { status: 500 });
+    return NextResponse.json({ ok: true, results });
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Billing reconciliation unavailable' }, { status: 503 });
   }
 }

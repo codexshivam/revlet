@@ -154,16 +154,11 @@ function SendingLimit({
   label,
   sent,
   limit,
-  overage = 0,
-  allowOverages = false,
 }: {
   label: string
   sent: number
   limit: number
-  overage?: number
-  allowOverages?: boolean
 }) {
-  const effectiveOverage = allowOverages ? Math.max(overage, Math.max(0, sent - limit)) : 0
   return (
     <div className="min-w-0 space-y-2">
       <p className="text-sm font-medium text-foreground">{label}</p>
@@ -171,13 +166,7 @@ function SendingLimit({
         {sent.toLocaleString()} of {limit.toLocaleString()} sent
       </p>
       {limit > 0 && <progress className="block h-2 w-full accent-zinc-800" aria-label={label} max={limit} value={Math.min(sent, limit)} />}
-      {effectiveOverage > 0 ? (
-        <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
-          Overage: {effectiveOverage.toLocaleString()} extra sends billed at $0.20 / 1,000
-        </p>
-      ) : (
-        <p className="text-sm text-muted-foreground">{Math.max(0, limit - sent).toLocaleString()} sends remaining</p>
-      )}
+      <p className="text-sm text-muted-foreground">{Math.max(0, limit - sent).toLocaleString()} sends remaining</p>
     </div>
   )
 }
@@ -221,7 +210,6 @@ export default function EmailServiceAdminPage() {
     setPendingSecurityPolicy(null)
     setDeactivationChallengeOrg(null)
     setCredentialStepUp(null)
-    setMonthlyOverageSent(0)
     setRequiredDnsRecords([])
   }, [selectedOrgId])
   const [isSyncingDns, setIsSyncingDns] = useState(false)
@@ -236,7 +224,6 @@ export default function EmailServiceAdminPage() {
   const [dailyOutboundLimit, setDailyOutboundLimit] = useState<number>(() => selectedOrg?.mailDailyLimit ?? 100)
   const [monthlySentCount, setMonthlySentCount] = useState<number>(() => selectedOrg?.mailMonthlySent ?? 0)
   const [dailySentCount, setDailySentCount] = useState<number>(() => selectedOrg?.mailDailySent ?? 0)
-  const [monthlyOverageSent, setMonthlyOverageSent] = useState<number>(0)
   const [catchAllUserId, setCatchAllUserId] = useState<string | null>(() => selectedOrg?.mailCatchAllUserId ?? null)
   const [catchAllEmail, setCatchAllEmail] = useState<string | null>(() => selectedOrg?.mailCatchAllEmail ?? null)
   const [requiredDnsRecords, setRequiredDnsRecords] = useState<MailRequiredDnsRecord[]>([])
@@ -674,7 +661,6 @@ export default function EmailServiceAdminPage() {
               setDailyOutboundLimit(stateRes.data.dailyOutboundLimit)
               setMonthlySentCount(stateRes.data.monthlySentCount)
               setDailySentCount(stateRes.data.dailySentCount)
-              setMonthlyOverageSent(stateRes.data.monthlyOverageSent ?? 0)
               setCatchAllUserId(stateRes.data.catchAllUserId)
               setCatchAllEmail(stateRes.data.catchAllEmail)
               setCatchAllSyncStatus(stateRes.data.catchAllSyncStatus)
@@ -2995,14 +2981,11 @@ export default function EmailServiceAdminPage() {
                     label="Last 24 Hours"
                     sent={dailySentCount}
                     limit={dailyOutboundLimit}
-                    allowOverages={monthlyOutboundLimit >= 25000}
                   />
                   <SendingLimit
                     label="This Calendar Month (UTC)"
                     sent={monthlySentCount}
                     limit={monthlyOutboundLimit}
-                    overage={monthlyOverageSent}
-                    allowOverages={monthlyOutboundLimit >= 25000}
                   />
                 </div>
               ) : (
@@ -3308,7 +3291,6 @@ export default function EmailServiceAdminPage() {
                 dailyLimit={dailyOutboundLimit}
                 monthlySent={monthlySentCount}
                 monthlyLimit={monthlyOutboundLimit}
-                monthlyOverageSent={monthlyOverageSent}
                 canManage={Boolean(canManageMailService)}
                 onPlanSynced={({ dailyLimit, monthlyLimit }) => {
                   setDailyOutboundLimit(dailyLimit)

@@ -162,7 +162,7 @@ export async function manageMailUserAlias(
       if (!isPaidPlan && currentAliases.length >= MAX_ALIASES_PER_USER) {
         return {
           success: false,
-          error: `Free plan allows up to ${MAX_ALIASES_PER_USER} aliases per email account. Upgrade to Paid for unlimited aliases.`,
+          error: `Standard allows up to ${MAX_ALIASES_PER_USER} aliases per email account. Upgrade to Pro for unlimited aliases.`,
         };
       }
       const prefixCheck = validateEmailLocalPart(payload.aliasPrefix || '', 'Alias username');

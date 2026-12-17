@@ -1,16 +1,21 @@
-export type RevletMailPlanTier = 'free' | 'pro';
+export type RevletMailPlanTier = 'standard' | 'pro';
 export type RevletBillingInterval = 'monthly' | 'annual';
 
 export const REVENUECAT_ENTITLEMENTS = {
+  standard: 'standard',
   pro: 'pro',
 } as const;
 
 export const REVENUECAT_PACKAGES = {
+  standard_monthly: 'standard_monthly',
+  standard_annual: 'standard_annual',
   pro_monthly: 'pro_monthly',
   pro_annual: 'pro_annual',
 } as const;
 
 export const REVENUECAT_PRODUCTS = {
+  standard_monthly: 'revlet_mail_standard_monthly',
+  standard_annual: 'revlet_mail_standard_annual',
   pro_monthly: 'revlet_mail_pro_monthly',
   pro_annual: 'revlet_mail_pro_annual',
 } as const;
@@ -36,16 +41,16 @@ export interface RevletMailPlanSpec {
 }
 
 export const REVLET_MAIL_PLANS: Record<RevletMailPlanTier, RevletMailPlanSpec> = {
-  free: {
-    tier: 'free',
-    name: 'Free',
-    tagline: 'Professional business email on your own domain—free for your entire team.',
-    monthlyPriceUsd: 0,
-    annualPriceUsd: 0,
-    annualMonthlyEquivalentUsd: 0,
-    monthlyPriceInr: 0,
-    annualPriceInr: 0,
-    annualSavingsPct: 0,
+  standard: {
+    tier: 'standard',
+    name: 'Standard',
+    tagline: 'Professional business email on your own domain for your entire team.',
+    monthlyPriceUsd: 4.99,
+    annualPriceUsd: 49.9,
+    annualMonthlyEquivalentUsd: 4.16,
+    monthlyPriceInr: 400,
+    annualPriceInr: 4_000,
+    annualSavingsPct: 17,
     monthlyLimit: 1_000,
     dailyLimit: 100,
     overagePer1kUsd: null,
@@ -53,6 +58,7 @@ export const REVLET_MAIL_PLANS: Record<RevletMailPlanTier, RevletMailPlanSpec> =
     mailboxLimitLabel: 'Unlimited',
     features: [
       '1,000 monthly email sends',
+      'Up to 100 recipients per rolling 24 hours',
       'Up to 25 email aliases per user',
       'Unlimited users per organization',
       'Unlimited group emails & shared inboxes',
@@ -66,23 +72,24 @@ export const REVLET_MAIL_PLANS: Record<RevletMailPlanTier, RevletMailPlanSpec> =
   },
   pro: {
     tier: 'pro',
-    name: 'Paid',
-    tagline: 'Built for growing teams that send at scale and need compliance, security logs, and priority support.',
-    monthlyPriceUsd: 29,
-    annualPriceUsd: 290,
-    annualMonthlyEquivalentUsd: 24.17,
-    monthlyPriceInr: 2_700,
-    annualPriceInr: 27_000,
+    name: 'Pro',
+    tagline:
+      'Built for growing teams that send at scale and need compliance, security logs, and priority support.',
+    monthlyPriceUsd: 44.99,
+    annualPriceUsd: 449.9,
+    annualMonthlyEquivalentUsd: 37.49,
+    monthlyPriceInr: 3_500,
+    annualPriceInr: 35_000,
     annualSavingsPct: 17,
     monthlyLimit: 25_000,
     dailyLimit: 2_500,
-    overagePer1kUsd: 0.2,
+    overagePer1kUsd: null,
     slaLabel: 'Priority Support',
     mailboxLimitLabel: 'Unlimited',
     badge: 'Recommended',
     features: [
       '25,000 monthly email sends',
-      'Overage billing at $0.20 per 1,000 emails over limit',
+      'Up to 2,500 recipients per rolling 24 hours',
       'Unlimited email aliases per user',
       'Unlimited users, group emails & shared inboxes',
       'Full IMAP & POP support',
@@ -94,63 +101,76 @@ export const REVLET_MAIL_PLANS: Record<RevletMailPlanTier, RevletMailPlanSpec> =
 
 export interface CapabilityMatrixRow {
   label: string;
-  free: string;
-  paid: string;
+  standard: string;
+  pro: string;
 }
 
 export const MAIL_CAPABILITY_MATRIX: CapabilityMatrixRow[] = [
-  { label: 'Monthly sends', free: '1,000', paid: '25,000' },
-  { label: 'Overage billing', free: 'Not available', paid: '$0.20 per 1,000' },
-  { label: 'Max aliases / user', free: '25', paid: 'Unlimited' },
-  { label: 'Legal & compliance', free: 'No', paid: 'Yes' },
-  { label: 'Priority support', free: 'No', paid: 'Yes' },
-  { label: 'Group emails', free: 'Unlimited', paid: 'Unlimited' },
-  { label: 'Shared inboxes', free: 'Unlimited', paid: 'Unlimited' },
-  { label: 'IMAP & POP', free: 'Yes', paid: 'Yes' },
-  { label: 'Users per organization', free: 'Unlimited', paid: 'Unlimited' },
+  { label: 'Monthly sends', standard: '1,000', pro: '25,000' },
+  { label: 'Overage billing', standard: 'Not available', pro: 'Not available' },
+  { label: 'Max aliases / user', standard: '25', pro: 'Unlimited' },
+  { label: 'Legal & compliance', standard: 'No', pro: 'Yes' },
+  { label: 'Priority support', standard: 'No', pro: 'Yes' },
+  { label: 'Group emails', standard: 'Unlimited', pro: 'Unlimited' },
+  { label: 'Shared inboxes', standard: 'Unlimited', pro: 'Unlimited' },
+  { label: 'IMAP & POP', standard: 'Yes', pro: 'Yes' },
+  { label: 'Users per organization', standard: 'Unlimited', pro: 'Unlimited' },
 ];
 
-export function resolvePlanFromEntitlements(activeEntitlementIds: Iterable<string>): {
-  tier: RevletMailPlanTier;
-  dailyLimit: number;
-  monthlyLimit: number;
-  overagesEnabled: boolean;
-  slaLabel: string;
-} {
-  const normalized = new Set<string>();
-  for (const id of activeEntitlementIds) {
-    normalized.add(String(id || '').trim().toLowerCase());
-  }
-
-  const tier: RevletMailPlanTier =
-    normalized.has(REVENUECAT_ENTITLEMENTS.pro) ||
-    normalized.has('paid') ||
-    normalized.has('max')
-      ? 'pro'
-      : 'free';
-
-  const spec = REVLET_MAIL_PLANS[tier];
+export function resolvePlanFromEntitlements(ids: Iterable<string>) {
+  const grants = new Set(ids);
+  const tier = grants.has('pro') ? 'pro' : grants.has('standard') ? 'standard' : null;
+  const spec = tier ? REVLET_MAIL_PLANS[tier] : null;
   return {
     tier,
-    dailyLimit: spec.dailyLimit,
-    monthlyLimit: spec.monthlyLimit,
-    overagesEnabled: spec.overagePer1kUsd !== null,
-    slaLabel: spec.slaLabel,
-  };
+    dailyLimit: spec?.dailyLimit ?? 0,
+    monthlyLimit: spec?.monthlyLimit ?? 0,
+    slaLabel: spec?.slaLabel ?? '',
+    overagesEnabled: false,
+  } as const;
 }
 
 export function resolvePlanFromLimits(monthlyLimit?: number | null): RevletMailPlanTier {
   const limit = Number(monthlyLimit ?? 1000);
   if (limit >= REVLET_MAIL_PLANS.pro.monthlyLimit) return 'pro';
-  return 'free';
+  return 'standard';
 }
 
-export function resolveOrgPlanTier(orgData?: {
+type BillingOrg = {
+  mailBillingStatus?: unknown;
+  mailBillingExpiresAt?: unknown;
+  mailBillingEnvironment?: unknown;
+  mailBillingProvider?: unknown;
   mailPlanTier?: unknown;
   mailMonthlyLimit?: unknown;
-} | null): RevletMailPlanTier {
-  if (String(orgData?.mailPlanTier || '').trim().toLowerCase() === 'pro') return 'pro';
-  return resolvePlanFromLimits(
-    typeof orgData?.mailMonthlyLimit === 'number' ? orgData.mailMonthlyLimit : null
+  mailDailyLimit?: unknown;
+};
+export function hasMailAccess(org: BillingOrg, now = Date.now()) {
+  if (!org.mailBillingProvider && !org.mailBillingStatus) return true;
+  return (
+    (org.mailPlanTier === 'standard' || org.mailPlanTier === 'pro') &&
+    ['active', 'canceling', 'billing_issue'].includes(String(org.mailBillingStatus)) &&
+    (org.mailBillingEnvironment === 'production' ||
+      (process.env.NODE_ENV !== 'production' && org.mailBillingEnvironment === 'sandbox')) &&
+    typeof org.mailBillingExpiresAt === 'string' &&
+    Date.parse(org.mailBillingExpiresAt) > now
   );
+}
+export function resolveOrgPlanTier(org?: BillingOrg | null): RevletMailPlanTier {
+  if (!org || !hasMailAccess(org)) return 'standard';
+  if (org.mailPlanTier === 'pro') return 'pro';
+  if (org.mailPlanTier || org.mailBillingStatus) return 'standard';
+  return resolvePlanFromLimits(typeof org.mailMonthlyLimit === 'number' ? org.mailMonthlyLimit : null);
+}
+
+export function sendingLimits(org: BillingOrg) {
+  if (!hasMailAccess(org)) return { dailyLimit: 0, monthlyLimit: 0 };
+  const plan = REVLET_MAIL_PLANS[resolveOrgPlanTier(org)];
+  function cap(value: unknown, max: number) {
+    return typeof value === 'number' && Number.isSafeInteger(value) ? Math.max(0, Math.min(max, value)) : max;
+  }
+  return {
+    dailyLimit: cap(org.mailDailyLimit, plan.dailyLimit),
+    monthlyLimit: cap(org.mailMonthlyLimit, plan.monthlyLimit),
+  };
 }

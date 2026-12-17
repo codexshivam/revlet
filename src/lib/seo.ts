@@ -20,13 +20,13 @@ export const PAGE_SEO = {
   },
   signup: {
     path: '/signup',
-    title: 'Get Started Free | Revlet Admin Center',
+    title: 'Get Started | Revlet Admin Center',
     description:
-      'Create your free Revlet Admin Center account in minutes. Get up to 1,000 custom-domain business email mailboxes, guided migration, and team access at $0/mo.',
-    ogTitle: 'Get started free with Revlet Admin Center',
-    ogDescription: 'Up to 1,000 custom mailboxes, guided migration, and team access — free at $0/mo.',
-    ogEyebrow: 'Get Started Free',
-    ogHeadline: 'Business email administration, free for up to 1,000 seats.',
+      'Create your Revlet Admin Center account in minutes. Custom-domain business email, guided migration, and team access starting at $4.99/mo (₹400/mo in India & Nepal).',
+    ogTitle: 'Get started with Revlet Admin Center',
+    ogDescription: 'Custom-domain mailboxes, guided migration, and team access starting at $4.99/mo.',
+    ogEyebrow: 'Get Started',
+    ogHeadline: 'Business email administration, built for teams.',
   },
   support: {
     path: '/support',

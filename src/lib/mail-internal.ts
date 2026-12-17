@@ -1,3 +1,4 @@
+import { rollingUsage } from '@/lib/mail-usage';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
 import { adminDb } from '@/firebase/admin';
@@ -621,38 +622,9 @@ export async function deleteStalwartSharedMailboxPrincipal(email: string) {
 
 export async function calculateRollingQuota(orgData: any) {
   const now = new Date();
-  const nowMs = now.getTime();
-  const oneDayAgo = nowMs - 24 * 60 * 60 * 1000;
-  const currentMonthKey = now.toISOString().slice(0, 7);
-
-  // 1. Calculate 24-hour rolling window from hourly buckets
-  let dailySentCount = 0;
-  const hourlyBuckets: Record<string, number> = orgData.mailHourlyBuckets || {};
-  const cleanedHourlyMap = new Map<string, number>();
-  let hasHourlyChanges = false;
-
-  for (const [key, count] of Object.entries(hourlyBuckets)) {
-    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-    const bucketTime = new Date(key + ':00:00.000Z').getTime();
-    if (!isNaN(bucketTime) && bucketTime >= oneDayAgo) {
-      const val = typeof count === 'number' ? count : 0;
-      dailySentCount += val;
-      cleanedHourlyMap.set(key, val);
-    } else {
-      hasHourlyChanges = true;
-    }
-  }
-  const cleanedHourly: Record<string, number> = Object.fromEntries(cleanedHourlyMap);
-
-  // Fallback for legacy format before hourly buckets
-  if (Object.keys(hourlyBuckets).length === 0 && orgData.mailDailyBucket) {
-    const legacyDayTime = new Date(orgData.mailDailyBucket + 'T00:00:00.000Z').getTime();
-    if (!isNaN(legacyDayTime) && legacyDayTime >= oneDayAgo) {
-      dailySentCount = orgData.mailDailySent ?? 0;
-    } else {
-      dailySentCount = 0; // Expired 24-hour window
-    }
-  }
+  const currentMonthKey = now.toISOString().slice(0,7);
+  const {count:dailySentCount,buckets:cleanedHourly}=rollingUsage(orgData,now.getTime());
+  const hasHourlyChanges=Object.keys(cleanedHourly).length !== Object.keys(orgData.mailHourlyBuckets || {}).length;
 
   // 2. Calculate Monthly Sent Count for Current Calendar Month
   let monthlySentCount = 0;

@@ -1,3 +1,4 @@
+import { reconcileUsage } from '@/lib/mail-usage';
 import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { handleApiError } from '@/lib/security/api-error';
 import crypto from 'crypto';
@@ -12,9 +13,15 @@ export const maxDuration = 60;
 const SAFE_DOC_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 async function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
-  const [mail, cron] = await Promise.all([loadRuntimeSecret('REVLET_MAIL_INTERNAL_SECRET'), loadRuntimeSecret('CRON_SECRET')]);
+  const [mail, cron] = await Promise.all([
+    loadRuntimeSecret('REVLET_MAIL_INTERNAL_SECRET'),
+    loadRuntimeSecret('CRON_SECRET'),
+  ]);
   const allowedSecrets = [
-    mail.current || '', mail.previous || '', cron.current || '', cron.previous || '',
+    mail.current || '',
+    mail.previous || '',
+    cron.current || '',
+    cron.previous || '',
     (process.env.MAIL_INTERNAL_API_SECRET || '').trim(),
   ].filter(Boolean);
   if (allowedSecrets.length === 0) return false;
@@ -39,7 +46,7 @@ async function verifyInternalServiceSecret(req: NextRequest): Promise<boolean> {
 
 /**
  * POST /api/mail/v1/quota/reset
- * Programmatically resets the 24-hour and 30-day email quotas for an organization.
+ * Programmatically resets the rolling 24-hour and UTC calendar-month email quotas for an organization.
  * Accepts:
  *   - Bearer internal secret OR user Firebase ID token
  *   - Body: { orgId?: string, domain?: string, fromEmail?: string }
@@ -54,7 +61,7 @@ export async function POST(req: NextRequest) {
     if (!bearerToken) {
       return NextResponse.json(
         { ok: false, error: 'Unauthorized: Missing authentication credentials.' },
-        { status: 401 }
+        { status: 401 },
       );
     }
     try {
@@ -62,25 +69,48 @@ export async function POST(req: NextRequest) {
       if (!decodedToken?.uid) {
         return NextResponse.json(
           { ok: false, error: 'Unauthorized: Invalid authentication credentials.' },
-          { status: 401 }
+          { status: 401 },
         );
       }
       if (decodedToken?.admin !== true) {
         return NextResponse.json(
-          { ok: false, error: 'Forbidden: Platform SuperAdmin or internal operations secret required to reset quotas.' },
-          { status: 403 }
+          {
+            ok: false,
+            error: 'Forbidden: Platform SuperAdmin or internal operations secret required to reset quotas.',
+          },
+          { status: 403 },
         );
       }
     } catch {
       return NextResponse.json(
         { ok: false, error: 'Unauthorized: Invalid authentication credentials.' },
-        { status: 401 }
+        { status: 401 },
       );
     }
   }
 
   try {
-    const body = await req.json().catch(() => ({}));
+    const raw = await req.text();
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+    }
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      (body.scope !== undefined && !['daily', 'monthly', 'all'].includes(body.scope)) ||
+      ['orgId', 'domain', 'fromEmail'].some(
+        (k) => k in body && (typeof body[k] !== 'string' || !body[k].trim()),
+      )
+    ) {
+      return NextResponse.json({ error: 'Invalid reset request' }, { status: 400 });
+    }
+    const targets = ['orgId', 'domain', 'fromEmail'].filter((k) => k in body);
+    if (targets.length > 1 || (body.global === true && targets.length)) {
+      return NextResponse.json({ error: 'Ambiguous reset target' }, { status: 400 });
+    }
     let orgDocId = (body.orgId || '').trim();
 
     if (!orgDocId && body.domain) {
@@ -115,14 +145,10 @@ export async function POST(req: NextRequest) {
         : null;
 
     if (!orgDocId) {
-      if (isInternalSecret) {
-        const now = new Date();
-        const nowMs = now.getTime();
-        const oneDayAgo = nowMs - 24 * 60 * 60 * 1000;
-        const currentDayKey = now.toISOString().slice(0, 10);
-        const currentMonthKey = now.toISOString().slice(0, 7);
-        const systemScope = requestedScope || 'daily';
-
+      if (targets.length) return NextResponse.json({ error: 'Organization not found' }, { status: 404 });
+      // Global calls reconcile usage without erasing the current period.
+      if (isInternalSecret && body.global === true) {
+        const systemScope = 'scheduled';
         const orgsSnap = await adminDb
           .collection('organizations')
           .where('mailServiceActive', '==', true)
@@ -135,52 +161,13 @@ export async function POST(req: NextRequest) {
             const freshSnap = await tx.get(orgDoc.ref);
             if (!freshSnap.exists) return false;
             const orgData = freshSnap.data() || {};
-            const isNewMonth = Boolean(
-              orgData.mailMonthlyBucket && orgData.mailMonthlyBucket !== currentMonthKey
-            );
-            const shouldResetMonthly =
-              systemScope === 'all' || systemScope === 'monthly' || isNewMonth;
-
-            const updatePayload: Record<string, any> = {
-              mailQuotaLastResetAt: FieldValue.serverTimestamp(),
-              updatedAt: FieldValue.serverTimestamp(),
-            };
-
-            // Prune only expired (>24h) rolling hourly buckets inside the transaction
-            // so concurrent sends can never be overwritten.
-            if (systemScope === 'all' || systemScope === 'daily') {
-              const existingHourly: Record<string, number> = orgData.mailHourlyBuckets || {};
-              const activeHourly: Record<string, number> = {};
-              let rollingDailySent = 0;
-              for (const [key, count] of Object.entries(existingHourly)) {
-                const bucketTime = new Date(key + ':00:00.000Z').getTime();
-                if (!isNaN(bucketTime) && bucketTime >= oneDayAgo) {
-                  const val = typeof count === 'number' ? count : 0;
-                  activeHourly[key] = val;
-                  rollingDailySent += val;
-                }
-              }
-              updatePayload.mailHourlyBuckets = activeHourly;
-              updatePayload.mailDailySent = rollingDailySent;
-              updatePayload.mailDailyBucket = currentDayKey;
-              updatePayload.mailQuotaSentToday = rollingDailySent;
-            }
-
-            if (shouldResetMonthly) {
-              updatePayload.mailMonthlySent = 0;
-              updatePayload.mailMonthlyOverageSent = 0;
-              updatePayload.mailDailyBuckets = {};
-              updatePayload.mailMonthlyBucket = currentMonthKey;
-            } else if (!orgData.mailMonthlyBucket) {
-              updatePayload.mailMonthlyBucket = currentMonthKey;
-            }
-
-            tx.update(orgDoc.ref, updatePayload);
-            return shouldResetMonthly;
+            const { rolled, update } = reconcileUsage(orgData, new Date());
+            tx.update(orgDoc.ref, { ...update, mailQuotaLastResetAt: FieldValue.serverTimestamp() });
+            return rolled;
           });
           if (rolled) monthlyRolloverCount++;
-          resetCount++;
           await invalidateOrgCache(orgDoc.id);
+          resetCount++;
         }
 
         return NextResponse.json({
@@ -194,7 +181,7 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json(
         { ok: false, error: 'Missing organization identifier (orgId, domain, or fromEmail).' },
-        { status: 400 }
+        { status: 400 },
       );
     }
 
@@ -202,8 +189,11 @@ export async function POST(req: NextRequest) {
     // Org Owners/Admins must never be able to self-reset outbound sending quotas.
     if (!isInternalSecret && decodedToken?.admin !== true) {
       return NextResponse.json(
-        { ok: false, error: 'Forbidden: Platform SuperAdmin or internal operations secret required to reset quotas.' },
-        { status: 403 }
+        {
+          ok: false,
+          error: 'Forbidden: Platform SuperAdmin or internal operations secret required to reset quotas.',
+        },
+        { status: 403 },
       );
     }
 
@@ -211,11 +201,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Invalid organization identifier.' }, { status: 400 });
     }
 
+    if (!requestedScope)
+      return NextResponse.json({ error: 'Choose daily, monthly or all.' }, { status: 400 });
     const orgRef = adminDb.collection('organizations').doc(orgDocId);
     const now = new Date();
     const currentDayKey = now.toISOString().slice(0, 10);
     const currentMonthKey = now.toISOString().slice(0, 7);
-    const orgScope = requestedScope || 'all';
+    const orgScope = requestedScope;
 
     const txResult = await adminDb.runTransaction(async (tx) => {
       const orgSnap = await tx.get(orgRef);
@@ -230,6 +222,7 @@ export async function POST(req: NextRequest) {
       };
 
       if (orgScope === 'all' || orgScope === 'daily') {
+        orgUpdate.mailDailyResetMs = Date.now();
         orgUpdate.mailDailySent = 0;
         orgUpdate.mailDailyOverageSent = 0;
         orgUpdate.mailHourlyBuckets = {};
@@ -238,6 +231,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (orgScope === 'all' || orgScope === 'monthly') {
+        orgUpdate.mailMonthlyResetMs = Date.now();
         orgUpdate.mailMonthlySent = 0;
         orgUpdate.mailMonthlyOverageSent = 0;
         orgUpdate.mailDailyBuckets = {};
@@ -267,13 +261,17 @@ export async function POST(req: NextRequest) {
       monthlySent: txResult.monthlySent,
     });
   } catch (err: any) {
-    return handleApiError(err, { action: 'mail/v1/quota/reset', fallbackMessage: 'Failed to reset quota.', fallbackStatus: 500 });
+    return handleApiError(err, {
+      action: 'mail/v1/quota/reset',
+      fallbackMessage: 'Failed to reset quota.',
+      fallbackStatus: 500,
+    });
   }
 }
 
 export async function GET(req: NextRequest) {
   // Only allow system-wide cron rollovers via internal secret; never allow user-initiated mutations via GET.
-  if (!await verifyInternalServiceSecret(req)) {
+  if (!(await verifyInternalServiceSecret(req))) {
     return NextResponse.json({ ok: false, error: 'Method Not Allowed' }, { status: 405 });
   }
   return POST(req);

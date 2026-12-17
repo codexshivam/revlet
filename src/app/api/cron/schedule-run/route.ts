@@ -1,3 +1,4 @@
+import { reconcileUsage } from '@/lib/mail-usage';
 import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
@@ -64,10 +65,7 @@ async function executeScheduledRun(request: NextRequest) {
   try {
     const forceQuotaReset = request.nextUrl.searchParams.get('forceQuotaReset') === 'true';
     const now = new Date();
-    const nowMs = now.getTime();
-    const oneDayAgo = nowMs - 24 * 60 * 60 * 1000;
     const todayUtc = now.toISOString().slice(0, 10);
-    const currentMonthKey = now.toISOString().slice(0, 7);
     const stateRef = adminDb.collection('system').doc('schedulerState');
     const stateSnap = await stateRef.get();
     const lastQuotaResetDay = stateSnap.data()?.lastQuotaResetDay;
@@ -85,39 +83,9 @@ async function executeScheduledRun(request: NextRequest) {
           const freshSnap = await tx.get(orgDoc.ref);
           if (!freshSnap.exists) return false;
           const orgData = freshSnap.data() || {};
-          const existingHourly: Record<string, number> = orgData.mailHourlyBuckets || {};
-          const activeHourly: Record<string, number> = {};
-          let rollingDailySent = 0;
-          for (const [key, count] of Object.entries(existingHourly)) {
-            const bucketTime = new Date(key + ':00:00.000Z').getTime();
-            if (!isNaN(bucketTime) && bucketTime >= oneDayAgo) {
-              const val = typeof count === 'number' ? count : 0;
-              activeHourly[key] = val;
-              rollingDailySent += val;
-            }
-          }
-
-          const isNewMonth = Boolean(
-            orgData.mailMonthlyBucket && orgData.mailMonthlyBucket !== currentMonthKey
-          );
-          const updatePayload: Record<string, unknown> = {
-            mailHourlyBuckets: activeHourly,
-            mailDailySent: rollingDailySent,
-            mailQuotaSentToday: rollingDailySent,
-            mailDailyBucket: todayUtc,
-            mailQuotaLastResetAt: FieldValue.serverTimestamp(),
-          };
-          if (isNewMonth) {
-            updatePayload.mailMonthlySent = 0;
-            updatePayload.mailMonthlyOverageSent = 0;
-            updatePayload.mailDailyBuckets = {};
-            updatePayload.mailMonthlyBucket = currentMonthKey;
-          } else if (!orgData.mailMonthlyBucket) {
-            updatePayload.mailMonthlyBucket = currentMonthKey;
-          }
-
-          tx.set(orgDoc.ref, updatePayload, { merge: true });
-          return isNewMonth;
+          const {rolled,update}=reconcileUsage(orgData,new Date());
+          tx.update(orgDoc.ref,{...update,mailQuotaLastResetAt:FieldValue.serverTimestamp()});
+          return rolled;
         });
         if (rolled) monthlyRolloverCount++;
         reconciledOrgsCount++;

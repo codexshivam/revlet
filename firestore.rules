@@ -125,6 +125,10 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
+      match /billingPrivate/{document} {
+        allow read, write: if false;
+      }
+
       match /billingProcessedEvents/{eventId} {
         allow read, write: if false;
       }

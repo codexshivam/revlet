@@ -214,6 +214,7 @@ export default {
       } else if (cron === '5 0 * * *') {
         const res = await fetch(`${env.APP_URL}/api/mail/v1/quota/reset`, {
           method: 'POST',
+          body: JSON.stringify({ global: true }),
           headers: authHeader,
           signal: AbortSignal.timeout(25_000),
         });
@@ -399,6 +400,7 @@ export default {
 
       const res = await fetch(endpoint, {
         method,
+        ...(target === 'quota-reset' && { body: JSON.stringify({ global: true }) }),
         headers: authHeader,
         signal: AbortSignal.timeout(25_000),
       });

@@ -28,7 +28,7 @@ import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 async function assertPaidCompliancePlan(orgId: string): Promise<void> {
   const orgSnap = await adminDb.collection('organizations').doc(orgId).get();
   if (!orgSnap.exists || resolveOrgPlanTier(orgSnap.data()) !== 'pro') {
-    throw new Error('SIEM audit logs and Legal & Compliance tools require the Paid plan ($29/mo).');
+    throw new Error('SIEM audit logs and Legal & Compliance tools require the Pro plan ($44.99/mo).');
   }
 }
 

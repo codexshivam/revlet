@@ -35,7 +35,7 @@ export async function notifySupportTicketEvent(
           (Array.isArray(orgData.memberIds) && orgData.memberIds.includes(decoded.uid));
         if (isMember) {
           isProTier = resolveOrgPlanTier(orgData) === 'pro';
-          verifiedOrgLabel = `${orgData.name || orgSnap.id} (${isProTier ? 'Pro Plan' : 'Free Plan'})`;
+          verifiedOrgLabel = `${orgData.name || orgSnap.id} (${isProTier ? 'Pro Plan' : 'Standard Plan'})`;
         }
       }
     }

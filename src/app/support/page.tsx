@@ -274,7 +274,7 @@ export default function SupportPage() {
                       : "bg-muted text-muted-foreground border-border"
                   }
                 >
-                  {isProTier ? "Priority Support · Pro Plan" : "Standard Support · Free Plan"}
+                  {isProTier ? "Priority Support · Pro Plan" : "Standard Support · Standard Plan"}
                 </Badge>
                 <span className="text-xs font-mono text-muted-foreground">
                   {isProTier ? "SLA: < 4 business hours" : "Response: 24–48 business hours"}

@@ -138,13 +138,6 @@ export function RecursiveSidebar({
             matchPrefixes: ["/services/email/billing"],
             sectionKey: "billing",
           },
-          {
-            title: "Settings",
-            icon: Settings2,
-            href: "/services/email/settings",
-            matchPrefixes: ["/services/email/settings"],
-            sectionKey: "settings",
-          },
         ]
 
   const serviceItems: NavItem[] = [
@@ -155,6 +148,17 @@ export function RecursiveSidebar({
       href: "/migrations",
       matchPrefixes: ["/migrations"],
     },
+    ...(!activeOrg || isMailActivated
+      ? [
+          {
+            title: "Email Settings",
+            icon: Settings2,
+            href: "/services/email/settings",
+            matchPrefixes: ["/services/email/settings"],
+            sectionKey: "settings",
+          },
+        ]
+      : []),
   ]
 
   const bottomNavItems: NavItem[] = [

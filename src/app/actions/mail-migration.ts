@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import { FieldValue } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 import { adminDb } from '@/firebase/admin';
 import { assertStepUpMfa, verifyUserOrgAccess } from '@/app/actions/auth-helper';
 import { actionFailure, AppError } from '@/lib/security/api-error';
@@ -450,27 +451,44 @@ export async function createAndLaunchMigrationBatchAction(
     const input = LaunchMigrationBatchSchema.parse(rawInput);
     const activeDomains = await resolveOrgActiveDomains(orgId, orgData, scope);
     requireMigrationQueue();
-    const archiveMap = new Map<string, { storagePath: string; ext: 'mbox' | 'eml' }>();
+    const archiveMap = new Map<string, { storagePath: string; ext: 'mbox' | 'eml'; targetEmail: string }>();
     if (input.sourceType === 'archive') {
+      const seenArchiveIds = new Set<string>();
+      const uuidRx = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       for (const m of input.mappings) {
-        if (!m.archiveId) {
-          throw new AppError('INVALID_INPUT', 400, 'Please upload an .mbox or .eml archive file first.');
+        if (!m.archiveId || !uuidRx.test(m.archiveId)) {
+          throw new AppError('INVALID_INPUT', 400, 'Please upload a valid .mbox or .eml archive file first.');
         }
-        if (!archiveMap.has(m.archiveId)) {
-          const archSnap = await adminDb
-            .collection('organizations')
-            .doc(orgId)
-            .collection('migrationArchives')
-            .doc(m.archiveId)
-            .get();
-          if (!archSnap.exists || archSnap.get('orgId') !== orgId) {
-            throw new AppError('NOT_FOUND', 404, 'Uploaded archive not found for this organization.');
-          }
-          archiveMap.set(m.archiveId, {
-            storagePath: String(archSnap.get('storagePath')),
-            ext: archSnap.get('ext') === 'eml' ? 'eml' : 'mbox',
-          });
+        if (seenArchiveIds.has(m.archiveId)) {
+          throw new AppError('INVALID_INPUT', 400, 'Each archive file can only be assigned to one target mailbox.');
         }
+        seenArchiveIds.add(m.archiveId);
+        const archSnap = await adminDb
+          .collection('organizations')
+          .doc(orgId)
+          .collection('migrationArchives')
+          .doc(m.archiveId)
+          .get();
+        const ext = archSnap.get('ext') === 'eml' ? 'eml' : 'mbox';
+        const expectedPath = `migrations/${orgId}/${m.archiveId}.${ext}`;
+        const expireAt = archSnap.get('expireAt')?.toDate?.() as Date | undefined;
+        if (
+          !archSnap.exists ||
+          archSnap.get('orgId') !== orgId ||
+          archSnap.get('uploadedByUid') !== uid ||
+          archSnap.get('storagePath') !== expectedPath ||
+          (expireAt && expireAt.getTime() <= Date.now())
+        ) {
+          throw new AppError('NOT_FOUND', 404, 'Uploaded archive not found, expired, or unauthorized.');
+        }
+        if (archSnap.get('claimedByBatchId')) {
+          throw new AppError('INVALID_STATE', 409, 'This archive has already been used by another migration.');
+        }
+        archiveMap.set(m.archiveId, {
+          storagePath: expectedPath,
+          ext,
+          targetEmail: m.targetEmail.toLowerCase().trim(),
+        });
       }
     }
     if (input.sourceType === 'imap') {
@@ -671,6 +689,14 @@ export async function createAndLaunchMigrationBatchAction(
     await adminDb.runTransaction(async tx => {
       const batch = await tx.get(batchRef);
       if (batch.get('status') !== 'preflight') throw new AppError('INVALID_STATE', 409, 'Launch cancelled.');
+      for (const [archId, info] of archiveMap.entries()) {
+        const archRef = orgRef.collection('migrationArchives').doc(archId);
+        const archDoc = await tx.get(archRef);
+        if (!archDoc.exists || archDoc.get('claimedByBatchId')) {
+          throw new AppError('INVALID_STATE', 409, 'Archive is unavailable or already claimed.');
+        }
+        tx.update(archRef, { claimedByBatchId: batchId, claimedTargetEmail: info.targetEmail, claimedAt: nowIso });
+      }
       tx.create(orgRef.collection('secrets').doc(`migration_${batchId}`), {
         ciphertext: encryptedEnvelope.ciphertext, iv: encryptedEnvelope.iv, tag: encryptedEnvelope.tag,
         keyVersion: encryptedEnvelope.keyVersion, batchId, createdByUid: uid, createdAt: nowIso, updatedAt: nowIso,
@@ -752,27 +778,43 @@ export async function controlMigrationBatchAction(
       const jobs: MigrationQueueJob[] = [];
       for (const doc of mailboxesSnap.docs) {
         const status = doc.get('status');
-        if (!delta && (action === 'retry_failed' ? status !== 'failed' : ['failed', 'synced', 'paused'].includes(status))) continue;
+        if (!delta && (action === 'retry_failed' ? status !== 'failed' : ['failed', 'synced'].includes(status))) continue;
         const isDelta = delta || status === 'delta_syncing';
         await doc.ref.update({ status: isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null });
         jobs.push({ type: isDelta ? 'DELTA_SYNC_MAILBOX' : 'SYNC_MAILBOX', orgId, batchId, taskId: doc.id, enqueuedAt: nowIso });
       }
+      await enqueueMigrationJobs(jobs).catch(() => {
+        throw new AppError('QUEUE_ERROR', 503, 'Queue unavailable. Batch state was preserved; please try again.');
+      });
       await batchRef.update({
         status: delta ? 'delta_running' : 'running', updatedAt: nowIso,
         ...(delta ? { 'cutover.lastDeltaSyncAt': nowIso, 'cutover.deltaSyncCount': FieldValue.increment(1),
           'stats.completedMailboxes': 0 } : {}),
         ...(action === 'retry_failed' || delta ? { 'stats.failedMailboxes': 0 } : {}),
       }, { lastUpdateTime: batchSnap.updateTime! });
-      await enqueueMigrationJobs(jobs);
     } else if (action === 'cancel' || action === 'complete_and_purge') {
-      // Zeroize source credentials immediately
+      // Zeroize source credentials & uploaded archives immediately
       if (action === 'complete_and_purge' && (batchSnap.get('status') !== 'synced_awaiting_cutover' ||
           mailboxesSnap.empty || mailboxesSnap.docs.some(d => d.get('status') !== 'synced' || d.get('progress.failedMessages') > 0))) {
         throw new AppError('INVALID_STATE', 409, 'All mailboxes must finish successfully first.');
       }
+      const archiveDocs = await orgRef.collection('migrationArchives').where('claimedByBatchId', '==', batchId).get();
+      if (!archiveDocs.empty) {
+        const bucketName =
+          process.env.FIREBASE_STORAGE_BUCKET ||
+          process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
+          `${process.env.FIREBASE_PROJECT_ID || 'revlet'}.firebasestorage.app`;
+        const bucket = getStorage().bucket(bucketName);
+        await Promise.all(
+          archiveDocs.docs.map((ad) =>
+            bucket.file(String(ad.get('storagePath'))).delete({ ignoreNotFound: true }).catch(() => {})
+          )
+        );
+      }
       const purge = adminDb.batch();
       const secretDocs = await orgRef.collection('secrets').where('batchId', '==', batchId).get();
       for (const sd of secretDocs.docs) purge.delete(sd.ref);
+      for (const ad of archiveDocs.docs) purge.delete(ad.ref);
       purge.delete(orgRef.collection('secrets').doc(`migration_${batchId}`));
       purge.update(batchRef, {
         status: action === 'cancel' ? 'cancelled' : 'completed',

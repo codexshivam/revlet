@@ -23,7 +23,6 @@ import { toast } from "@/hooks/use-toast"
 import { errorEmitter } from "@/firebase/error-emitter"
 import { FirestorePermissionError } from "@/firebase/errors"
 import { cn } from "@/lib/utils"
-import { PublicSupportView } from "@/components/public/public-support-view"
 import { notifySupportTicketEvent } from "@/app/actions/support"
 
 interface SupportTicket {
@@ -231,17 +230,11 @@ export default function SupportPage() {
     }
   }
 
-  // Render PublicSupportView during SSR and for unauthenticated visitors so search engines
-  // receive the full support portal and FAQ markup instead of a loading spinner.
-  if (!user) {
-    return <PublicSupportView />
-  }
-
   if (authLoading) {
     return (
-      <div className="min-h-screen min-h-[100dvh] bg-background flex items-center justify-center p-4">
-        <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
-      </div>
+      <DashboardShell>
+        <TableRouteSkeleton />
+      </DashboardShell>
     )
   }
 

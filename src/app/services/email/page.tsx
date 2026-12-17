@@ -197,6 +197,7 @@ export default function EmailServiceAdminPage() {
     orgId: string
     canManage: boolean
     canCreateAccounts: boolean
+    assignedTier: "standard" | "pro" | null
     canDeactivate: boolean
     canInvite: boolean
   } | null>(null)
@@ -650,6 +651,7 @@ export default function EmailServiceAdminPage() {
               })
               setLifecycleAccess({
                 orgId: selectedOrgId,
+                assignedTier: stateRes.data.assignedTier,
                 canManage: stateRes.data.canManageMailService,
                 canCreateAccounts: stateRes.data.canCreateMailAccounts,
                 canDeactivate: stateRes.data.canDeactivateMailService,
@@ -3287,6 +3289,7 @@ export default function EmailServiceAdminPage() {
                 key={selectedOrgId}
                 orgId={selectedOrgId}
                 orgName={selectedOrg?.name || selectedOrg?.domain || "Organization"}
+                assignedTier={lifecycleAccess?.orgId === selectedOrgId ? lifecycleAccess.assignedTier : null}
                 dailySent={dailySentCount}
                 dailyLimit={dailyOutboundLimit}
                 monthlySent={monthlySentCount}

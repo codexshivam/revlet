@@ -38,6 +38,7 @@ interface EmailBillingPanelProps {
   dailyLimit: number;
   monthlySent: number;
   monthlyLimit: number;
+  assignedTier: RevletMailPlanTier | null;
   canManage: boolean;
   onPlanSynced?: (limits: {
     dailyLimit: number;
@@ -70,7 +71,7 @@ function OrganizationBilling({
   dailyLimit,
   monthlySent,
   monthlyLimit,
-
+  assignedTier,
   canManage,
   onPlanSynced,
 }: EmailBillingPanelProps) {
@@ -100,7 +101,12 @@ function OrganizationBilling({
     }
   }, [orgId]);
 
-  const [verified, setVerified] = useState<State | null>(null);
+  const [synced, setVerified] = useState<State | null>(null);
+  const verified: State | null = synced ?? (assignedTier ? {
+    status: 'admin_override', tier: assignedTier, dailyLimit, monthlyLimit,
+    packageId: null, expires: null, legacy: false, blocked: true, reserved: false, pending: false,
+  } : null);
+  const assigned = verified?.status === 'admin_override';
   const busy = React.useRef(false);
   const mounted = React.useRef(true);
   const notify = React.useRef(onPlanSynced);
@@ -159,7 +165,7 @@ function OrganizationBilling({
 
   useEffect(() => {
     mounted.current = true;
-    if (canManage) {
+    if (canManage && !assignedTier) {
       void loadSnapshot();
       void reconcile();
     } else setLoading(false);
@@ -169,7 +175,7 @@ function OrganizationBilling({
       mounted.current = false;
       window.removeEventListener('online', online);
     };
-  }, [canManage, loadSnapshot, reconcile]);
+  }, [canManage, assignedTier, loadSnapshot, reconcile]);
 
   useEffect(() => {
     if (!(verified?.pending || (verified?.blocked && !verified.tier)) || purchasingTier) return;
@@ -323,7 +329,7 @@ function OrganizationBilling({
                 {activePlan?.slaLabel ?? 'Billing'}
               </span>
               <span className="inline-flex items-center rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-                Managed by RevenueCat
+                {verified?.status === 'admin_override' ? 'Assigned by administrator' : 'Managed by RevenueCat'}
               </span>
             </div>
             <p className="text-xs text-muted-foreground">
@@ -343,7 +349,7 @@ function OrganizationBilling({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {canManage && snapshot?.managementUrl && (
+            {canManage && verified?.status !== 'admin_override' && snapshot?.managementUrl && (
               <Button variant="outline" size="sm" asChild className="h-control-sm">
                 <a href={snapshot.managementUrl} target="_blank" rel="noopener noreferrer">
                   <CreditCard className="mr-1.5 h-3.5 w-3.5" />
@@ -358,7 +364,7 @@ function OrganizationBilling({
               size="sm"
               disabled={!canManage || loading || syncing || Boolean(purchasingTier)}
               onClick={() => {
-                void loadSnapshot();
+                if (!assigned) void loadSnapshot();
                 void reconcile(true);
               }}
               className="h-control-sm"
@@ -404,7 +410,7 @@ function OrganizationBilling({
             {verified?.status === 'canceling' && (
               <p role="status">Renewal is canceled. Access continues until the date shown above.</p>
             )}
-            {activePlan && (
+            {activePlan && verified?.status !== 'admin_override' && (
               <p>Use subscription management or contact support to change your plan or billing interval.</p>
             )}
           </div>
@@ -428,7 +434,7 @@ function OrganizationBilling({
           </div>
         </div>
 
-        {!loading && !getRevenueCatPublicApiKey() && (
+        {!assigned && !loading && !getRevenueCatPublicApiKey() && (
           <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-950 dark:text-amber-300">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
             <div>
@@ -438,7 +444,7 @@ function OrganizationBilling({
           </div>
         )}
 
-        {loadError && (
+        {!assigned && loadError && (
           <div className="flex items-start gap-2.5 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-900 dark:text-red-300">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
             <span>{loadError}</span>
@@ -497,7 +503,9 @@ function OrganizationBilling({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {(['standard', 'pro'] as const).map((tierKey) => {
             const plan = REVLET_MAIL_PLANS[tierKey];
-            const isCurrent = verified?.packageId === tierKey + '_' + interval;
+            const isCurrent = verified?.status === 'admin_override'
+              ? verified.tier === tierKey
+              : verified?.packageId === tierKey + '_' + interval;
             const isPro = tierKey === 'pro';
             const isPurchasing = purchasingTier === tierKey;
             const monthlyEquivInr = Math.round(plan.annualPriceInr / 12).toLocaleString('en-IN');
@@ -590,7 +598,7 @@ function OrganizationBilling({
                     ) : isCurrent ? (
                       'Current Plan'
                     ) : verified?.blocked ? (
-                      'Manage existing subscription'
+                      verified.status === 'admin_override' ? 'Contact administrator' : 'Manage existing subscription'
                     ) : (
                       `Subscribe to ${plan.name}`
                     )}

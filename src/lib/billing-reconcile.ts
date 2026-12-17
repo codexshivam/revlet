@@ -1,3 +1,4 @@
+import { hasMailAccess, resolveOrgPlanTier, sendingLimits } from './revenuecat-plans';
 import { adminDb } from '@/firebase/admin';
 import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { getRetentionDays, isRetentionEnabled } from '@/lib/compliance';
@@ -18,7 +19,7 @@ export type BillingAction =
 
 export async function reconcileBilling(orgId: string, action: BillingAction) {
   const secret = process.env.REVENUECAT_SECRET_API_KEY?.trim();
-  if (!secret) throw Error('RevenueCat verification unavailable');
+
   const sandbox = sandboxBilling();
   const org = adminDb.collection('organizations').doc(orgId);
   const lock = org.collection('billingPrivate').doc('checkout');
@@ -28,6 +29,16 @@ export async function reconcileBilling(orgId: string, action: BillingAction) {
     const before = await org.get();
     if (!before.exists) return { ignored: 'org_not_found' } as const;
     if (event && (await event.get()).exists) return { ignored: 'duplicate_event' } as const;
+    const grant = before.data();
+    if (grant?.mailBillingProvider === 'admin_override' && hasMailAccess(grant)) {
+      if (event) return { ignored: 'admin_override' } as const;
+      return {
+        ...sendingLimits(grant), tier: resolveOrgPlanTier(grant), status: 'admin_override',
+        expires: grant.mailBillingExpiresAt ?? null, packageId: null, product: null,
+        blocked: true, pending: false, reserved: false, legacy: false,
+      };
+    }
+    if (!secret) throw Error('RevenueCat verification unavailable');
     const response = await fetch('https://api.revenuecat.com/v1/subscribers/' + encodeURIComponent(orgId), {
       headers: { Authorization: 'Bearer ' + secret, Accept: 'application/json' },
       signal: AbortSignal.timeout(8000),
@@ -39,6 +50,8 @@ export async function reconcileBilling(orgId: string, action: BillingAction) {
       const current = await tx.get(org);
       if (!current.exists) return { ignored: 'org_not_found' } as const;
       if (event && (await tx.get(event)).exists) return { ignored: 'duplicate_event' } as const;
+      const latest = current.data();
+      if (latest?.mailBillingProvider === 'admin_override' && hasMailAccess(latest)) return null;
       const revision = current.get('mailBillingRevision') ?? 0;
       if (revision !== (before.get('mailBillingRevision') ?? 0)) return null;
       const state = subscriptionState(payload, sandbox);

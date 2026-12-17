@@ -276,3 +276,20 @@ test('the mail route rejects unpaid and over-limit recipients even with stale ov
     assert.equal(org.mailMonthlySent, 1);
   }
 });
+
+test('active administrative plans survive sync and webhook without a paid subscription', async t => {
+  const grant = {mailBillingProvider:'admin_override',mailBillingStatus:'active',mailPlanTier:'pro'};
+  const ref = {collection:()=>({doc:()=>({get:async()=>({exists:false})})}),
+    get:async()=>({exists:true,data:()=>grant})};
+  t.mock.method(adminDb,'collection',()=>({doc:()=>ref}));
+  t.mock.method(globalThis,'fetch',async()=>{throw Error('unexpected external checkout')});
+  for (const tier of ['standard','pro']) {
+    grant.mailPlanTier=tier;
+    const state=await reconcileBilling('test',{type:'sync'});
+    assert.ok('tier' in state && state.tier===tier && state.blocked);
+    assert.equal(state.monthlyLimit,tier==='pro'?25000:1000);
+  }
+  assert.equal((await reconcileBilling('test',{type:'event',id:'evt',timestamp:1,name:'EXPIRATION'})).ignored,'admin_override');
+  assert.equal(sendingLimits({...grant,mailBillingStatus:'inactive'}).dailyLimit,0);
+  assert.equal(sendingLimits({...grant,mailBillingExpiresAt:expired}).dailyLimit,0);
+});

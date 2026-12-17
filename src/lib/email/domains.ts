@@ -1,4 +1,4 @@
-import { sendingLimits } from '@/lib/revenuecat-plans';
+import { hasMailAccess, resolveOrgPlanTier, sendingLimits } from '@/lib/revenuecat-plans';
 import { log } from '@/lib/observability/logger';
 import { actionFailure } from '@/lib/security/api-error';
 import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
@@ -457,6 +457,8 @@ export async function getMailServiceState(idToken: string, orgId: string) {
         canDeactivateMailService: isOwner,
         canInviteTeamMembers: hasOrgPermission(permissions, "Org: Admin"),
         domain,
+        assignedTier: orgData.mailBillingProvider === 'admin_override' && hasMailAccess(orgData)
+          ? resolveOrgPlanTier(orgData) : null,
         monthlyOutboundLimit: sendingLimits(orgData).monthlyLimit,
         dailyOutboundLimit: sendingLimits(orgData).dailyLimit,
         monthlySentCount: rolling.monthlySentCount,

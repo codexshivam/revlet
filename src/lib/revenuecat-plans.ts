@@ -146,6 +146,12 @@ type BillingOrg = {
   mailDailyLimit?: unknown;
 };
 export function hasMailAccess(org: BillingOrg, now = Date.now()) {
+  if (org.mailBillingProvider === 'admin_override') {
+    return org.mailBillingStatus === 'active' &&
+      (org.mailPlanTier === 'standard' || org.mailPlanTier === 'pro') &&
+      (org.mailBillingExpiresAt == null ||
+        (typeof org.mailBillingExpiresAt === 'string' && Date.parse(org.mailBillingExpiresAt) > now));
+  }
   if (!org.mailBillingProvider && !org.mailBillingStatus) return true;
   return (
     (org.mailPlanTier === 'standard' || org.mailPlanTier === 'pro') &&

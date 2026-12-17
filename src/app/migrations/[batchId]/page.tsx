@@ -73,6 +73,9 @@ function MigrationView() {
   } | null>(null)
 
   const [pendingMfaAction, setPendingMfaAction] = useState<"complete_and_purge" | "cancel" | null>(null)
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
 
   const loadDetail = useCallback(async () => {
     if (!user || !activeOrg?.id || !batchId) return
@@ -85,11 +88,33 @@ function MigrationView() {
       setBatch(res.data.batch)
       setMailboxes(res.data.mailboxes)
       setErrors(res.data.errors)
+      setNextCursor(res.data.nextCursor ?? null)
+      setHasMore(Boolean(res.data.hasMore))
     } else {
       toast({ title: "Unable to load migration", description: res.error, variant: "destructive" })
     }
     setLoading(false)
   }, [user, activeOrg?.id, batchId, statusFilter, search])
+
+  const loadMoreMailboxes = async () => {
+    if (!user || !activeOrg?.id || !batchId || !nextCursor) return
+    setLoadingMore(true)
+    try {
+      const idToken = await user.getIdToken()
+      const res = await getMigrationBatchDetailAction(idToken, activeOrg.id, batchId, {
+        statusFilter,
+        search,
+        cursor: nextCursor,
+      })
+      if (res.success) {
+        setMailboxes((prev) => [...prev, ...res.data.mailboxes])
+        setNextCursor(res.data.nextCursor ?? null)
+        setHasMore(Boolean(res.data.hasMore))
+      }
+    } finally {
+      setLoadingMore(false)
+    }
+  }
 
   useEffect(() => {
     void loadDetail()
@@ -524,6 +549,14 @@ function MigrationView() {
                       ))}
                     </TableBody>
                   </Table>
+                  {hasMore && (
+                    <div className="pt-4 flex justify-center">
+                      <Button variant="outline" size="sm" onClick={() => void loadMoreMailboxes()} disabled={loadingMore}>
+                        {loadingMore && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
+                        Load More Mailboxes
+                      </Button>
+                    </div>
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>

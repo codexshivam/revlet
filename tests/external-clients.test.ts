@@ -66,7 +66,7 @@ test('hold suspension and revocation reconcile exact provider credentials', asyn
   const prototype = Object.getPrototypeOf(adminDb.doc('organizations/org'));
   t.mock.method(prototype,'get',async () => snap({ stalwartAccountId: 'principal' }));
   t.mock.method(prototype,'delete',async () => undefined);
-  const snap = (data: Record<string, unknown>) => ({ exists: true, get: (k: string) => data[k] });
+  const snap = (data: Record<string, unknown>) => ({ exists: true, get: (k: string) => data[k], data: () => data });
   const creds: Record<string, unknown>[] = [];
   let kicks = 0;
   t.mock.method(globalThis, 'fetch', async (url: URL | string, init: RequestInit) => {
@@ -114,7 +114,7 @@ test('submission policy binds the authenticated sender, evaluates decoded MIME a
   process.env.MAIL_EXTERNAL_CLIENTS_READY = 'true';
   const owner = 'sender@example.test';
   let actorStatus = 'active';
-  const org: Record<string, unknown> = { mailServiceActive: true, mailOutboundPaused: false };
+  const org: Record<string, unknown> = { mailServiceActive: true, mailOutboundPaused: false, mailPlanTier: 'pro' };
   const submissions = new Map<string, Record<string, unknown>>();
   let quarantine = 0;
   function doc(path: string, data: Record<string, unknown> = {}) {

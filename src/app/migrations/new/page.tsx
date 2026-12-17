@@ -107,6 +107,12 @@ function MigrationView() {
   const [connVerified, setConnVerified] = useState(false)
   const [connMessage, setConnMessage] = useState<string | null>(null)
   const [connHint, setConnHint] = useState<string | null>(null)
+  const [archiveUploading, setArchiveUploading] = useState(false)
+  const [uploadedArchive, setUploadedArchive] = useState<{
+    archiveId: string
+    fileName: string
+    sizeBytes: number
+  } | null>(null)
 
   // Step 3: Mappings & Scope
   const [mappingMode, setMappingMode] = useState<"manual" | "csv">("manual")
@@ -261,6 +267,37 @@ function MigrationView() {
     URL.revokeObjectURL(url)
   }
 
+  const handleArchiveFileUpload = async (file: File) => {
+    if (!user || !activeOrg?.id) return
+    setArchiveUploading(true)
+    setConnMessage(null)
+    try {
+      const idToken = await user.getIdToken()
+      const fd = new FormData()
+      fd.append("orgId", activeOrg.id)
+      fd.append("file", file)
+      const res = await fetch("/api/migrations/archive-upload", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${idToken}` },
+        body: fd,
+      })
+      const json = await res.json()
+      if (!res.ok || !json.ok) {
+        setConnVerified(false)
+        setConnMessage(json.error || "Archive upload failed.")
+      } else {
+        setUploadedArchive(json.archive)
+        setConnVerified(true)
+        setConnMessage(`Uploaded ${json.archive.fileName} (${Math.round(json.archive.sizeBytes / 1024)} KB)`)
+      }
+    } catch {
+      setConnVerified(false)
+      setConnMessage("Network error while uploading archive.")
+    } finally {
+      setArchiveUploading(false)
+    }
+  }
+
   const effectiveMappings: MailboxMappingInput[] = useMemo(() => {
     if (mappingMode === "csv") {
       if (!csvResult || csvResult.globalErrors.length || csvResult.invalidRows) return []
@@ -271,6 +308,7 @@ function MigrationView() {
           targetEmail: r.targetEmail,
           sourcePassword: r.sourcePassword,
           wave: r.wave || waveName,
+          ...(sourceType === "archive" && uploadedArchive ? { archiveId: uploadedArchive.archiveId } : {}),
         }))
     }
     return mappings
@@ -280,8 +318,9 @@ function MigrationView() {
         sourceEmail: m.sourceEmail.trim().toLowerCase(),
         targetEmail: m.targetEmail.trim().toLowerCase(),
         wave: m.wave || waveName,
+        ...(sourceType === "archive" && uploadedArchive ? { archiveId: uploadedArchive.archiveId } : {}),
       }))
-  }, [mappingMode, csvResult, mappings, waveName])
+  }, [mappingMode, csvResult, mappings, waveName, sourceType, uploadedArchive])
 
   const existingEmailSet = useMemo(
     () => new Set(existingMailboxes.map((m) => m.primaryEmail.toLowerCase())),
@@ -472,14 +511,13 @@ function MigrationView() {
                       title: "Archive Files (.mbox / .eml)",
                       desc: "Import Google Takeout, Thunderbird, or legacy email exports directly.",
                       icon: FolderArchive,
-                      badge: "Unavailable",
+                      badge: "MBOX / EML",
                     },
                   ].map((opt) => {
                     const selected = sourceType === opt.id
                     return (
                       <button
                         key={opt.id}
-                        disabled={opt.id === "archive"}
                         type="button"
                         onClick={() => {
                           setSourceType(opt.id)
@@ -775,12 +813,44 @@ function MigrationView() {
                 )}
 
                 {sourceType === "archive" && (
-                  <div className="p-6 border border-dashed border-border rounded-lg text-center space-y-2">
-                    <FolderArchive className="w-7 h-7 mx-auto text-muted-foreground" />
-                    <p className="text-sm font-medium">Archive Upload Mode</p>
-                    <p className="text-xs text-muted-foreground">
-                      Organization archive uploads are unavailable.
-                    </p>
+                  <div className="space-y-3">
+                    <label className="flex flex-col items-center justify-center p-6 border border-dashed border-border rounded-lg cursor-pointer hover:bg-muted/30 transition-colors space-y-2">
+                      {archiveUploading ? (
+                        <Loader2 className="w-7 h-7 animate-spin text-muted-foreground" />
+                      ) : (
+                        <FolderArchive className="w-7 h-7 text-muted-foreground" />
+                      )}
+                      <span className="text-sm font-medium">
+                        {uploadedArchive
+                          ? `${uploadedArchive.fileName} (${Math.round(uploadedArchive.sizeBytes / 1024)} KB)`
+                          : "Select an .mbox or .eml file (up to 50 MB)"}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        Files are validated, encrypted at rest, and bound strictly to your workspace.
+                      </span>
+                      <input
+                        type="file"
+                        accept=".mbox,.eml"
+                        className="hidden"
+                        disabled={archiveUploading}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0]
+                          if (file) void handleArchiveFileUpload(file)
+                        }}
+                      />
+                    </label>
+                    {connMessage && (
+                      <div
+                        className={`p-3 rounded-lg border text-xs flex items-center gap-2 ${
+                          connVerified
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                            : "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300"
+                        }`}
+                      >
+                        {connVerified ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                        <span>{connMessage}</span>
+                      </div>
+                    )}
                   </div>
                 )}
 

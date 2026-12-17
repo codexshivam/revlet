@@ -18,6 +18,7 @@ export type VerifiedUserOrg = {
   isOwner: boolean;
   isMember: boolean;
   permissions: string[];
+  domainScope?: unknown;
   orgData: any;
   cfToken?: string;
 };
@@ -88,6 +89,7 @@ export async function verifyUserOrgAccess(
   const isSuperAdmin = decodedToken.admin === true;
   const isOwner = isSuperAdmin || orgData?.ownerId === decodedToken.uid;
 
+  let domainScope: unknown;
   let isMember = isOwner;
   let permissions: string[] = isOwner ? ['*'] : [];
 
@@ -105,6 +107,7 @@ export async function verifyUserOrgAccess(
         throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Your access to this organization has been suspended.");
       }
       if (mData.status === 'Active') {
+        domainScope = mData.domainScope;
         isMember = true;
         permissions = Array.isArray(mData.permissions) ? mData.permissions : [];
       }
@@ -193,6 +196,7 @@ export async function verifyUserOrgAccess(
     isOwner,
     isMember,
     permissions,
+    domainScope,
     orgData,
     cfToken,
   };

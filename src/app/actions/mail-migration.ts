@@ -450,7 +450,29 @@ export async function createAndLaunchMigrationBatchAction(
     const input = LaunchMigrationBatchSchema.parse(rawInput);
     const activeDomains = await resolveOrgActiveDomains(orgId, orgData, scope);
     requireMigrationQueue();
-    if (input.sourceType === 'archive') throw new AppError('NOT_READY', 409, 'Archive uploads are unavailable.');
+    const archiveMap = new Map<string, { storagePath: string; ext: 'mbox' | 'eml' }>();
+    if (input.sourceType === 'archive') {
+      for (const m of input.mappings) {
+        if (!m.archiveId) {
+          throw new AppError('INVALID_INPUT', 400, 'Please upload an .mbox or .eml archive file first.');
+        }
+        if (!archiveMap.has(m.archiveId)) {
+          const archSnap = await adminDb
+            .collection('organizations')
+            .doc(orgId)
+            .collection('migrationArchives')
+            .doc(m.archiveId)
+            .get();
+          if (!archSnap.exists || archSnap.get('orgId') !== orgId) {
+            throw new AppError('NOT_FOUND', 404, 'Uploaded archive not found for this organization.');
+          }
+          archiveMap.set(m.archiveId, {
+            storagePath: String(archSnap.get('storagePath')),
+            ext: archSnap.get('ext') === 'eml' ? 'eml' : 'mbox',
+          });
+        }
+      }
+    }
     if (input.sourceType === 'imap') {
       if (input.sourceConfig.imapAuthMode === 'master_user'
         ? !input.credentials?.masterPassword || !input.sourceConfig.adminEmail
@@ -605,6 +627,7 @@ export async function createAndLaunchMigrationBatchAction(
         const targetEmail = m.targetEmail.toLowerCase().trim();
         const targetDomain = targetEmail.split('@')[1] || '';
         const taskRef = batchRef.collection('mailboxes').doc();
+        const archInfo = m.archiveId ? archiveMap.get(m.archiveId) : undefined;
         const taskDoc: Omit<MigrationMailboxTask, 'id'> = {
           batchId,
           sourceEmail,
@@ -612,6 +635,7 @@ export async function createAndLaunchMigrationBatchAction(
           targetDomain,
           targetUserId: emailToUserId.get(targetEmail) || null,
           wave: m.wave || 'Wave 1',
+          ...(archInfo ? { archiveStoragePath: archInfo.storagePath, archiveExt: archInfo.ext } : {}),
           status: 'queued',
           progress: {
             totalFolders: 0,

@@ -254,14 +254,6 @@ const siteSchema = {
       url: `${SITE_URL}${PAGE_SEO.login.path}`,
       isPartOf: { '@id': `${SITE_URL}/#website` },
     },
-    {
-      '@type': 'SiteNavigationElement',
-      '@id': `${SITE_URL}/#nav-support`,
-      name: 'Help & Support',
-      description: 'Best-in-class support and a guided approach to Revlet Platform products, DNS, and RevletMail.',
-      url: `${SITE_URL}${PAGE_SEO.support.path}`,
-      isPartOf: { '@id': `${SITE_URL}/#website` },
-    },
   ],
 };
 

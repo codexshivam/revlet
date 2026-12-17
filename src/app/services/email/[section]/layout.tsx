@@ -26,6 +26,10 @@ const SECTION_SEO: Record<string, { title: string; description: string }> = {
     title: 'Usage & Subscription | Revlet Admin Center',
     description: 'Check daily and monthly sending usage, review plan limits and manage your RevletMail subscription.',
   },
+  'api-tools': {
+    title: 'Mail API & Tools | Revlet Admin Center',
+    description: 'Control AI and MCP access, connect mail clients and review activity.',
+  },
   settings: {
     title: 'Email Settings | Revlet Admin Center',
     description: 'Verify domain DNS records, configure catch-all routing, IMAP/SMTP access, and retention policies.',

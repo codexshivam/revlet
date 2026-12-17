@@ -1,6 +1,14 @@
 {
   "indexes": [
     {
+      "collectionGroup": "mailAuditLogs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "source", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "teamMembers",
       "queryScope": "COLLECTION",
       "fields": [
@@ -52,6 +60,7 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "mcpTokens", "fieldPath": "expireAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "mailDispatchCancels", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "mailSettingsCommits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "rspamdDedup", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },

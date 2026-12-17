@@ -4,6 +4,7 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 import {
   Building2,
+  Cable,
   Check,
   ExternalLink,
   Globe,
@@ -32,7 +33,7 @@ import { useToast } from "@/hooks/use-toast"
 export function CommandPalette() {
   const [open, setOpen] = React.useState(false)
   const router = useRouter()
-  const { orgs, activeOrgId, setActiveOrgId } = useActiveOrg()
+  const { orgs, activeOrg, activeOrgId, setActiveOrgId } = useActiveOrg()
   const { toast } = useToast()
 
   React.useEffect(() => {
@@ -111,6 +112,10 @@ export function CommandPalette() {
             <ShieldAlert className="mr-2 h-4 w-4 text-amber-600 dark:text-amber-400 group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Email: Suspended Accounts</span>
           </CommandItem>
+          {activeOrg?.mailServiceActive && <CommandItem onSelect={() => navigate(buildOrgRoute("email", "api-tools"))}>
+            <Cable className="mr-2 size-4 text-muted-foreground" />
+            <span>Mail API &amp; Tools</span>
+          </CommandItem>}
           <CommandItem onSelect={() => navigate(buildOrgRoute("email", "settings"))}>
             <Settings className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Email Settings</span>

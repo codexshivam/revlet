@@ -1,3 +1,4 @@
+import { canDispatchMcp } from '@/lib/mail-mcp';
 import { handleApiError } from '@/lib/security/api-error';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
@@ -35,6 +36,10 @@ export async function GET(req: NextRequest) {
         const fresh = await tx.get(ref);
         const d = fresh.data();
         if (!d || !['scheduled', 'dispatching'].includes(d.status) || d.sendAt > nowIso) return null;
+        if (d.mcpTokenHash && !await canDispatchMcp(tx, d)) {
+          tx.update(ref, { status: 'failed', error: 'MCP send access revoked or expired.', updatedAt: nowIso });
+          return null;
+        }
         const prevAttempts = Number(d.attempts || 0);
         if (prevAttempts >= MAX_DISPATCH_ATTEMPTS) {
           tx.update(ref, {
@@ -125,6 +130,8 @@ export async function POST(req: NextRequest) {
       id,
       orgId,
       actorUid,
+      ...(typeof body.mcpTokenHash === 'string' && /^[a-f0-9]{64}$/.test(body.mcpTokenHash)
+        ? { mcpTokenHash: body.mcpTokenHash } : {}),
       ownerEmail,
       fromEmail: String(body.fromEmail || ownerEmail).toLowerCase().trim(),
       fromName: String(body.fromName || ownerEmail),

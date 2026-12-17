@@ -810,10 +810,11 @@ export async function purgeExpiredMailData(): Promise<{
 
         // Delete Firestore subcollections in batches
         const privateRecords = await Promise.all(
-          ['mailUserMfa', 'mailUserSettings'].map(name => orgDoc.ref.collection(name).get())
+          ['mailUserMfa', 'mailUserSettings', 'mailMcpSettings'].map(name => orgDoc.ref.collection(name).get())
         );
         const deviceRecords = await Promise.all(usersSnap.docs.map(user => user.ref.collection('appPasswords').listDocuments()));
         const allRefs = [
+          ...(await adminDb.collection('mcpTokens').where('orgId', '==', orgDoc.id).get()).docs.map(doc => doc.ref),
           ...deviceRecords.flat(),
           ...privateRecords.flatMap(snapshot => snapshot.docs.map(doc => doc.ref)),
           ...usersSnap.docs.map((d) => d.ref),
@@ -983,6 +984,12 @@ export async function purgeExpiredMailData(): Promise<{
             const recordIds = new Set([uDoc.id, ...(userEmail ? [encodeURIComponent(userEmail)] : [])]);
             for (const name of ['mailUserMfa', 'mailUserSettings']) {
               for (const id of recordIds) batch.delete(orgDoc.ref.collection(name).doc(id));
+            }
+            const tokens = await adminDb.collection('mcpTokens').where('orgId', '==', orgDoc.id).where('uid', '==', uDoc.id).get();
+            for (let i = 0; i < tokens.size; i += 400) {
+              const cleanup = adminDb.batch();
+              for (const doc of tokens.docs.slice(i, i + 400)) cleanup.delete(doc.ref);
+              await cleanup.commit();
             }
             for (const device of await uDoc.ref.collection('appPasswords').listDocuments()) batch.delete(device);
             batch.delete(uDoc.ref);

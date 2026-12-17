@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   CreditCard,
   Settings2,
+  Cable,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useActiveOrg } from "@/hooks/use-active-org"
@@ -150,6 +151,13 @@ export function RecursiveSidebar({
     },
     ...(!activeOrg || isMailActivated
       ? [
+          {
+            title: "Mail API & Tools",
+            icon: Cable,
+            href: "/services/email/api-tools",
+            matchPrefixes: ["/services/email/api-tools"],
+            sectionKey: "api-tools",
+          },
           {
             title: "Email Settings",
             icon: Settings2,

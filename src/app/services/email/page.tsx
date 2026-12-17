@@ -70,6 +70,7 @@ import {
   Inbox,
   CreditCard,
   Settings2,
+  Cable,
   ShieldCheck,
 } from "lucide-react"
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
@@ -139,7 +140,10 @@ function getDaysRemaining(recoverableUntil: string | null): number {
   return Math.max(1, Math.ceil(diff / (1000 * 60 * 60 * 24)))
 }
 
+const MailApiTools = dynamic(() => import("@/components/services/mail-api-tools").then(m => m.MailApiTools))
+
 const EMAIL_SECTIONS = [
+  { value: "api-tools", label: "Mail API & Tools", icon: Cable },
   { value: "users", label: "Users & Alias", icon: Mail },
   { value: "groups", label: "Groups", icon: Users },
   { value: "shared", label: "Shared Inboxes", icon: Inbox },
@@ -2916,7 +2920,15 @@ export default function EmailServiceAdminPage() {
           {/* =====================================================================
               TAB 4: SETTINGS (Domain Catch-All Routing + Required DNS Records)
           ===================================================================== */}
+          <TabsContent value="api-tools" className="mt-0">
+            {selectedOrgId && <MailApiTools key={selectedOrgId} orgId={selectedOrgId} />}
+          </TabsContent>
           <TabsContent value="settings" className="mt-0 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 sm:p-6">
+              <div><h2 className="text-base font-semibold">AI &amp; MCP Access</h2>
+                <p className="text-sm text-muted-foreground">Manage connected assistants and review MCP activity.</p></div>
+              <Button variant="outline" onClick={() => setActiveTab("api-tools")}>Mail API &amp; Tools</Button>
+            </div>
             <section aria-labelledby="email-domain-heading" className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">

@@ -228,7 +228,7 @@ export function RecursiveSidebar({
           onClick={onNavigate}
           className="inline-flex items-center gap-2 hover:opacity-90 transition-opacity"
         >
-          <img src="/brand/revletmail-mark.svg" alt="RevletMail Admin Center" className="w-6 h-6 shrink-0 dark:invert" />
+          <img src="/brand/revlet-mark.svg" alt="Revlet Admin Center" className="w-6 h-6 shrink-0 dark:invert" />
           <span className="font-bold text-[17px] tracking-tight text-foreground font-headline">
             Admin Center
           </span>

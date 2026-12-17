@@ -88,7 +88,8 @@ export async function listMigrationBatchesAction(idToken: string, orgId: string)
     }));
 
     const canConfigure = !scope && (isOwner || permissions.includes('Org: Admin'));
-    return { success: true as const, data: batches,
+    const canManage = isOwner || permissions.includes('Org: Admin') || permissions.includes('Migration: Manage');
+    return { success: true as const, data: batches, canManage,
       selfImport: canConfigure ? orgData.allowUserSelfMigration === true : null };
   } catch (error) {
     return actionFailure(error, 'Failed to list mail migration batches.', 'mail-migration');
@@ -130,9 +131,21 @@ export async function getMigrationBatchDetailAction(
     const batch = { ...(batchSnap.data() as Omit<MigrationBatchRecord, 'id'>), id: batchSnap.id };
     const pageLimit = Math.min(500, Math.max(10, Number(options?.limit || 100)));
 
-    let mbQuery = batchRef.collection('mailboxes').orderBy('sourceEmail').limit(pageLimit + 1);
+    const hasStatusFilter = Boolean(options?.statusFilter && options.statusFilter !== 'all');
+    let mbQuery: FirebaseFirestore.Query = hasStatusFilter
+      ? batchRef.collection('mailboxes').where('status', '==', options!.statusFilter).limit(pageLimit + 1)
+      : batchRef.collection('mailboxes').orderBy('sourceEmail').limit(pageLimit + 1);
     if (options?.cursor) {
-      mbQuery = mbQuery.startAfter(options.cursor);
+      if (hasStatusFilter) {
+        if (validDocumentId(options.cursor)) {
+          const cursorSnap = await batchRef.collection('mailboxes').doc(options.cursor).get();
+          if (cursorSnap.exists) {
+            mbQuery = mbQuery.startAfter(cursorSnap);
+          }
+        }
+      } else {
+        mbQuery = mbQuery.startAfter(options.cursor);
+      }
     }
 
     const [mbSnap, errSnap] = await Promise.all([
@@ -142,15 +155,19 @@ export async function getMigrationBatchDetailAction(
 
     const hasMore = mbSnap.docs.length > pageLimit;
     const pageDocs = hasMore ? mbSnap.docs.slice(0, pageLimit) : mbSnap.docs;
-    const nextCursor = hasMore ? String(pageDocs[pageDocs.length - 1]?.get('sourceEmail') || '') : null;
+    const nextCursor = hasMore
+      ? hasStatusFilter
+        ? pageDocs[pageDocs.length - 1]?.id || null
+        : String(pageDocs[pageDocs.length - 1]?.get('sourceEmail') || '')
+      : null;
 
     let mailboxes: MigrationMailboxTask[] = pageDocs.map((d) => ({
       ...(d.data() as Omit<MigrationMailboxTask, 'id'>),
       id: d.id,
     }));
 
-    if (options?.statusFilter && options.statusFilter !== 'all') {
-      mailboxes = mailboxes.filter((m) => m.status === options.statusFilter);
+    if (hasStatusFilter) {
+      mailboxes.sort((a, b) => a.sourceEmail.localeCompare(b.sourceEmail));
     }
     if (options?.search) {
       const q = options.search.toLowerCase().trim();
@@ -388,6 +405,7 @@ export async function verifyGoogleDwdSetupAction(
     const profileRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
       headers: { Authorization: `Bearer ${tokenJson.access_token}` },
       cache: 'no-store',
+      signal: AbortSignal.timeout(10000),
     });
     const profile: any = await profileRes.json().catch(() => ({}));
 
@@ -459,6 +477,9 @@ export async function createAndLaunchMigrationBatchAction(
     requireMigrationQueue();
     const archiveMap = new Map<string, { storagePath: string; ext: 'mbox' | 'eml'; targetEmail: string }>();
     if (input.sourceType === 'archive') {
+      if (input.mappings.length !== 1) {
+        throw new AppError('INVALID_INPUT', 400, 'Archive imports support one target mailbox per batch.');
+      }
       const seenArchiveIds = new Set<string>();
       const uuidRx = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       for (const m of input.mappings) {
@@ -641,80 +662,85 @@ export async function createAndLaunchMigrationBatchAction(
 
     await batchRef.create({ ...batchDoc, status: 'preflight' });
 
-    // Create mailbox task documents in chunks of 400 (Firestore batch limit is 500)
     const jobsToEnqueue: MigrationQueueJob[] = [];
-    for (let i = 0; i < input.mappings.length; i += 400) {
-      const chunk = input.mappings.slice(i, i + 400);
-      const writeBatch = adminDb.batch();
-      for (const m of chunk) {
-        const sourceEmail = m.sourceEmail.toLowerCase().trim();
-        const targetEmail = m.targetEmail.toLowerCase().trim();
-        const targetDomain = targetEmail.split('@')[1] || '';
-        const taskRef = batchRef.collection('mailboxes').doc();
-        const archInfo = m.archiveId ? archiveMap.get(m.archiveId) : undefined;
-        const taskDoc: Omit<MigrationMailboxTask, 'id'> = {
-          batchId,
-          sourceEmail,
-          targetEmail,
-          targetDomain,
-          targetUserId: emailToUserId.get(targetEmail) || null,
-          wave: m.wave || 'Wave 1',
-          ...(archInfo ? { archiveStoragePath: archInfo.storagePath, archiveExt: archInfo.ext } : {}),
-          status: 'queued',
-          progress: {
-            totalFolders: 0,
-            completedFolders: 0,
-            currentFolder: null,
-            estimatedMessages: 0,
-            migratedMessages: 0,
-            skippedDuplicates: 0,
-            failedMessages: 0,
-            migratedBytes: 0,
-            percent: 0,
-          },
-          watermark: {},
-          lastError: null,
-          workerLeaseId: null,
-          workerHeartbeatAt: null,
-          startedAt: null,
-          lastSyncedAt: null,
-          completedAt: null,
-        };
-        writeBatch.set(taskRef, taskDoc);
-        jobsToEnqueue.push({
-          type: 'SYNC_MAILBOX',
-          orgId,
-          batchId,
-          taskId: taskRef.id,
-          enqueuedAt: nowIso,
-        });
-      }
-      await writeBatch.commit();
-    }
-
-    await adminDb.runTransaction(async tx => {
-      const batch = await tx.get(batchRef);
-      if (batch.get('status') !== 'preflight') throw new AppError('INVALID_STATE', 409, 'Launch cancelled.');
-      const archRefs = Array.from(archiveMap.entries()).map(([archId, info]) => ({
-        archId,
-        info,
-        ref: orgRef.collection('migrationArchives').doc(archId),
-      }));
-      const archDocs = await Promise.all(archRefs.map((item) => tx.get(item.ref)));
-      for (const archDoc of archDocs) {
-        if (!archDoc.exists || archDoc.get('claimedByBatchId')) {
-          throw new AppError('INVALID_STATE', 409, 'Archive is unavailable or already claimed.');
+    try {
+      // Create mailbox task documents in chunks of 400 (Firestore batch limit is 500)
+      for (let i = 0; i < input.mappings.length; i += 400) {
+        const chunk = input.mappings.slice(i, i + 400);
+        const writeBatch = adminDb.batch();
+        for (const m of chunk) {
+          const sourceEmail = m.sourceEmail.toLowerCase().trim();
+          const targetEmail = m.targetEmail.toLowerCase().trim();
+          const targetDomain = targetEmail.split('@')[1] || '';
+          const taskRef = batchRef.collection('mailboxes').doc();
+          const archInfo = m.archiveId ? archiveMap.get(m.archiveId) : undefined;
+          const taskDoc: Omit<MigrationMailboxTask, 'id'> = {
+            batchId,
+            sourceEmail,
+            targetEmail,
+            targetDomain,
+            targetUserId: emailToUserId.get(targetEmail) || null,
+            wave: m.wave || 'Wave 1',
+            ...(archInfo ? { archiveStoragePath: archInfo.storagePath, archiveExt: archInfo.ext } : {}),
+            status: 'queued',
+            progress: {
+              totalFolders: 0,
+              completedFolders: 0,
+              currentFolder: null,
+              estimatedMessages: 0,
+              migratedMessages: 0,
+              skippedDuplicates: 0,
+              failedMessages: 0,
+              migratedBytes: 0,
+              percent: 0,
+            },
+            watermark: {},
+            lastError: null,
+            workerLeaseId: null,
+            workerHeartbeatAt: null,
+            startedAt: null,
+            lastSyncedAt: null,
+            completedAt: null,
+          };
+          writeBatch.set(taskRef, taskDoc);
+          jobsToEnqueue.push({
+            type: 'SYNC_MAILBOX',
+            orgId,
+            batchId,
+            taskId: taskRef.id,
+            enqueuedAt: nowIso,
+          });
         }
+        await writeBatch.commit();
       }
-      for (const item of archRefs) {
-        tx.update(item.ref, { claimedByBatchId: batchId, claimedTargetEmail: item.info.targetEmail, claimedAt: nowIso });
-      }
-      tx.create(orgRef.collection('secrets').doc(`migration_${batchId}`), {
-        ciphertext: encryptedEnvelope.ciphertext, iv: encryptedEnvelope.iv, tag: encryptedEnvelope.tag,
-        keyVersion: encryptedEnvelope.keyVersion, batchId, createdByUid: uid, createdAt: nowIso, updatedAt: nowIso,
+
+      await adminDb.runTransaction(async tx => {
+        const batch = await tx.get(batchRef);
+        if (batch.get('status') !== 'preflight') throw new AppError('INVALID_STATE', 409, 'Launch cancelled.');
+        const archRefs = Array.from(archiveMap.entries()).map(([archId, info]) => ({
+          archId,
+          info,
+          ref: orgRef.collection('migrationArchives').doc(archId),
+        }));
+        const archDocs = await Promise.all(archRefs.map((item) => tx.get(item.ref)));
+        for (const archDoc of archDocs) {
+          if (!archDoc.exists || archDoc.get('claimedByBatchId')) {
+            throw new AppError('INVALID_STATE', 409, 'Archive is unavailable or already claimed.');
+          }
+        }
+        for (const item of archRefs) {
+          tx.update(item.ref, { claimedByBatchId: batchId, claimedTargetEmail: item.info.targetEmail, claimedAt: nowIso });
+        }
+        tx.create(orgRef.collection('secrets').doc(`migration_${batchId}`), {
+          ciphertext: encryptedEnvelope.ciphertext, iv: encryptedEnvelope.iv, tag: encryptedEnvelope.tag,
+          keyVersion: encryptedEnvelope.keyVersion, batchId, createdByUid: uid, createdAt: nowIso, updatedAt: nowIso,
+        });
+        tx.update(batchRef, { status: 'queued' });
       });
-      tx.update(batchRef, { status: 'queued' });
-    });
+    } catch (setupErr) {
+      await batchRef.update({ status: 'cancelled', updatedAt: new Date().toISOString() }).catch(() => {});
+      throw setupErr;
+    }
     const queueResult = await enqueueMigrationJobs(jobsToEnqueue).catch(async () => {
       await adminDb.runTransaction(async tx => {
         const current = await tx.get(batchRef);
@@ -784,34 +810,111 @@ export async function controlMigrationBatchAction(
       await batchRef.update({ status: 'paused', updatedAt: nowIso }, { lastUpdateTime: batchSnap.updateTime! });
     } else if (['resume', 'retry_failed', 'delta_sync'].includes(action)) {
       const delta = action === 'delta_sync';
+      if (delta && batchSnap.get('sourceType') === 'archive') {
+        throw new AppError('INVALID_STATE', 409, 'Delta sync is not supported for archive imports.');
+      }
       const expected = delta ? 'synced_awaiting_cutover' : action === 'resume' ? 'paused' : 'completed_with_errors';
       if (batchSnap.get('status') !== expected) throw new AppError('INVALID_STATE', 409, 'Batch state changed.');
       requireMigrationQueue();
       const jobs: MigrationQueueJob[] = [];
-      const taskUpdates: Array<{ ref: FirebaseFirestore.DocumentReference; isDelta: boolean }> = [];
+      const taskUpdates: Array<{
+        ref: FirebaseFirestore.DocumentReference;
+        isDelta: boolean;
+        prevStatus: string;
+        prevWorkerLeaseId: string | null;
+        prevLastError: string | null;
+      }> = [];
       for (const doc of mailboxesSnap.docs) {
-        const status = doc.get('status');
+        const status = String(doc.get('status') || '');
         if (action === 'resume' && doc.get('pausedByOperator') === true) continue;
         if (!delta && (action === 'retry_failed' ? status !== 'failed' : ['failed', 'synced'].includes(status))) continue;
         const isDelta = delta || status === 'delta_syncing';
-        taskUpdates.push({ ref: doc.ref, isDelta });
+        taskUpdates.push({
+          ref: doc.ref,
+          isDelta,
+          prevStatus: status,
+          prevWorkerLeaseId: (doc.get('workerLeaseId') as string | null) ?? null,
+          prevLastError: (doc.get('lastError') as string | null) ?? null,
+        });
         jobs.push({ type: isDelta ? 'DELTA_SYNC_MAILBOX' : 'SYNC_MAILBOX', orgId, batchId, taskId: doc.id, enqueuedAt: nowIso });
       }
-      // Commit batch + task transitions before Redis enqueue so workers always see runnable state
-      const stateBatch = adminDb.batch();
-      for (const u of taskUpdates) {
-        stateBatch.update(u.ref, { status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null });
+      if (taskUpdates.length === 0) {
+        throw new AppError('INVALID_STATE', 409, 'No eligible mailboxes to run.');
       }
-      stateBatch.update(batchRef, {
-        status: delta ? 'delta_running' : 'running', updatedAt: nowIso,
-        ...(delta ? { 'cutover.lastDeltaSyncAt': nowIso, 'cutover.deltaSyncCount': FieldValue.increment(1),
-          'stats.completedMailboxes': 0 } : {}),
-        ...(action === 'retry_failed' || delta ? { 'stats.failedMailboxes': 0 } : {}),
-      }, { lastUpdateTime: batchSnap.updateTime! });
-      await stateBatch.commit();
+
+      // Snapshot prior batch fields so we can roll back cleanly on partial write or queue failure
+      const prevBatchSnapshot = {
+        status: batchSnap.get('status'),
+        stats: batchSnap.get('stats'),
+        cutover: batchSnap.get('cutover'),
+      };
+
+      const rollbackState = async (committedCount: number) => {
+        const rollbackTasks = taskUpdates.slice(0, committedCount);
+        const firstChunk = rollbackTasks.slice(0, 399);
+        const rbFirst = adminDb.batch();
+        rbFirst.update(batchRef, {
+          status: prevBatchSnapshot.status,
+          stats: prevBatchSnapshot.stats,
+          cutover: prevBatchSnapshot.cutover,
+          updatedAt: new Date().toISOString(),
+        });
+        for (const u of firstChunk) {
+          rbFirst.update(u.ref, {
+            status: u.prevStatus,
+            workerLeaseId: u.prevWorkerLeaseId,
+            lastError: u.prevLastError,
+          });
+        }
+        await rbFirst.commit().catch(() => {});
+        for (let i = 399; i < rollbackTasks.length; i += 400) {
+          const rbChunk = adminDb.batch();
+          for (const u of rollbackTasks.slice(i, i + 400)) {
+            rbChunk.update(u.ref, {
+              status: u.prevStatus,
+              workerLeaseId: u.prevWorkerLeaseId,
+              lastError: u.prevLastError,
+            });
+          }
+          await rbChunk.commit().catch(() => {});
+        }
+      };
+
+      // Commit batch + task transitions in <= 400-op chunks before Redis enqueue so workers always see runnable state
+      let committedTasks = 0;
+      try {
+        const firstChunk = taskUpdates.slice(0, 399);
+        const firstBatch = adminDb.batch();
+        firstBatch.update(batchRef, {
+          status: delta ? 'delta_running' : 'running', updatedAt: nowIso,
+          ...(delta ? { 'cutover.lastDeltaSyncAt': nowIso, 'cutover.deltaSyncCount': FieldValue.increment(1),
+            'stats.completedMailboxes': 0 } : {}),
+          ...(action === 'retry_failed' || delta ? { 'stats.failedMailboxes': 0 } : {}),
+        }, { lastUpdateTime: batchSnap.updateTime! });
+        for (const u of firstChunk) {
+          firstBatch.update(u.ref, { status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null });
+        }
+        await firstBatch.commit();
+        committedTasks = firstChunk.length;
+
+        for (let i = 399; i < taskUpdates.length; i += 400) {
+          const chunk = taskUpdates.slice(i, i + 400);
+          const nextBatch = adminDb.batch();
+          for (const u of chunk) {
+            nextBatch.update(u.ref, { status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null });
+          }
+          await nextBatch.commit();
+          committedTasks += chunk.length;
+        }
+      } catch (commitErr) {
+        if (committedTasks > 0) {
+          await rollbackState(committedTasks);
+        }
+        throw commitErr;
+      }
 
       await enqueueMigrationJobs(jobs).catch(async () => {
-        await batchRef.update({ status: expected, updatedAt: new Date().toISOString() }).catch(() => {});
+        await rollbackState(taskUpdates.length);
         throw new AppError('QUEUE_ERROR', 503, 'Queue unavailable. Batch state was rolled back; please try again.');
       });
     } else if (action === 'cancel' || action === 'complete_and_purge') {
@@ -876,7 +979,7 @@ export async function controlMigrationMailboxAction(
   action: 'pause' | 'resume' | 'retry_failed' | 'delta_sync'
 ) {
   try {
-    const { uid } = await migrationAccess(idToken, orgId, true, batchId);
+    const { uid, email } = await migrationAccess(idToken, orgId, true, batchId);
     if (!validDocumentId(taskId)) throw new AppError('INVALID_INPUT', 400, 'Invalid task ID.');
     await assertRate(uid, 'migration_control_mailbox', 20, 60);
 
@@ -890,30 +993,93 @@ export async function controlMigrationMailboxAction(
 
     const batchRef = taskRef.parent.parent!;
     const nowIso = new Date().toISOString();
-    requireMigrationQueue();
-    await adminDb.runTransaction(async tx => {
+    if (action !== 'pause') {
+      requireMigrationQueue();
+    }
+
+    const prevState = await adminDb.runTransaction(async tx => {
       const [batch, task] = await tx.getAll(batchRef, taskRef);
-      const status = task.get('status');
+      if (!batch.exists || !task.exists) {
+        throw new AppError('NOT_FOUND', 404, 'Migration mailbox task not found.');
+      }
+      if (action === 'delta_sync' && batch.get('sourceType') === 'archive') {
+        throw new AppError('INVALID_STATE', 409, 'Delta sync is not supported for archive imports.');
+      }
+      const status = String(task.get('status') || '');
       const valid = (action === 'pause' && ['queued', 'syncing', 'delta_syncing'].includes(status)) ||
         (action === 'resume' && status === 'paused') || (action === 'retry_failed' && status === 'failed') ||
         (action === 'delta_sync' && status === 'synced');
       if (!valid || !['running', 'queued', 'delta_running', 'synced_awaiting_cutover', 'completed_with_errors'].includes(batch.get('status'))) {
         throw new AppError('INVALID_STATE', 409, 'Invalid mailbox transition.');
       }
+
+      const snapshot = {
+        taskStatus: status,
+        pausedByOperator: Boolean(task.get('pausedByOperator')),
+        workerLeaseId: (task.get('workerLeaseId') as string | null) ?? null,
+        lastError: (task.get('lastError') as string | null) ?? null,
+        batchStatus: String(batch.get('status') || ''),
+      };
+
       tx.update(taskRef, {
         status: action === 'pause' ? 'paused' : action === 'delta_sync' ? 'delta_syncing' : 'queued',
         pausedByOperator: action === 'pause',
         workerLeaseId: null,
         lastError: null,
       });
-      tx.update(batchRef, { status: 'running', updatedAt: nowIso,
-        ...(status === 'failed' ? { 'stats.failedMailboxes': FieldValue.increment(-1) } : {}),
-        ...(status === 'synced' ? { 'stats.completedMailboxes': FieldValue.increment(-1) } : {}) });
+
+      const batchUpdates: Record<string, string | FieldValue> = { updatedAt: nowIso };
+      if (action === 'delta_sync') {
+        batchUpdates.status = 'delta_running';
+      } else if (action === 'resume' || action === 'retry_failed') {
+        batchUpdates.status = 'running';
+      }
+      if (status === 'failed') {
+        batchUpdates['stats.failedMailboxes'] = FieldValue.increment(-1);
+      }
+      if (status === 'synced') {
+        batchUpdates['stats.completedMailboxes'] = FieldValue.increment(-1);
+      }
+      tx.update(batchRef, batchUpdates);
+
+      return snapshot;
     });
+
     if (action !== 'pause') {
-      await enqueueMigrationJobs([{ type: action === 'delta_sync' ? 'DELTA_SYNC_MAILBOX' : 'SYNC_MAILBOX',
-        orgId, batchId, taskId, enqueuedAt: nowIso }]);
+      try {
+        await enqueueMigrationJobs([{ type: action === 'delta_sync' ? 'DELTA_SYNC_MAILBOX' : 'SYNC_MAILBOX',
+          orgId, batchId, taskId, enqueuedAt: nowIso }]);
+      } catch {
+        const rb = adminDb.batch();
+        rb.update(taskRef, {
+          status: prevState.taskStatus,
+          pausedByOperator: prevState.pausedByOperator,
+          workerLeaseId: prevState.workerLeaseId,
+          lastError: prevState.lastError,
+        });
+        const batchRollback: Record<string, string | FieldValue> = {
+          status: prevState.batchStatus,
+          updatedAt: new Date().toISOString(),
+        };
+        if (prevState.taskStatus === 'failed') {
+          batchRollback['stats.failedMailboxes'] = FieldValue.increment(1);
+        }
+        if (prevState.taskStatus === 'synced') {
+          batchRollback['stats.completedMailboxes'] = FieldValue.increment(1);
+        }
+        rb.update(batchRef, batchRollback);
+        await rb.commit().catch(() => {});
+        throw new AppError('QUEUE_ERROR', 503, 'Queue unavailable. Mailbox state was rolled back; please try again.');
+      }
     }
+
+    await logMailAuditEvent({
+      orgId,
+      actorUid: uid,
+      actorEmail: email,
+      action: `migration.mailbox.${action}`,
+      target: `${batchId}/${taskId}`,
+    });
 
     return { success: true as const };
   } catch (error) {
@@ -923,7 +1089,8 @@ export async function controlMigrationMailboxAction(
 
 export async function checkCutoverMxStatusAction(idToken: string, orgId: string, batchId: string) {
   try {
-    await migrationAccess(idToken, orgId, false, batchId);
+    const access = await migrationAccess(idToken, orgId, true, batchId);
+    await assertRate(access.uid, 'migration_check_mx', 10, 60);
     const batchRef = adminDb.collection('organizations').doc(orgId).collection('migrationBatches').doc(batchId);
     const batchSnap = await batchRef.get();
     if (!batchSnap.exists) {
@@ -994,6 +1161,7 @@ export async function exportMigrationErrorsCsvAction(idToken: string, orgId: str
 export async function generateMigrationCertificateAction(idToken: string, orgId: string, batchId: string) {
   try {
     const { uid, email } = await migrationAccess(idToken, orgId, false, batchId);
+    await assertRate(uid, 'migration_certificate', 10, 60);
     const batchSnap = await adminDb
       .collection('organizations')
       .doc(orgId)

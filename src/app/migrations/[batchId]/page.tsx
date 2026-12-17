@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useParams } from "next/navigation"
 import Link from "next/link"
 import dynamic from "next/dynamic"
@@ -57,7 +57,7 @@ function MigrationView() {
   const params = useParams<{ batchId: string }>()
   const batchId = params?.batchId || ""
   const { user } = useUser()
-  const { activeOrg } = useActiveOrg()
+  const { activeOrg, loading: orgLoading } = useActiveOrg()
 
   const [batch, setBatch] = useState<MigrationBatchRecord | null>(null)
   const [mailboxes, setMailboxes] = useState<MigrationMailboxTask[]>([])
@@ -65,7 +65,11 @@ function MigrationView() {
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState("all")
   const [search, setSearch] = useState("")
+  const [debouncedSearch, setDebouncedSearch] = useState("")
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [busyMailboxId, setBusyMailboxId] = useState<string | null>(null)
+  const mailboxesCountRef = useRef(0)
+  mailboxesCountRef.current = mailboxes.length
   const [mxCheck, setMxCheck] = useState<{
     allVerified: boolean
     expectedMx: string
@@ -77,12 +81,21 @@ function MigrationView() {
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
 
-  const loadDetail = useCallback(async () => {
-    if (!user || !activeOrg?.id || !batchId) return
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 400)
+    return () => clearTimeout(t)
+  }, [search])
+
+  const loadDetail = useCallback(async (opts?: { limitOverride?: number }) => {
+    if (!user || !activeOrg?.id || !batchId) {
+      if (!orgLoading) setLoading(false)
+      return
+    }
     const idToken = await user.getIdToken()
     const res = await getMigrationBatchDetailAction(idToken, activeOrg.id, batchId, {
       statusFilter,
-      search,
+      search: debouncedSearch,
+      ...(opts?.limitOverride ? { limit: opts.limitOverride } : {}),
     })
     if (res.success) {
       setBatch(res.data.batch)
@@ -94,7 +107,7 @@ function MigrationView() {
       toast({ title: "Unable to load migration", description: res.error, variant: "destructive" })
     }
     setLoading(false)
-  }, [user, activeOrg?.id, batchId, statusFilter, search])
+  }, [user, activeOrg?.id, orgLoading, batchId, statusFilter, debouncedSearch])
 
   const loadMoreMailboxes = async () => {
     if (!user || !activeOrg?.id || !batchId || !nextCursor) return
@@ -103,13 +116,15 @@ function MigrationView() {
       const idToken = await user.getIdToken()
       const res = await getMigrationBatchDetailAction(idToken, activeOrg.id, batchId, {
         statusFilter,
-        search,
+        search: debouncedSearch,
         cursor: nextCursor,
       })
       if (res.success) {
         setMailboxes((prev) => [...prev, ...res.data.mailboxes])
         setNextCursor(res.data.nextCursor ?? null)
         setHasMore(Boolean(res.data.hasMore))
+      } else {
+        toast({ title: "Failed to load more mailboxes", description: res.error, variant: "destructive" })
       }
     } finally {
       setLoadingMore(false)
@@ -120,10 +135,15 @@ function MigrationView() {
     void loadDetail()
   }, [loadDetail])
 
-  // Auto-poll every 4s while batch is actively running
+  // Auto-poll every 4s while batch is actively running without wiping "Load More" pages
   useEffect(() => {
     if (!batch || !["queued", "running", "delta_running"].includes(batch.status)) return
-    const timer = setInterval(() => void loadDetail(), 4000)
+    const timer = setInterval(() => {
+      if (mailboxesCountRef.current > 500) return
+      void loadDetail({
+        limitOverride: mailboxesCountRef.current > 100 ? mailboxesCountRef.current : undefined,
+      })
+    }, 4000)
     return () => clearInterval(timer)
   }, [batch, loadDetail])
 
@@ -152,13 +172,18 @@ function MigrationView() {
     action: "pause" | "resume" | "retry_failed" | "delta_sync"
   ) => {
     if (!user || !activeOrg?.id || !batchId) return
-    const idToken = await user.getIdToken()
-    const res = await controlMigrationMailboxAction(idToken, activeOrg.id, batchId, taskId, action)
-    if (res.success) {
-      toast({ title: "Mailbox updated" })
-      await loadDetail()
-    } else {
-      toast({ title: "Failed", description: res.error, variant: "destructive" })
+    setBusyMailboxId(taskId)
+    try {
+      const idToken = await user.getIdToken()
+      const res = await controlMigrationMailboxAction(idToken, activeOrg.id, batchId, taskId, action)
+      if (res.success) {
+        toast({ title: "Mailbox updated" })
+        await loadDetail()
+      } else {
+        toast({ title: "Failed", description: res.error, variant: "destructive" })
+      }
+    } finally {
+      setBusyMailboxId(null)
     }
   }
 
@@ -176,6 +201,8 @@ function MigrationView() {
             ? `All domains point to ${res.data.expectedMx}`
             : `Update MX records to ${res.data.expectedMx} to complete cutover.`,
         })
+      } else {
+        toast({ title: "MX check failed", description: res.error, variant: "destructive" })
       }
     } finally {
       setBusyAction(null)
@@ -377,7 +404,7 @@ function MigrationView() {
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Point MX at your DNS provider to <code className="font-mono">mx.revlet.me</code>.
+                  Point MX at your DNS provider to <code className="font-mono">{mxCheck?.expectedMx || "mx.revlet.me"}</code>.
                 </p>
                 {mxCheck && (
                   <p className={`text-[11px] font-mono ${mxCheck.allVerified ? "text-emerald-500" : "text-amber-500"}`}>
@@ -392,16 +419,18 @@ function MigrationView() {
                   3. Delta Sync &amp; Exit
                 </div>
                 <div className="flex gap-2 flex-wrap">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-[11px]"
-                    onClick={() => void runBatchAction("delta_sync")}
-                    disabled={busyAction !== null || batch.status !== "synced_awaiting_cutover"}
-                  >
-                    <RefreshCw className="w-3 h-3 mr-1" />
-                    Run Delta Sync
-                  </Button>
+                  {batch.sourceType !== "archive" && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-[11px]"
+                      onClick={() => void runBatchAction("delta_sync")}
+                      disabled={busyAction !== null || batch.status !== "synced_awaiting_cutover"}
+                    >
+                      <RefreshCw className="w-3 h-3 mr-1" />
+                      Run Delta Sync
+                    </Button>
+                  )}
                   {batch.status !== "completed" && batch.status !== "cancelled" ? (
                     <Button
                       size="sm"
@@ -507,42 +536,50 @@ function MigrationView() {
                           </TableCell>
                           <TableCell className="font-mono text-xs">{formatBytes(m.progress.migratedBytes)}</TableCell>
                           <TableCell className="text-right space-x-1">
-                            {m.status === "syncing" ? (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 px-2 text-xs"
-                                onClick={() => void runMailboxAction(m.id, "pause")}
-                              >
-                                Pause
-                              </Button>
-                            ) : m.status === "paused" ? (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 px-2 text-xs"
-                                onClick={() => void runMailboxAction(m.id, "resume")}
-                              >
-                                Resume
-                              </Button>
-                            ) : m.status === "failed" || m.progress.failedMessages > 0 ? (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 px-2 text-xs"
-                                onClick={() => void runMailboxAction(m.id, "retry_failed")}
-                              >
-                                Retry
-                              </Button>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="h-7 px-2 text-xs"
-                                onClick={() => void runMailboxAction(m.id, "delta_sync")}
-                              >
-                                Delta
-                              </Button>
+                            {!["completed", "cancelled", "paused"].includes(batch.status) && (
+                              <>
+                                {["queued", "syncing", "delta_syncing"].includes(m.status) ? (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 px-2 text-xs"
+                                    disabled={busyMailboxId === m.id || busyAction !== null}
+                                    onClick={() => void runMailboxAction(m.id, "pause")}
+                                  >
+                                    Pause
+                                  </Button>
+                                ) : m.status === "paused" ? (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 px-2 text-xs"
+                                    disabled={busyMailboxId === m.id || busyAction !== null}
+                                    onClick={() => void runMailboxAction(m.id, "resume")}
+                                  >
+                                    Resume
+                                  </Button>
+                                ) : m.status === "failed" ? (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 px-2 text-xs"
+                                    disabled={busyMailboxId === m.id || busyAction !== null}
+                                    onClick={() => void runMailboxAction(m.id, "retry_failed")}
+                                  >
+                                    Retry
+                                  </Button>
+                                ) : m.status === "synced" && batch.sourceType !== "archive" ? (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-7 px-2 text-xs"
+                                    disabled={busyMailboxId === m.id || busyAction !== null}
+                                    onClick={() => void runMailboxAction(m.id, "delta_sync")}
+                                  >
+                                    Delta
+                                  </Button>
+                                ) : null}
+                              </>
                             )}
                           </TableCell>
                         </TableRow>

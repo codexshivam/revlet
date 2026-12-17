@@ -39,11 +39,21 @@ function WorkspaceSkeleton() {
       aria-label="Loading"
       className="min-h-screen h-[100dvh] w-full flex items-center justify-center bg-card px-6 select-none"
     >
-      <img
-        src="/logo-4k.png"
-        alt="Revlet"
-        className="h-20 sm:h-24 w-auto max-w-[82vw] object-contain select-none dark:invert"
-      />
+      <div className="flex flex-col items-center gap-3 text-center">
+        <img
+          src="/brand/revlet-mark.svg"
+          alt="Revlet Admin Center"
+          className="w-12 h-12 shrink-0 select-none dark:invert"
+        />
+        <div className="space-y-1">
+          <div className="text-xl font-semibold tracking-tight text-foreground font-headline">
+            Admin Center
+          </div>
+          <p className="text-xs text-muted-foreground tracking-wide">
+            Powered by Revlet Platform
+          </p>
+        </div>
+      </div>
     </div>
   )
 }

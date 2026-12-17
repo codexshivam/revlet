@@ -75,6 +75,21 @@ export async function probeImapConnection(params: {
   const safeTarget = await validateSafeImapHost(params.host, params.port);
   const tlsMode = safeTarget.port === 143 ? 'starttls' : 'tls';
 
+  if (
+    [params.username, params.password, params.masterUser].some(
+      (v) => typeof v === 'string' && v.includes('\0')
+    )
+  ) {
+    return {
+      ok: false,
+      host: safeTarget.host,
+      port: safeTarget.port,
+      tlsMode,
+      authenticated: false,
+      error: 'Credentials contain invalid null characters.',
+    };
+  }
+
   return new Promise<ImapProbeResult>((resolve) => {
     let settled = false;
     let socket: net.Socket | tls.TLSSocket | null = null;

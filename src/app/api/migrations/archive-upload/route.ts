@@ -1,8 +1,11 @@
 import crypto from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { NextRequest, NextResponse } from 'next/server';
 import { getStorage } from 'firebase-admin/storage';
 import { adminDb } from '@/firebase/admin';
 import { verifyUserOrgAccess } from '@/app/actions/auth-helper';
+import { validDocumentId } from '@/lib/migrations/access';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { handleApiError, AppError } from '@/lib/security/api-error';
 
@@ -28,6 +31,9 @@ export async function POST(req: NextRequest) {
     if (!idToken || !orgId) {
       throw new AppError('UNAUTHORIZED', 401, 'Missing authentication or organization ID.');
     }
+    if (!validDocumentId(orgId)) {
+      throw new AppError('INVALID_INPUT', 400, 'Invalid organization ID.');
+    }
 
     const contentLength = Number(req.headers.get('content-length') || 0);
     if (contentLength > MAX_ARCHIVE_BYTES + 256 * 1024) {
@@ -40,30 +46,37 @@ export async function POST(req: NextRequest) {
       throw new AppError('RATE_LIMITED', 429, `Too many uploads. Retry in ${rl.retryAfterSec}s.`);
     }
 
-    // Stream-cap request body before multipart parsing even when Content-Length is absent
+    // Stream-cap request body before multipart parsing without duplicating the full payload in RAM
     const contentType = req.headers.get('content-type') || '';
-    const reader = req.body?.getReader();
-    if (!reader) {
+    if (!req.body) {
       throw new AppError('INVALID_INPUT', 400, 'Empty upload body.');
     }
-    const bodyChunks: Uint8Array[] = [];
+    const maxBodyBytes = MAX_ARCHIVE_BYTES + 256 * 1024;
     let bodyBytes = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bodyBytes += value.byteLength;
-      if (bodyBytes > MAX_ARCHIVE_BYTES + 256 * 1024) {
-        await reader.cancel();
-        throw new AppError('PAYLOAD_TOO_LARGE', 413, 'Archive upload exceeds the 50 MB maximum size.');
-      }
-      bodyChunks.push(value);
-    }
+    let exceededLimit = false;
+    const cappedStream = req.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          bodyBytes += chunk.byteLength;
+          if (bodyBytes > maxBodyBytes) {
+            exceededLimit = true;
+            controller.error(new AppError('PAYLOAD_TOO_LARGE', 413, 'Archive upload exceeds the 50 MB maximum size.'));
+            return;
+          }
+          controller.enqueue(chunk);
+        },
+      })
+    );
     const boundedReq = new Request(req.url, {
       method: 'POST',
       headers: { 'content-type': contentType },
-      body: Buffer.concat(bodyChunks),
-    });
+      body: cappedStream,
+      duplex: 'half',
+    } as RequestInit);
     const formData = await boundedReq.formData().catch(() => null);
+    if (exceededLimit) {
+      throw new AppError('PAYLOAD_TOO_LARGE', 413, 'Archive upload exceeds the 50 MB maximum size.');
+    }
     const file = formData?.get('file');
 
     if (!(file instanceof File)) {
@@ -79,8 +92,9 @@ export async function POST(req: NextRequest) {
       throw new AppError('INVALID_INPUT', 400, 'Only .mbox and .eml archive files are supported.');
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    if (!looksLikeMailArchive(buffer, ext)) {
+    // Probe only the first 8 KB header slice instead of copying the full archive into a Buffer
+    const headerBuf = Buffer.from(await file.slice(0, 8192).arrayBuffer());
+    if (!looksLikeMailArchive(headerBuf, ext)) {
       throw new AppError('INVALID_INPUT', 400, `The uploaded file does not appear to be a valid .${ext} email archive.`);
     }
 
@@ -92,32 +106,46 @@ export async function POST(req: NextRequest) {
     const archiveId = crypto.randomUUID();
     const storagePath = `migrations/${orgId}/${archiveId}.${ext}`;
     const bucket = getStorage().bucket(bucketName);
-    await bucket.file(storagePath).save(buffer, {
-      contentType: ext === 'mbox' ? 'application/mbox' : 'message/rfc822',
-      metadata: {
-        metadata: { orgId, archiveId, uploadedByUid: uid },
-      },
-    });
+    const gcsFile = bucket.file(storagePath);
+
+    try {
+      const writeStream = gcsFile.createWriteStream({
+        contentType: ext === 'mbox' ? 'application/mbox' : 'message/rfc822',
+        resumable: false,
+        metadata: {
+          metadata: { orgId, archiveId, uploadedByUid: uid },
+        },
+      });
+      await pipeline(Readable.fromWeb(file.stream() as any), writeStream);
+    } catch (uploadErr) {
+      await gcsFile.delete({ ignoreNotFound: true }).catch(() => {});
+      throw uploadErr;
+    }
 
     const nowIso = new Date().toISOString();
-    await adminDb
-      .collection('organizations')
-      .doc(orgId)
-      .collection('migrationArchives')
-      .doc(archiveId)
-      .set({
-        id: archiveId,
-        orgId,
-        fileName: file.name.slice(0, 180),
-        ext,
-        sizeBytes: file.size,
-        storagePath,
-        uploadedByUid: uid,
-        uploadedByEmail: email || '',
-        claimedByBatchId: null,
-        createdAt: nowIso,
-        expireAt: new Date(Date.now() + 7 * 86400_000),
-      });
+    try {
+      await adminDb
+        .collection('organizations')
+        .doc(orgId)
+        .collection('migrationArchives')
+        .doc(archiveId)
+        .set({
+          id: archiveId,
+          orgId,
+          fileName: file.name.slice(0, 180),
+          ext,
+          sizeBytes: file.size,
+          storagePath,
+          uploadedByUid: uid,
+          uploadedByEmail: email || '',
+          claimedByBatchId: null,
+          createdAt: nowIso,
+          expireAt: new Date(Date.now() + 7 * 86400_000),
+        });
+    } catch (dbErr) {
+      await gcsFile.delete({ ignoreNotFound: true }).catch(() => {});
+      throw dbErr;
+    }
 
     return NextResponse.json({
       ok: true,

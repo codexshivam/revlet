@@ -30,6 +30,7 @@ function MigrationView() {
   const { user } = useUser()
   const { activeOrg, loading: orgLoading } = useActiveOrg()
   const [selfImport, setSelfImport] = useState<boolean | null>(null)
+  const [canManage, setCanManage] = useState(false)
   const [confirmPolicy, setConfirmPolicy] = useState(false)
   const [batches, setBatches] = useState<MigrationBatchRecord[]>([])
   const [loading, setLoading] = useState(true)
@@ -45,6 +46,7 @@ function MigrationView() {
       const res = await listMigrationBatchesAction(idToken, activeOrg.id)
       if (res.success) {
         setSelfImport(res.selfImport)
+        setCanManage(Boolean(res.canManage))
         setBatches(res.data)
       } else {
         toast({ title: "Unable to load migrations", description: res.error, variant: "destructive" })
@@ -70,12 +72,14 @@ function MigrationView() {
                 <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
                 Refresh
               </Button>
-              <Button asChild size="sm">
-                <Link href="/migrations/new">
-                  <Plus className="w-4 h-4 mr-1.5" />
-                  New Migration
-                </Link>
-              </Button>
+              {canManage && (
+                <Button asChild size="sm">
+                  <Link href="/migrations/new">
+                    <Plus className="w-4 h-4 mr-1.5" />
+                    New Migration
+                  </Link>
+                </Button>
+              )}
             </div>
           ) : null
         }
@@ -159,12 +163,14 @@ function MigrationView() {
                       Start by choosing your current mail provider.
                     </p>
                   </div>
-                  <Button asChild size="sm">
-                    <Link href="/migrations/new">
-                      <Plus className="w-4 h-4 mr-1.5" />
-                      Start Guided Migration
-                    </Link>
-                  </Button>
+                  {canManage && (
+                    <Button asChild size="sm">
+                      <Link href="/migrations/new">
+                        <Plus className="w-4 h-4 mr-1.5" />
+                        Start Guided Migration
+                      </Link>
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <Table>

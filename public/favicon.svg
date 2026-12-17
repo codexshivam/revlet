@@ -1,108 +1,167 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 1024 1024" fill="none" role="img" aria-label="RevletMail Logo Mark">
-  <title>RevletMail</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 1024 1024" fill="none" role="img" aria-label="Revlet Logo Mark">
+  <title>Revlet Admin Center</title>
   <style>
     @media (prefers-color-scheme: dark) {
-      .rm-left-shape { fill: url(#rm-d-left); }
-      .rm-right-shape { fill: url(#rm-d-right); }
-      .rm-crest-shape { fill: url(#rm-d-crest); }
+      .rv-b0 { fill: url(#rv-d0); }
+      .rv-b1 { fill: url(#rv-d1); }
+      .rv-b2 { fill: url(#rv-d2); }
+      .rv-b3 { fill: url(#rv-d3); }
     }
   </style>
   <defs>
-    <linearGradient id="rm-d-left" x1="128" y1="320" x2="512" y2="832" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#D4D4D8"/>
-      <stop offset="50%" stop-color="#A1A1AA"/>
+    <linearGradient id="rv-d0" x1="160" y1="140" x2="600" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="52%" stop-color="#E4E4E7"/>
+      <stop offset="100%" stop-color="#A1A1AA"/>
+    </linearGradient>
+    <linearGradient id="rv-d1" x1="160" y1="140" x2="600" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FAFAFA"/>
+      <stop offset="52%" stop-color="#D4D4D8"/>
+      <stop offset="100%" stop-color="#A1A1AA"/>
+    </linearGradient>
+    <linearGradient id="rv-d2" x1="160" y1="140" x2="600" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F4F4F5"/>
+      <stop offset="52%" stop-color="#D4D4D8"/>
       <stop offset="100%" stop-color="#71717A"/>
     </linearGradient>
-    <linearGradient id="rm-d-right" x1="420" y1="832" x2="896" y2="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E4E4E7"/>
-      <stop offset="50%" stop-color="#D4D4D8"/>
-      <stop offset="100%" stop-color="#FAFAFA"/>
-    </linearGradient>
-    <linearGradient id="rm-d-crest" x1="128" y1="192" x2="896" y2="560" gradientUnits="userSpaceOnUse">
+    <linearGradient id="rv-d3" x1="160" y1="140" x2="600" y2="410" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="50%" stop-color="#F4F4F5"/>
-      <stop offset="100%" stop-color="#E4E4E7"/>
+      <stop offset="52%" stop-color="#E4E4E7"/>
+      <stop offset="100%" stop-color="#A1A1AA"/>
     </linearGradient>
-    <linearGradient id="rm-left" x1="128" y1="320" x2="512" y2="832" gradientUnits="userSpaceOnUse">
+    <linearGradient id="rv-f0" x1="160" y1="140" x2="600" y2="410" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#27272A"/>
-      <stop offset="50%" stop-color="#18181B"/>
+      <stop offset="52%" stop-color="#09090B"/>
+      <stop offset="100%" stop-color="#000000"/>
+    </linearGradient>
+    <linearGradient id="rv-f1" x1="160" y1="140" x2="600" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3F3F46"/>
+      <stop offset="52%" stop-color="#18181B"/>
+      <stop offset="100%" stop-color="#050507"/>
+    </linearGradient>
+    <linearGradient id="rv-f2" x1="160" y1="140" x2="600" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#18181B"/>
+      <stop offset="52%" stop-color="#09090B"/>
+      <stop offset="100%" stop-color="#000000"/>
+    </linearGradient>
+    <linearGradient id="rv-f3" x1="160" y1="140" x2="600" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3F3F46"/>
+      <stop offset="52%" stop-color="#18181B"/>
       <stop offset="100%" stop-color="#09090B"/>
     </linearGradient>
-
-    <linearGradient id="rm-right" x1="420" y1="832" x2="896" y2="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#09090B"/>
-      <stop offset="45%" stop-color="#18181B"/>
-      <stop offset="100%" stop-color="#3F3F46"/>
-    </linearGradient>
-
-    <linearGradient id="rm-crest" x1="128" y1="192" x2="896" y2="560" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#27272A"/>
-      <stop offset="50%" stop-color="#09090B"/>
-      <stop offset="100%" stop-color="#18181B"/>
-    </linearGradient>
-
-    <linearGradient id="rm-fold" x1="430" y1="580" x2="560" y2="740" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#000000" stop-opacity="0.65"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
-    </linearGradient>
-
-    <linearGradient id="rm-rim" x1="140" y1="192" x2="880" y2="440" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
-      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.14"/>
+    <linearGradient id="rv-rim" x1="156" y1="144" x2="580" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
+      <stop offset="65%" stop-color="#FFFFFF" stop-opacity="0.10"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
-  </defs>
+    <linearGradient id="rv-tuck" x1="480" y1="270" x2="600" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.52"/>
+    </linearGradient></defs>
   
-    <clipPath id="rm-body-clip">
-      <path d="
-        M 128 398
-        C 128 366, 166 350, 192 370
-        L 452 586
-        Q 512 634 572 586
-        L 832 370
-        C 858 350, 896 366, 896 398
-        L 896 744
-        A 88 88 0 0 1 808 832
-        L 216 832
-        A 88 88 0 0 1 128 744
-        Z
-      "/>
-    </clipPath>
-
-    <g clip-path="url(#rm-body-clip)">
-      <rect class="rm-left-shape" x="128" y="340" width="768" height="492" fill="url(#rm-left)"/>
-      <path d="M 250 832 L 512 560 L 570 610 L 350 832 Z" fill="url(#rm-fold)"/>
-      <path class="rm-right-shape" d="M 296 832 L 512 612 L 896 348 L 896 832 Z" fill="url(#rm-right)"/>
-    </g>
-
-    <path class="rm-crest-shape" d="
-      M 142 248
-      C 166 196, 232 178, 282 218
-      L 480 380
-      Q 512 406 544 380
-      L 742 218
-      C 792 178, 858 196, 882 248
-      C 898 282, 886 324, 856 348
-      L 568 562
-      Q 512 608 456 562
-      L 168 348
-      C 138 324, 126 282, 142 248
-      Z
-    " fill="url(#rm-crest)"/>
-
+  <clipPath id="rv-blade-clip">
     <path d="
-      M 148 242
-      C 172 196, 234 182, 282 220
-      L 480 382
-      Q 512 408 544 382
-      L 742 220
-      C 790 182, 852 196, 876 242
-      C 848 208, 792 198, 742 236
-      L 544 398
-      Q 512 424 480 398
-      L 282 236
-      C 232 198, 176 208, 148 242
-      Z
-    " fill="url(#rm-rim)"/>
+    M 156 364
+    C 156 226, 268 144, 406 144
+    L 568 144
+    C 586 144, 598 158, 594 176
+    C 586 218, 584 282, 592 366
+    C 594 386, 580 402, 560 402
+    L 192 402
+    C 172 402, 156 386, 156 364
+    Z
+  "/>
+  </clipPath>
+  <g transform="rotate(45 512 512) scale(0.91) translate(49 49)">
+    
+    <g transform="rotate(0 512 512)">
+      <path d="
+    M 156 364
+    C 156 226, 268 144, 406 144
+    L 568 144
+    C 586 144, 598 158, 594 176
+    C 586 218, 584 282, 592 366
+    C 594 386, 580 402, 560 402
+    L 192 402
+    C 172 402, 156 386, 156 364
+    Z
+  " class="rv-b0" fill="url(#rv-f0)"/>
+      <rect x="470" y="144" width="130" height="258" fill="url(#rv-tuck)" clip-path="url(#rv-blade-clip)"/>
+      <path d="
+        M 158 340
+        C 164 218, 272 146, 406 146
+        L 566 146
+        L 406 158
+        C 278 164, 174 232, 158 340
+        Z
+      " fill="url(#rv-rim)"/>
+    </g>
+    <g transform="rotate(90 512 512)">
+      <path d="
+    M 156 364
+    C 156 226, 268 144, 406 144
+    L 568 144
+    C 586 144, 598 158, 594 176
+    C 586 218, 584 282, 592 366
+    C 594 386, 580 402, 560 402
+    L 192 402
+    C 172 402, 156 386, 156 364
+    Z
+  " class="rv-b1" fill="url(#rv-f1)"/>
+      <rect x="470" y="144" width="130" height="258" fill="url(#rv-tuck)" clip-path="url(#rv-blade-clip)"/>
+      <path d="
+        M 158 340
+        C 164 218, 272 146, 406 146
+        L 566 146
+        L 406 158
+        C 278 164, 174 232, 158 340
+        Z
+      " fill="url(#rv-rim)"/>
+    </g>
+    <g transform="rotate(180 512 512)">
+      <path d="
+    M 156 364
+    C 156 226, 268 144, 406 144
+    L 568 144
+    C 586 144, 598 158, 594 176
+    C 586 218, 584 282, 592 366
+    C 594 386, 580 402, 560 402
+    L 192 402
+    C 172 402, 156 386, 156 364
+    Z
+  " class="rv-b2" fill="url(#rv-f2)"/>
+      <rect x="470" y="144" width="130" height="258" fill="url(#rv-tuck)" clip-path="url(#rv-blade-clip)"/>
+      <path d="
+        M 158 340
+        C 164 218, 272 146, 406 146
+        L 566 146
+        L 406 158
+        C 278 164, 174 232, 158 340
+        Z
+      " fill="url(#rv-rim)"/>
+    </g>
+    <g transform="rotate(270 512 512)">
+      <path d="
+    M 156 364
+    C 156 226, 268 144, 406 144
+    L 568 144
+    C 586 144, 598 158, 594 176
+    C 586 218, 584 282, 592 366
+    C 594 386, 580 402, 560 402
+    L 192 402
+    C 172 402, 156 386, 156 364
+    Z
+  " class="rv-b3" fill="url(#rv-f3)"/>
+      <rect x="470" y="144" width="130" height="258" fill="url(#rv-tuck)" clip-path="url(#rv-blade-clip)"/>
+      <path d="
+        M 158 340
+        C 164 218, 272 146, 406 146
+        L 566 146
+        L 406 158
+        C 278 164, 174 232, 158 340
+        Z
+      " fill="url(#rv-rim)"/>
+    </g>
+  </g>
   
 </svg>

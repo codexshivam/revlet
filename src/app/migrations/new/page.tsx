@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import dynamic from "next/dynamic"
@@ -130,7 +130,7 @@ function MigrationView() {
   const [autoCreateMailboxes, setAutoCreateMailboxes] = useState(true)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [waveName, setWaveName] = useState("Wave 1")
-  const [maxConcurrent, setMaxConcurrent] = useState(5)
+  const skipNextCsvDebounceRef = useRef(false)
 
   // Step 4: Launch & MFA
   const [mfaOpen, setMfaOpen] = useState(false)
@@ -146,9 +146,78 @@ function MigrationView() {
         setExistingMailboxes(res.data.existingMailboxes)
         setManagedGoogleClientId(res.data.googleDwd.clientId)
         setGoogleScope(res.data.googleDwd.scope)
+      } else {
+        toast({ title: "Unable to load organization mailboxes", description: res.error, variant: "destructive" })
       }
     })()
   }, [user, activeOrg?.id])
+
+  // Reset stale connection verification feedback whenever connection parameters change
+  useEffect(() => {
+    setConnVerified(false)
+    setConnMessage(null)
+    setConnHint(null)
+  }, [
+    sourceType,
+    googleAuthMode,
+    googleAdminEmail,
+    serviceAccountJson,
+    m365TenantId,
+    m365ClientSecret,
+    imapHost,
+    imapPort,
+    imapTlsMode,
+    imapAuthMode,
+    imapMasterUser,
+    imapMasterPassword,
+    testUserEmail,
+    testUserPassword,
+  ])
+
+  const canProceedStep2 = useMemo(() => {
+    if (sourceType === "archive") {
+      return uploadedArchive
+        ? { ok: true, hint: null }
+        : { ok: false, hint: "Upload an .mbox or .eml archive file to continue." }
+    }
+    if (sourceType === "google_workspace") {
+      if (!googleAdminEmail.trim().includes("@")) {
+        return { ok: false, hint: "Enter a valid Google Workspace Super Admin email to continue." }
+      }
+      if (googleAuthMode === "byo_service_account" && !serviceAccountJson.trim()) {
+        return { ok: false, hint: "Paste your Google Cloud Service Account JSON key to continue." }
+      }
+      return { ok: true, hint: null }
+    }
+    if (sourceType === "microsoft_365") {
+      if (!m365TenantId.trim() || !m365ClientSecret.trim()) {
+        return { ok: false, hint: "Enter your Microsoft Entra Tenant ID and App Client Secret to continue." }
+      }
+      return { ok: true, hint: null }
+    }
+    if (sourceType === "imap") {
+      if (!imapHost.trim()) {
+        return { ok: false, hint: "Enter your IMAP server hostname to continue." }
+      }
+      if (imapAuthMode === "master_user" && (!imapMasterUser.trim() || !imapMasterPassword)) {
+        return { ok: false, hint: "Enter Master Admin Username and Password to continue." }
+      }
+      return { ok: true, hint: null }
+    }
+    return { ok: true, hint: null }
+  }, [
+    sourceType,
+    uploadedArchive,
+    googleAdminEmail,
+    googleAuthMode,
+    serviceAccountJson,
+    m365TenantId,
+    m365ClientSecret,
+    imapHost,
+    imapAuthMode,
+    imapMasterUser,
+    imapMasterPassword,
+  ])
 
   const selectedPreset = useMemo(
     () => IMAP_PROVIDER_PRESETS.find((p) => p.id === imapPresetId) || IMAP_PROVIDER_PRESETS[0],
@@ -230,8 +299,7 @@ function MigrationView() {
     }
   }
 
-  const handleValidateCsv = async (text: string) => {
-    setCsvText(text)
+  const handleValidateCsv = useCallback(async (text: string) => {
     if (!user || !activeOrg?.id || !text.trim()) {
       setCsvResult(null)
       return
@@ -249,7 +317,24 @@ function MigrationView() {
     } finally {
       setValidatingCsv(false)
     }
-  }
+  }, [user, activeOrg?.id, sourceType, imapAuthMode])
+
+  // Debounce CSV validation when typing/pasting in textarea
+  useEffect(() => {
+    if (mappingMode !== "csv") return
+    if (skipNextCsvDebounceRef.current) {
+      skipNextCsvDebounceRef.current = false
+      return
+    }
+    if (!csvText.trim()) {
+      setCsvResult(null)
+      return
+    }
+    const timer = setTimeout(() => {
+      void handleValidateCsv(csvText)
+    }, 600)
+    return () => clearTimeout(timer)
+  }, [csvText, mappingMode, handleValidateCsv])
 
   const downloadCsvTemplate = () => {
     const domain = activeDomains[0] || "yourdomain.com"
@@ -404,7 +489,7 @@ function MigrationView() {
             excludeTrash,
             excludeFolders: [],
             autoCreateMailboxes,
-            maxConcurrentMailboxes: maxConcurrent,
+            maxConcurrentMailboxes: 5,
           },
           mappings: effectiveMappings,
         },
@@ -539,6 +624,10 @@ function MigrationView() {
                           setSourceType(opt.id)
                           setConnVerified(false)
                           setConnMessage(null)
+                          setConnHint(null)
+                          setUploadedArchive(null)
+                          setCsvResult(null)
+                          setMappingMode("manual")
                         }}
                         className={`p-4 rounded-xl border text-left transition-all space-y-2 ${
                           selected
@@ -899,13 +988,18 @@ function MigrationView() {
                   </div>
                 )}
 
-                <div className="flex justify-between pt-2">
+                <div className="flex items-center justify-between gap-3 pt-2 flex-wrap">
                   <Button type="button" variant="ghost" onClick={() => setStep(1)}>
                     <ArrowLeft className="w-4 h-4 mr-1.5" /> Back
                   </Button>
-                  <Button type="button" onClick={() => setStep(3)}>
-                    Continue to Mapping <ArrowRight className="w-4 h-4 ml-1.5" />
-                  </Button>
+                  <div className="flex items-center gap-3">
+                    {!canProceedStep2.ok && canProceedStep2.hint && (
+                      <span className="text-xs text-muted-foreground">{canProceedStep2.hint}</span>
+                    )}
+                    <Button type="button" onClick={() => setStep(3)} disabled={!canProceedStep2.ok}>
+                      Continue to Mapping <ArrowRight className="w-4 h-4 ml-1.5" />
+                    </Button>
+                  </div>
                 </div>
               </CardContent>
             </Card>
@@ -921,34 +1015,73 @@ function MigrationView() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="flex gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={mappingMode === "manual" ? "default" : "outline"}
-                      onClick={() => setMappingMode("manual")}
-                    >
-                      Quick List
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={mappingMode === "csv" ? "default" : "outline"}
-                      onClick={() => setMappingMode("csv")}
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
-                      Bulk CSV (Enterprise)
-                    </Button>
+                {sourceType !== "archive" && (
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={mappingMode === "manual" ? "default" : "outline"}
+                        onClick={() => setMappingMode("manual")}
+                      >
+                        Quick List
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={mappingMode === "csv" ? "default" : "outline"}
+                        onClick={() => setMappingMode("csv")}
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
+                        Bulk CSV (Enterprise)
+                      </Button>
+                    </div>
+                    {mappingMode === "csv" && (
+                      <Button type="button" variant="ghost" size="sm" onClick={downloadCsvTemplate}>
+                        Download CSV Template
+                      </Button>
+                    )}
                   </div>
-                  {mappingMode === "csv" && (
-                    <Button type="button" variant="ghost" size="sm" onClick={downloadCsvTemplate}>
-                      Download CSV Template
-                    </Button>
-                  )}
-                </div>
+                )}
 
-                {mappingMode === "manual" ? (
+                {sourceType === "archive" ? (
+                  <div className="space-y-3">
+                    <div className="p-3 rounded-lg border border-border bg-muted/30 text-xs flex items-center gap-2">
+                      <FolderArchive className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <span>
+                        Archive <strong className="font-mono">{uploadedArchive?.fileName || "selected file"}</strong> will be imported into a single target mailbox below.
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="archive-source-email" className="text-xs">Original / Source Email</Label>
+                        <Input
+                          id="archive-source-email"
+                          className="font-mono text-xs"
+                          placeholder="source@old-domain.com"
+                          value={mappings[0]?.sourceEmail || ""}
+                          onChange={(e) => {
+                            const first = mappings[0] || { sourceEmail: "", targetEmail: "", sourcePassword: "", wave: waveName }
+                            setMappings([{ ...first, sourceEmail: e.target.value }])
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="archive-target-email" className="text-xs">Target RevletMail Mailbox</Label>
+                        <Input
+                          id="archive-target-email"
+                          className="font-mono text-xs"
+                          placeholder={`target@${activeDomains[0] || "revlet.me"}`}
+                          value={mappings[0]?.targetEmail || ""}
+                          onChange={(e) => {
+                            const first = mappings[0] || { sourceEmail: "", targetEmail: "", sourcePassword: "", wave: waveName }
+                            setMappings([{ ...first, targetEmail: e.target.value }])
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ) : mappingMode === "manual" ? (
                   <div className="space-y-2.5">
                     {mappings.map((row, idx) => (
                       <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
@@ -1022,7 +1155,7 @@ function MigrationView() {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 flex-wrap">
                       <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-border bg-muted/40 hover:bg-muted cursor-pointer text-xs font-medium">
                         <Upload className="w-3.5 h-3.5" />
                         Upload CSV File
@@ -1033,16 +1166,34 @@ function MigrationView() {
                           onChange={(e) => {
                             const file = e.target.files?.[0]
                             if (!file) return
-                            file.text().then((txt) => void handleValidateCsv(txt))
+                            file.text().then((txt) => {
+                              skipNextCsvDebounceRef.current = true
+                              setCsvText(txt)
+                              void handleValidateCsv(txt)
+                            })
                           }}
                         />
                       </label>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 text-xs"
+                        disabled={validatingCsv || !csvText.trim()}
+                        onClick={() => void handleValidateCsv(csvText)}
+                      >
+                        {validatingCsv && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
+                        Validate CSV
+                      </Button>
                       {validatingCsv && <span className="text-xs text-muted-foreground">Validating CSV…</span>}
                     </div>
                     <Textarea
                       rows={5}
                       value={csvText}
-                      onChange={(e) => void handleValidateCsv(e.target.value)}
+                      onChange={(e) => {
+                        setCsvText(e.target.value)
+                        setCsvResult(null)
+                      }}
                       placeholder={"source_email,target_email,source_password,wave\nalice@old.com,alice@new.com,,Wave 1"}
                       className="font-mono text-xs"
                     />
@@ -1127,20 +1278,10 @@ function MigrationView() {
                     {showAdvanced ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                   </button>
                   {showAdvanced && (
-                    <div className="px-4 pb-4 pt-2 border-t border-border grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-1.5">
+                    <div className="px-4 pb-4 pt-2 border-t border-border">
+                      <div className="space-y-1.5 max-w-sm">
                         <Label className="text-xs">Default Wave Label</Label>
                         <Input value={waveName} onChange={(e) => setWaveName(e.target.value)} />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label className="text-xs">Max Concurrent Mailboxes (1–50)</Label>
-                        <Input
-                          type="number"
-                          min={1}
-                          max={50}
-                          value={maxConcurrent}
-                          onChange={(e) => setMaxConcurrent(Math.min(50, Math.max(1, Number(e.target.value) || 5)))}
-                        />
                       </div>
                     </div>
                   )}

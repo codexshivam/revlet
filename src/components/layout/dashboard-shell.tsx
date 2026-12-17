@@ -363,15 +363,6 @@ function DashboardShellInner({
                 active: pathname === "/account/home" || /^\/orgs\/[^/]+\/overview(?:\/|$)/.test(pathname || ""),
               },
               {
-                label: "DNS",
-                icon: Globe,
-                href: "/services/dns",
-                active:
-                  pathname === "/services/dns" ||
-                  (pathname || "").startsWith("/services/dns/") ||
-                  /^\/orgs\/[^/]+\/dns(?:\/|$)/.test(pathname || ""),
-              },
-              {
                 label: "Email",
                 icon: Mail,
                 href: "/services/email",
@@ -379,6 +370,14 @@ function DashboardShellInner({
                   pathname === "/services/email" ||
                   (pathname || "").startsWith("/services/email/") ||
                   /^\/orgs\/[^/]+\/email(?:\/|$)/.test(pathname || ""),
+              },
+              {
+                label: "Migrate",
+                icon: Globe,
+                href: "/migrations",
+                active:
+                  pathname === "/migrations" ||
+                  (pathname || "").startsWith("/migrations/"),
               },
               {
                 label: "Team",

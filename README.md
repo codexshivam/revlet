@@ -1,7 +1,7 @@
 <div align="center">
 
 <p>
-  <strong>Revlet Console</strong> (<code>app.revlet.me</code>) — Multi-Organization Cloud IT &amp; Communications Control Plane by <strong>Revlet Platform</strong>
+  <strong>Revlet Admin Center</strong> (<code>app.revlet.me</code>) — Multi-Organization Business Email Administration &amp; Migration Console · Powered by <strong>Revlet Platform</strong>
 </p>
 
 <p>
@@ -17,16 +17,14 @@
 
 ---
 
-## Run Your Organization's DNS, Email, Governance & Team Access from One Place
+## Run Your Organization's Business Email, Migrations, Governance & Team Access from One Place
 
-**Revlet Console** ([`https://app.revlet.me/`](https://app.revlet.me/login)) is the unified, multi-tenant **Cloud IT & Communications Control Plane** for **Revlet Platform** ([`https://revlet.me/`](https://revlet.me/)). Built for startups, enterprises, educational institutions, and distributed teams, Revlet brings **Custom Domain Email (RevletMail / Revlet Mail)**, **Shared Team Mailboxes**, **Enterprise Email Governance**, **1-Second Global DNS Management**, and **Granular Team Delegation** together in one Sovereign Obsidian workspace—free to start at **$0/mo** for up to **1,000 mailboxes**.
+**Revlet Admin Center** ([`https://app.revlet.me/`](https://app.revlet.me/login)) is the unified, multi-tenant **Email Administration Console** for **RevletMail**, powered by **Revlet Platform** ([`https://revlet.me/`](https://revlet.me/)). Built for startups, enterprises, educational institutions, and distributed teams, Revlet Admin Center brings **Custom Domain Email (RevletMail)**, **Shared Team Mailboxes**, **Enterprise Email Governance**, **Guided Zero-Downtime Mail Migration**, and **Granular Team Delegation** together in one Sovereign Obsidian workspace—free to start at **$0/mo** for up to **1,000 mailboxes**.
 
-Modern organizations lose hours every week switching between disconnected infrastructure portals. A single misconfigured `MX` or `TXT` record can silently disrupt company email, while sharing root credentials across IT staff introduces unnecessary security risk. Revlet solves both problems by giving administrators one clean control center:
-
-1. **Professional Email & Shared Mailboxes on Your Own Domain**: Launch `@yourdomain.com` mailboxes and delegated Shared Mailboxes (`support@`, `billing@`) in minutes with automated SPF, DKIM, and DMARC configuration, bulk CSV onboarding, organizational units, distribution groups, and built-in 14-day recovery protection.
-2. **Enterprise Email Governance & Compliance**: Enforce outbound Data Loss Prevention (DLP) policies, Mail Flow & Transport rules, eDiscovery Legal Holds, Quarantine moderation, and immutable SIEM Audit Logs (`JSON`, `NDJSON`, `CSV`, `CEF`) synchronized in real time with **Revlet Mail**.
-3. **Effortless DNS Control**: Manage every domain record with instant search, filtering, pagination, proxy control, and point-in-time zone snapshots so changes are always reversible.
-4. **Confident Team Delegation & 2-Step Verification**: Invite colleagues as organization admins or scope their access strictly to DNS, Email, Security, Compliance, or Help Desk per organization—protected by Authenticator App (TOTP), Passkey / Security Key (WebAuthn), and Step-Up MFA verification.
+1. **Professional Email & Shared Mailboxes on Your Own Domain**: Launch `@yourdomain.com` mailboxes and delegated Shared Mailboxes (`support@`, `billing@`) in minutes with automated SPF, DKIM, and DMARC verification, bulk CSV onboarding, organizational units, distribution groups, and built-in 14-day recovery protection.
+2. **Enterprise Email Governance & Compliance**: Enforce outbound Data Loss Prevention (DLP) policies, Mail Flow & Transport rules, eDiscovery Legal Holds, Quarantine moderation, and immutable SIEM Audit Logs (`JSON`, `NDJSON`, `CSV`, `CEF`) synchronized in real time with **RevletMail**.
+3. **Guided Zero-Downtime Mail Migration**: Move 1 to 50,000+ seats from Google Workspace (Domain-Wide Delegation), Microsoft 365 (Entra ID), IMAP servers, or `.mbox`/`.eml` archives with live MX cutover checks and incremental delta syncs.
+4. **Confident Team Delegation & 2-Step Verification**: Invite colleagues as organization admins or scope their access strictly to Email Service, Data Migration, Security, Compliance, or Help Desk per organization—protected by Authenticator App (TOTP), Passkey / Security Key (WebAuthn), and Step-Up MFA verification.
 
 ---
 
@@ -40,9 +38,9 @@ Modern organizations lose hours every week switching between disconnected infras
 | **Enterprise Governance & DLP** | Quarantine Console, outbound DLP rules (SSN, PAN, API keys, regex), Transport rules, eDiscovery Legal Holds, and SIEM exports | Unified policy evaluator (`mail-dlp-evaluator.ts`) for both webmail and SMTP `465`, JMAP quarantine release, and `JSON`/`NDJSON`/`CSV`/`CEF` audit streams |
 | **Deliverability & Protection** | Automated DNS health checks with one-click record repair and proactive reputation protection | Live SPF/DKIM/DMARC verification, cryptographically signed **AWS SNS** bounce/complaint webhooks, and auto-pause thresholds |
 | **Data Retention & Recovery** | Safe 14-day recovery window for deleted accounts and deactivated domains, with Legal Hold purge immunity | Scheduled purge pipeline (`purgeExpiredMailData`) with Legal Hold enforcement, device-credential suspension, and branded owner alerts |
-| **Authoritative DNS Management** | Clean record management (`A`, `AAAA`, `CNAME`, `MX`, `TXT`, `SRV`, `NS`) with search, pagination, and proxy toggles | Authenticated server actions (`dns-service.ts`) with multi-page sync, conflict cleanup, and zone snapshot rollbacks |
+| **Guided Mail Migration** | 4-step guided wizard for Google Workspace, Microsoft 365, IMAP, and `.mbox`/`.eml` archives with delta syncs | Auto-scaling `revlet-migrator` worker fleet (ECS Fargate `ap-south-1`), Upstash Redis deduplication, and Stalwart JMAP `Email/import` |
 | **2-Step Verification & Step-Up MFA** | Authenticator App (TOTP), Passkeys / Hardware Security Keys, Recovery Email OTP, Backup Codes, and org-wide MFA policies | AES-256-GCM encrypted MFA secrets (`mail-mfa-record.ts`), shared Firestore revocation/rate-limit state, and cryptographic Step-Up tokens |
-| **Granular Team Management** | Assign `Org: Admin` or scoped roles (`DNS:*`, `Email:*`, `Security: Admin`, `Compliance: Admin`, `HelpDesk: Admin`) | Zero-trust server-side enforcement via `verifyUserOrgAccess` and scoped Firestore team memberships |
+| **Granular Team Management** | Assign `Org: Admin` or scoped roles (`Email:*`, `Migration:*`, `Security: Admin`, `Compliance: Admin`, `HelpDesk: Admin`) | Zero-trust server-side enforcement via `verifyUserOrgAccess` and scoped Firestore team memberships |
 
 ---
 

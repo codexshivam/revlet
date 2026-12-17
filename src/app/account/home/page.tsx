@@ -94,7 +94,6 @@ interface Organization {
   ownerId: string
   ownerName?: string
   status?: string
-  cloudflareZoneId?: string
   mailServiceActive?: boolean
   mailMonthlyLimit?: number
   mailDailyLimit?: number
@@ -563,9 +562,6 @@ export default function AccountHomePage() {
                         <TableHead className="text-xs font-medium py-3 text-muted-foreground">
                           Managed Domain
                         </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
-                          Activated Services
-                        </TableHead>
                         <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
                           Actions
                         </TableHead>
@@ -607,28 +603,6 @@ export default function AccountHomePage() {
                                 {org.domain}
                               </span>
                             </div>
-                          </TableCell>
-
-                          <TableCell className="py-4">
-                            {(() => {
-                              const services: string[] = []
-                              if (org.cloudflareZoneId) services.push("DNS Management")
-                              if (org.mailServiceActive) services.push("Email Service")
-                              return services.length > 0 ? (
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {services.map((svc) => (
-                                    <span
-                                      key={svc}
-                                      className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-muted text-foreground border border-border/80"
-                                    >
-                                      {svc}
-                                    </span>
-                                  ))}
-                                </div>
-                              ) : (
-                                <span className="text-xs font-mono text-muted-foreground">—</span>
-                              )
-                            })()}
                           </TableCell>
 
                           <TableCell className="text-right pr-6 py-4">
@@ -724,25 +698,6 @@ export default function AccountHomePage() {
                           {org.domain}
                         </span>
                       </div>
-
-                      {(() => {
-                        const services: string[] = []
-                        if (org.cloudflareZoneId) services.push("DNS Management")
-                        if (org.mailServiceActive) services.push("Email Service")
-                        if (services.length === 0) return null
-                        return (
-                          <div className="flex flex-wrap items-center gap-1.5 bg-background p-2.5 rounded-lg">
-                            {services.map((svc) => (
-                              <span
-                                key={svc}
-                                className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-card border border-border text-foreground"
-                              >
-                                {svc}
-                              </span>
-                            ))}
-                          </div>
-                        )
-                      })()}
                     </div>
                   ))}
                 </div>

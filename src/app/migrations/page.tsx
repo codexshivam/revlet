@@ -18,6 +18,7 @@ import { StepUpMfaDialog } from "@/components/security/step-up-mfa-dialog"
 import { listMigrationBatchesAction, setSelfImportPolicyAction } from "@/app/actions/mail-migration"
 import type { MigrationBatchRecord } from "@/lib/migrations/types"
 import { formatBytes, MigrationStatusBadge, SOURCE_TYPE_LABELS } from "@/components/migrations/migration-helpers"
+import { TableRouteSkeleton } from "@/components/layout/route-skeleton"
 
 export default function MigrationsOverviewPage() {
   const { activeOrg } = useActiveOrg()
@@ -148,7 +149,7 @@ function MigrationView() {
             </CardHeader>
             <CardContent>
               {loading ? (
-                <div className="py-12 text-center text-sm text-muted-foreground">Loading migration batches…</div>
+                <TableRouteSkeleton />
               ) : batches.length === 0 ? (
                 <div className="py-14 text-center space-y-3 border border-dashed border-border rounded-lg">
                   <ArrowRightLeft className="w-8 h-8 mx-auto text-muted-foreground" />

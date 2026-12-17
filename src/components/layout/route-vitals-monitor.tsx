@@ -31,7 +31,7 @@ function classifyRoute(pathname: string | null): string {
     return `org:${section}`
   }
   if (pathname.startsWith("/account/home")) return "org:overview"
-  if (pathname.startsWith("/services/dns")) return "org:dns"
+  if (pathname.startsWith("/migrations")) return "org:migrations"
   if (pathname.startsWith("/services/email")) return "org:email"
   if (pathname.startsWith("/management/team")) return "org:team"
   if (pathname.startsWith("/management/settings")) return "org:settings"

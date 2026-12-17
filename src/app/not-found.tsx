@@ -28,10 +28,10 @@ export default function NotFound() {
             </Link>
           </Button>
           <Button asChild variant="outline" className="flex-1 border-border text-foreground hover:text-foreground hover:bg-background font-semibold text-xs h-10 gap-2 rounded-lg transition-colors group">
-            <Link href="/support">
+            <a href="https://revlet.me/contact/">
               <LifeBuoy className="w-4 h-4 text-muted-foreground group-hover:text-foreground transition-colors" />
               Contact Support
-            </Link>
+            </a>
           </Button>
         </div>
       </div>

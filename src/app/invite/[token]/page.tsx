@@ -81,11 +81,8 @@ export default function JoinWorkspaceInvitePage() {
       if (typeof window !== "undefined") {
         window.dispatchEvent(new Event("revlet-orgs-refresh"))
       }
-      const onlyDns = perms.length > 0 && perms.every((p) => p.startsWith("DNS:"))
-      const onlyEmail = perms.length > 0 && perms.every((p) => p.startsWith("Email:"))
-      if (onlyDns) {
-        router.replace("/services/dns")
-      } else if (onlyEmail) {
+      const onlyEmail = perms.length > 0 && perms.every((p) => p.startsWith("Email:") || p.startsWith("Migration:"))
+      if (onlyEmail) {
         router.replace("/services/email")
       } else {
         router.replace("/account/home")

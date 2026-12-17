@@ -218,6 +218,7 @@ export async function deletePersonalAccount(
         b.update(ticketDoc.ref, {
           ownerId: 'erased',
           userEmail: FieldValue.delete(),
+          userDisplayName: FieldValue.delete(),
           name: FieldValue.delete(),
           description: FieldValue.delete(),
           attachments: FieldValue.delete(),

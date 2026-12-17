@@ -7,7 +7,6 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import { assertStepUpMfa, hasOrgPermission, verifyUserOrgAccess } from '@/app/actions/auth-helper';
 import { invalidateOrgCache } from '@/lib/cache/upstash';
-import { listDNSRecords, createDNSRecord, deleteDNSRecord } from '@/lib/dns/records';
 import { encryptToken, decryptToken } from '@/lib/security/encryption';
 import { assertActiveMailDomainBinding, reserveMailRoutingChange, logMailAuditEvent, syncStalwartDomainPrincipal, syncStalwartUserPrincipal, calculateRollingQuota } from '@/lib/mail-internal';
 import { callAwsSesV2Api } from '@/lib/revlet-alerts';
@@ -429,120 +428,6 @@ async function claimMailDomain(orgId: string, domain: string) {
   });
 }
 
-async function provisionRequiredDnsRecordsOnZone(
-  idToken: string,
-  orgId: string,
-  zoneId: string,
-  domainName: string,
-  dkimConfig: OrgDkimConfig
-): Promise<{ success: boolean; addedCount: number; error?: string }> {
-  try {
-    const existingRes = await listDNSRecords(idToken, orgId, zoneId);
-    if (!existingRes.success) {
-      return {
-        success: false,
-        addedCount: 0,
-        error: existingRes.error || 'Could not inspect domain records.',
-      };
-    }
-
-    const currentRecords: any[] = existingRes.data || [];
-    const normalizedDomain = domainName.toLowerCase().replace(/\.$/, '').trim();
-    if (hasOtherMailProvider(normalizedDomain, currentRecords)) {
-      return { success: false, addedCount: 0, error: 'Another mail provider is configured. Review the existing MX records and plan the cutover in DNS Management before publishing Revlet records.' };
-    }
-    let addedCount = 0;
-    const failures: string[] = [];
-
-    // Remove any stale/conflicting BYODKIM TXT records on the same selector so DKIM alignment never breaks.
-    if (dkimConfig.mode === 'byodkim' && dkimConfig.publicKey) {
-      const dkimRecordName = `${dkimConfig.selector}._domainkey.${normalizedDomain}`.toLowerCase();
-      const staleDkimRecords = currentRecords.filter((record: any) => {
-        if (record.type !== 'TXT' || !record.id) return false;
-        const name = String(record.name || '').toLowerCase().replace(/\.$/, '');
-        if (name !== dkimRecordName) return false;
-        const content = String(record.content || '');
-        const isDkimTxt = /v\s*=\s*dkim1/i.test(content);
-        const matchesActive = content.replace(/^"|"$/g, '').split(';').some((tag) => {
-          const match = /^p\s*=\s*(.*)$/.exec(tag.trim());
-          return match?.[1].replace(/\s/g, '') === dkimConfig.publicKey;
-        });
-        return isDkimTxt && !matchesActive;
-      });
-      for (const stale of staleDkimRecords) {
-        const delRes = await deleteDNSRecord(idToken, orgId, zoneId, stale.id);
-        if (!delRes.success) {
-          failures.push(`DELETE TXT ${dkimRecordName}: ${delRes.error || 'Delete rejected.'}`);
-        }
-      }
-    }
-
-    // Only add missing required entries. Existing SPF and DMARC policies remain under the DNS owner's control.
-    const requiredRecords = buildRequiredDnsRecords(normalizedDomain, dkimConfig, currentRecords);
-
-    const publishOrder = [
-      ...requiredRecords.filter((record) => record.type !== 'MX'),
-      ...requiredRecords.filter((record) => record.type === 'MX'),
-    ];
-    for (const req of publishOrder) {
-      if (req.type === 'MX' && failures.length > 0) break;
-      if (req.required !== false && !req.verified) {
-        // Avoid duplicating an already-present active BYODKIM TXT record when only a stale sibling was removed above.
-        if (req.id === 'txt-dkim-1' && dkimConfig.mode === 'byodkim' && dkimConfig.publicKey) {
-          const alreadyHasActive = currentRecords.some((record: any) =>
-            record.type === 'TXT' &&
-            String(record.name || '').toLowerCase().replace(/\.$/, '') === req.name.toLowerCase() &&
-            String(record.content || '').replace(/^"|"$/g, '').split(';').some((tag) => {
-              const match = /^p\s*=\s*(.*)$/.exec(tag.trim());
-              return match?.[1].replace(/\s/g, '') === dkimConfig.publicKey;
-            })
-          );
-          if (alreadyHasActive) continue;
-        }
-        const createRes = await createDNSRecord(idToken, orgId, zoneId, {
-          type: req.type,
-          name: req.name,
-          content: req.content,
-          priority: req.priority,
-          ttl: 'Auto',
-          proxied: false,
-        });
-        if (createRes.success) {
-          addedCount++;
-        } else {
-          failures.push(`${req.type} ${req.name}: ${createRes.error || 'Create rejected.'}`);
-        }
-      }
-    }
-
-    const finalRes = await listDNSRecords(idToken, orgId, zoneId);
-    if (!finalRes.success) {
-      return { success: false, addedCount, error: 'DNS changes could not be verified at the provider. Check again before retrying.' };
-    }
-    const liveFinal = finalRes.data || [];
-    const finalCheck = buildRequiredDnsRecords(normalizedDomain, dkimConfig, liveFinal);
-    const missingRequired = finalCheck.filter((r) => r.required !== false && !r.verified);
-
-    if (missingRequired.length > 0 || failures.length > 0) {
-      const missingSummary = missingRequired.map((m) => `${m.type} ${m.name}`).join(', ');
-      return {
-        success: false,
-        addedCount,
-        error:
-          failures[0] ||
-          `Required mail DNS records are still missing after provisioning: ${missingSummary}`,
-      };
-    }
-
-    return { success: true, addedCount };
-  } catch (error: any) {
-    return {
-      ...actionFailure(error, 'Failed to provision required DNS records.', 'email-service.provision-dns'),
-      addedCount: 0,
-    };
-  }
-}
-
 export async function getMailServiceState(idToken: string, orgId: string) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
   try {
@@ -553,7 +438,7 @@ export async function getMailServiceState(idToken: string, orgId: string) {
     if (!dkimConfig && domain && canManageMailService) {
       dkimConfig = await prepareOrgDkimConfig(orgId, orgData);
     }
-    const dnsServiceActive = Boolean(orgData.cloudflareZoneId);
+    const dnsServiceActive = false;
     const liveRecords = dkimConfig && domain ? await resolvePublicDnsRecords(domain, dkimConfig) : [];
     const requiredDnsRecords = dkimConfig ? buildRequiredDnsRecords(domain, dkimConfig, liveRecords) : [];
     const rolling = await calculateRollingQuota(orgData);
@@ -802,41 +687,23 @@ export async function syncMailDnsRecords(idToken: string, orgId: string) {
     if (!domain) return { success: false, error: 'Configure a primary domain first.' };
     const dkimConfig = await prepareOrgDkimConfig(orgId, orgData);
 
-    if (!orgData.cloudflareZoneId) {
-      // Perform live DNS verification against public resolvers
-      const livePublic = await resolvePublicDnsRecords(domain, dkimConfig, true);
-      const verifiedRecords = buildRequiredDnsRecords(domain, dkimConfig, livePublic);
-      const verifiedCount = verifiedRecords.filter((r) => r.verified).length;
-      return {
-        success: true,
-        data: { addedCount: 0, verifiedCount, totalCount: verifiedRecords.length },
-      };
-    }
-
-    const result = await provisionRequiredDnsRecordsOnZone(
-      idToken,
-      orgId,
-      orgData.cloudflareZoneId,
-      domain,
-      dkimConfig
-    );
-
-    if (!result.success) {
-      return { success: false, error: result.error };
-    }
+    // Perform live DNS verification against public resolvers
+    const livePublic = await resolvePublicDnsRecords(domain, dkimConfig, true);
+    const verifiedRecords = buildRequiredDnsRecords(domain, dkimConfig, livePublic);
+    const verifiedCount = verifiedRecords.filter((r) => r.verified).length;
 
     await logMailAuditEvent({
       orgId,
       actorUid: uid,
       actorEmail: email,
-      action: 'MAIL_DNS_SYNCED',
+      action: 'MAIL_DNS_VERIFIED',
       target: domain,
-      metadata: { addedCount: result.addedCount },
+      metadata: { verifiedCount, totalCount: verifiedRecords.length },
     });
 
     return {
       success: true,
-      data: { addedCount: result.addedCount },
+      data: { addedCount: 0, verifiedCount, totalCount: verifiedRecords.length },
     };
   } catch (error: any) {
     return actionFailure(error, 'Failed to synchronize DNS records.', 'email-service');

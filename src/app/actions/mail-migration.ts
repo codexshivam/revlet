@@ -312,10 +312,14 @@ export async function verifyGoogleDwdSetupAction(
       }
       let parsed: any;
       try {
-        const unquoted = managedJson.startsWith('"') && managedJson.endsWith('"')
-          ? JSON.parse(managedJson)
-          : managedJson;
-        parsed = typeof unquoted === 'string' ? JSON.parse(unquoted) : unquoted;
+        const cleaned = managedJson.trim().replace(/^["']|["']$/g, '');
+        let jsonStr = cleaned;
+        try {
+          JSON.parse(cleaned);
+        } catch {
+          jsonStr = Buffer.from(cleaned, 'base64').toString('utf8');
+        }
+        parsed = JSON.parse(jsonStr);
       } catch {
         throw new AppError('CONFIG_ERROR', 500, 'Revlet-managed Google DWD JSON is malformed on the server.');
       }

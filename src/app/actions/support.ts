@@ -2,6 +2,7 @@
 
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { sendRevletAlertEmail } from '@/lib/revlet-alerts';
+import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 
 export async function notifySupportTicketEvent(
   idToken: string,
@@ -10,6 +11,7 @@ export async function notifySupportTicketEvent(
     event: 'created' | 'reply';
     subject: string;
     category: string;
+    orgId?: string;
     messagePreview?: string;
     recipientEmail?: string;
   }
@@ -21,18 +23,37 @@ export async function notifySupportTicketEvent(
       .toLowerCase()
       .trim();
 
+    let isProTier = false;
+    let verifiedOrgLabel = 'Personal / Free';
+    if (params.orgId) {
+      const orgSnap = await adminDb.collection('organizations').doc(params.orgId).get().catch(() => null);
+      if (orgSnap?.exists) {
+        const orgData = orgSnap.data() || {};
+        const isMember =
+          orgData.ownerId === decoded.uid ||
+          (Array.isArray(orgData.memberIds) && orgData.memberIds.includes(decoded.uid));
+        if (isMember) {
+          isProTier = resolveOrgPlanTier(orgData) === 'pro';
+          verifiedOrgLabel = `${orgData.name || orgSnap.id} (${isProTier ? 'Pro Plan' : 'Free Plan'})`;
+        }
+      }
+    }
+
     if (params.event === 'created') {
       if (callerEmail) {
         await sendRevletAlertEmail({
           to: callerEmail,
-          subject: `[Revlet Support] Ticket Received: ${params.subject}`,
-          title: 'Support Ticket Created',
-          subtitle: 'Revlet Help & Support',
+          subject: `[Revlet Admin Center Support] Ticket Received: ${params.subject}`,
+          title: isProTier ? 'Priority Support Ticket Created' : 'Support Ticket Created',
+          subtitle: isProTier ? 'Revlet Admin Center · Priority Queue (< 4h SLA)' : 'Revlet Admin Center · Standard Support',
           summaryLines: [
-            'We have received your support request and our team will review it shortly.',
+            isProTier
+              ? 'We have received your Pro Priority support request and routed it to our priority engineering queue.'
+              : 'We have received your support request and our team will review it within 24–48 business hours.',
           ],
           details: [
             { label: 'Ticket ID', value: params.ticketId },
+            { label: 'Plan Tier', value: isProTier ? 'Pro (Priority)' : 'Free (Standard)' },
             { label: 'Subject', value: params.subject },
             { label: 'Category', value: params.category },
             { label: 'Status', value: 'Open' },
@@ -52,19 +73,20 @@ export async function notifySupportTicketEvent(
         to: supportInbox,
         from: 'Revlet Alerts <alerts@revlet.me>',
         senderBadge: 'alerts@revlet.me',
-        subject: `[Support Report] Case ${params.ticketId}`,
-        title: 'New Support Report Submitted',
-        subtitle: `Support Center report from ${reporterName} (${callerEmail || decoded.uid})`,
+        subject: `${isProTier ? '[PRO PRIORITY] ' : '[Standard] '}Case ${params.ticketId}: ${params.subject}`,
+        title: isProTier ? 'Pro Priority Support Report' : 'New Support Report Submitted',
+        subtitle: `${verifiedOrgLabel} · ${reporterName} (${callerEmail || decoded.uid})`,
         summaryLines: [
           reportMessage || 'A user submitted a new support report.',
         ],
         details: [
           { label: 'Case ID', value: params.ticketId },
+          { label: 'Priority', value: isProTier ? 'PRO PRIORITY (< 4h SLA)' : 'Standard (Free)' },
+          { label: 'Organization', value: verifiedOrgLabel },
           { label: 'Subject', value: params.subject },
           { label: 'Category', value: params.category },
           { label: 'Reporter', value: `${reporterName} (${callerEmail || decoded.uid})` },
           { label: 'User UID', value: decoded.uid },
-          { label: 'Status', value: 'Open' },
           { label: 'Portal', value: 'app.revlet.me/support' },
         ],
         ctaUrl: 'https://app.revlet.me/support',

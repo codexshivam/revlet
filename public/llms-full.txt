@@ -1,20 +1,20 @@
-# Revlet Console (app.revlet.me) — Complete Overview
+# Revlet Admin Center (app.revlet.me) — Complete Overview
 
-> `Revlet Console` (`https://app.revlet.me`) — Unified Admin Panel by Revlet (`https://revlet.me`)
+> `Revlet Admin Center` (`https://app.revlet.me`) — Multi-Tenant Business Email Administration & Migration Console by Revlet Platform (`https://revlet.me`)
 
 ## Overview
-Revlet brings professional business email, global domain DNS management, and team access control together in one clean platform. Organizations start free during Open Access at `$0/month` for up to 1,000 custom mailboxes.
+Revlet Admin Center brings custom-domain business email administration, guided mail migration, compliance governance, and team access control together in one secure platform. Plans start at Standard (`$4.99/mo` USD · `₹400/mo` INR in India & Nepal) and Pro (`$44.99/mo` USD · `₹3,500/mo` INR in India & Nepal).
 
 ## Core Capabilities
-- **Custom Domain Business Email (`/services/email`)**: Provision up to 1,000 `@yourcompany.com` mailboxes, up to 25 aliases per mailbox, 50 Organizational Units, bulk CSV onboarding (200 rows per upload), unlimited incoming email, and 1,000 monthly outbound emails per organization. Automated checks for `MX`, `SPF`, `DKIM`, and `DMARC` plus 14-day soft-delete recovery.
-- **Shared Team Mailboxes**: Manage team addresses (`hello@`, `support@`, `billing@`) using individual staff sign-ins and synced sent folders without password sharing.
-- **Cloud DNS Management (`/services/dns`)**: Sub-second global updates across 16 record types, BIND zone file import/export, zero-billing Cloudflare integration or external registrar verification, and 1-click snapshot rollback.
-- **Team Permissions (`/management/team`)**: Scoped per-organization access across `Admin`, DNS, and Email roles.
+- **Custom Domain Business Email (`/services/email`)**: Provision `@yourcompany.com` mailboxes, aliases, Organizational Units, groups, and bulk CSV onboarding. Automated checks for `MX`, `SPF`, `DKIM`, and `DMARC` plus 14-day soft-delete recovery.
+- **Guided Mail Migration (`/migrations`)**: Zero-downtime mailbox transfers from Google Workspace, Microsoft 365, IMAP, and MBOX/EML archives with MX cutover verification and delta sync.
+- **Shared Team Mailboxes (`/services/email/shared-inboxes`)**: Manage team addresses (`hello@`, `support@`, `billing@`) using individual staff sign-ins and synced sent folders without password sharing.
+- **Security, Governance & Team Permissions (`/services/email/compliance`, `/management/team`)**: Quarantine console, DLP rules, Legal Holds, SIEM audit logs (Pro), and scoped per-organization roles.
 
 ## Knowledge Graph & Ecosystem
-- **Parent Brand**: Revlet (`https://revlet.me`)
+- **Parent Brand**: Revlet Platform (`https://revlet.me`)
 - **Founder**: Shivam Yadav (`https://revlet.me/about/`)
 - **Webmail App**: `https://mail.revlet.me/login`
-- **Public Console Routes**: `https://app.revlet.me/signup`, `https://app.revlet.me/login`, `https://app.revlet.me/support`
+- **Public Console Routes**: `https://app.revlet.me/signup`, `https://app.revlet.me/login`
 - **Social Channels**: Instagram (`https://www.instagram.com/revlet.me`), Facebook (`https://www.facebook.com/revletplatform`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revlet`), GitHub (`https://github.com/codexshivam/revlet`)
-- **Support**: `hello@revlet.me`
+- **Support**: `https://revlet.me/contact/` (`hello@revlet.me`)

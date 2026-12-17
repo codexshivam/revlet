@@ -582,28 +582,6 @@ export async function deleteOrganization(
         }
       });
     }
-    if (orgData.cloudflareZoneId) {
-      const zoneId = String(orgData.cloudflareZoneId);
-      // For Revlet-managed Cloudflare zones, delete the zone from Cloudflare so the owner
-      // is not locked out of re-registering the domain later.
-      const isManagedDns = orgData.dnsMode === 'managed' || (!orgData.dnsMode && Boolean(orgData.dnsRequested));
-      if (isManagedDns && process.env.CLOUDFLARE_DNS_TOKEN) {
-        await fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}`, {
-          method: 'DELETE',
-          headers: {
-            Authorization: `Bearer ${process.env.CLOUDFLARE_DNS_TOKEN.trim()}`,
-            'Content-Type': 'application/json',
-          },
-        }).catch(() => null);
-      }
-      const zoneBindingRef = adminDb.collection('system_zone_bindings').doc(zoneId);
-      await adminDb.runTransaction(async (tx) => {
-        const snap = await tx.get(zoneBindingRef);
-        if (snap.exists && snap.data()?.orgId === orgId) {
-          tx.delete(zoneBindingRef);
-        }
-      });
-    }
 
     // Clean up any top-level mailSnoozes linked to this org's mailboxes
     const orgSnoozesSnap = await adminDb

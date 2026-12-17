@@ -2,9 +2,8 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useSearchParams } from "next/navigation"
 import {
-  Globe,
   Users,
   Settings,
   LayoutDashboard,
@@ -12,37 +11,58 @@ import {
   ArrowRightLeft,
   ExternalLink,
   LifeBuoy,
+  Inbox,
+  Ban,
+  ShieldCheck,
+  CreditCard,
+  Settings2,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useActiveOrg } from "@/hooks/use-active-org"
+import { emailSlugToTab } from "@/lib/org-routes"
 
 interface NavItem {
   title: string
   href: string
   matchPrefixes: string[]
+  tabKey?: string
   icon: React.ElementType
   badge?: React.ReactNode
 }
 
-export function RecursiveSidebar({
-  mobile = false,
+function SidebarNavContent({
+  mobile,
   onNavigate,
 }: {
-  mobile?: boolean
+  mobile: boolean
   onNavigate?: () => void
 }) {
   const pathname = usePathname()
+  const searchParams = useSearchParams()
+  const { activeOrg } = useActiveOrg()
 
-  const isItemActive = (target: NavItem | string) => {
-    const prefixes = typeof target === "string" ? [target] : target.matchPrefixes
-    return prefixes.some((p) => {
+  const isEmailRoute =
+    pathname === "/services/email" ||
+    pathname.startsWith("/services/email/") ||
+    /^\/orgs\/[^/]+\/email(?:\/|$)/.test(pathname)
+
+  const currentEmailTab = isEmailRoute
+    ? emailSlugToTab(searchParams?.get("tab")) || "users"
+    : null
+
+  const isMailActivated = Boolean(activeOrg?.mailServiceActive)
+  const monthlyOutboundLimit = Number(activeOrg?.mailMonthlyLimit || 0)
+
+  const isItemActive = (target: NavItem) => {
+    if (target.tabKey && isEmailRoute) {
+      return currentEmailTab === target.tabKey
+    }
+    return target.matchPrefixes.some((p) => {
       if (p === "/account/home") {
         return pathname === "/account/home" || pathname === "/" || /^\/orgs\/[^/]+\/overview(?:\/|$)/.test(pathname)
       }
-      if (p === "/services/dns") {
-        return pathname === "/services/dns" || pathname.startsWith("/services/dns/") || /^\/orgs\/[^/]+\/dns(?:\/|$)/.test(pathname)
-      }
       if (p === "/services/email") {
-        return pathname === "/services/email" || pathname.startsWith("/services/email/") || /^\/orgs\/[^/]+\/email(?:\/|$)/.test(pathname)
+        return isEmailRoute
       }
       if (p === "/management/team") {
         return pathname === "/management/team" || pathname.startsWith("/management/team/") || /^\/orgs\/[^/]+\/team(?:\/|$)/.test(pathname)
@@ -63,19 +83,74 @@ export function RecursiveSidebar({
     },
   ]
 
+  const emailTabItems: NavItem[] =
+    activeOrg && !isMailActivated
+      ? [
+          {
+            title: "Setup",
+            icon: Mail,
+            href: "/services/email",
+            matchPrefixes: ["/services/email"],
+          },
+        ]
+      : [
+          {
+            title: "Email Accounts",
+            icon: Mail,
+            href: "/services/email?tab=users",
+            matchPrefixes: [],
+            tabKey: "users",
+          },
+          {
+            title: "Groups",
+            icon: Users,
+            href: "/services/email?tab=groups",
+            matchPrefixes: [],
+            tabKey: "groups",
+          },
+          {
+            title: "Shared Inboxes",
+            icon: Inbox,
+            href: "/services/email?tab=shared-mailboxes",
+            matchPrefixes: [],
+            tabKey: "shared",
+          },
+          {
+            title: "Paused & Deleted",
+            icon: Ban,
+            href: "/services/email?tab=suspended",
+            matchPrefixes: [],
+            tabKey: "suspended",
+          },
+          ...(monthlyOutboundLimit >= 25000
+            ? [
+                {
+                  title: "Security & Compliance",
+                  icon: ShieldCheck,
+                  href: "/services/email?tab=governance",
+                  matchPrefixes: [],
+                  tabKey: "governance",
+                },
+              ]
+            : []),
+          {
+            title: "Billing & Plan",
+            icon: CreditCard,
+            href: "/services/email?tab=billing",
+            matchPrefixes: [],
+            tabKey: "billing",
+          },
+          {
+            title: "Settings",
+            icon: Settings2,
+            href: "/services/email?tab=settings",
+            matchPrefixes: [],
+            tabKey: "settings",
+          },
+        ]
+
   const serviceItems: NavItem[] = [
-    {
-      title: "DNS Management",
-      icon: Globe,
-      href: "/services/dns",
-      matchPrefixes: ["/services/dns"],
-    },
-    {
-      title: "Email Service",
-      icon: Mail,
-      href: "/services/email",
-      matchPrefixes: ["/services/email"],
-    },
+    ...emailTabItems,
     {
       title: "Data Migration",
       icon: ArrowRightLeft,
@@ -136,43 +211,18 @@ export function RecursiveSidebar({
   )
 
   return (
-    <aside
-      className={cn(
-        "w-60 bg-background border-r border-border flex flex-col shrink-0 select-none",
-        mobile
-          ? "w-full border-r-0 h-full max-h-full"
-          : "hidden lg:flex h-screen max-h-screen sticky top-0"
-      )}
-    >
-      {/* Brand Lockup */}
-      <div className="h-workspace-header px-4 shrink-0 flex items-center justify-between">
-        <Link
-          href="/account/home"
-          onClick={onNavigate}
-          className="inline-flex items-center gap-2 hover:opacity-90 transition-opacity"
-        >
-          <img src="/brand/revlet-mark.svg" alt="Revlet Platform" className="w-6 h-6 shrink-0 dark:invert" />
-          <span className="font-bold text-[18px] tracking-tight text-foreground font-headline">
-            Revlet
-          </span>
-        </Link>
-      </div>
-
-      {/* Scrollable Navigation Sections */}
+    <>
       <nav aria-label="Primary navigation" className="flex-1 min-h-0 overflow-y-auto px-4 custom-scrollbar space-y-4 pb-4">
-        {/* General */}
         <div>{renderNavList(generalItems)}</div>
 
-        {/* Services */}
         <div>
           <div className="px-2 pb-2 text-xs font-semibold text-muted-foreground">
-            Services
+            {activeOrg && !isMailActivated ? "Email Service" : "Email & Migration"}
           </div>
           {renderNavList(serviceItems)}
         </div>
       </nav>
 
-      {/* Bottom Pinned Items */}
       <div className="p-4 border-t border-border space-y-1 bg-background shrink-0 mt-auto">
         {bottomNavItems.map((item, idx) => {
           const isActive = isItemActive(item)
@@ -204,27 +254,27 @@ export function RecursiveSidebar({
         })}
 
         {mobile && (
-        <Link
-          href="/support"
-          onClick={onNavigate}
-          aria-current={pathname.startsWith("/support") ? "page" : undefined}
-          className={cn(
-            "w-full flex items-center gap-2 px-2 rounded-lg text-xs transition-colors duration-150 group",
-            mobile ? "h-control-lg" : "h-control",
-            pathname.startsWith("/support")
-              ? "bg-card text-foreground font-semibold border border-border shadow-xs"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground font-medium"
-          )}
-        >
-          <LifeBuoy
-            aria-hidden="true"
+          <Link
+            href="/support"
+            onClick={onNavigate}
+            aria-current={pathname.startsWith("/support") ? "page" : undefined}
             className={cn(
-              "w-4 h-4 shrink-0 transition-all duration-150",
-              pathname.startsWith("/support") ? "text-foreground stroke-[2]" : "text-muted-foreground group-hover:text-foreground"
+              "w-full flex items-center gap-2 px-2 rounded-lg text-xs transition-colors duration-150 group",
+              mobile ? "h-control-lg" : "h-control",
+              pathname.startsWith("/support")
+                ? "bg-card text-foreground font-semibold border border-border shadow-xs"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground font-medium"
             )}
-          />
-          <span className="truncate">Support</span>
-        </Link>
+          >
+            <LifeBuoy
+              aria-hidden="true"
+              className={cn(
+                "w-4 h-4 shrink-0 transition-all duration-150",
+                pathname.startsWith("/support") ? "text-foreground stroke-[2]" : "text-muted-foreground group-hover:text-foreground"
+              )}
+            />
+            <span className="truncate">Support</span>
+          </Link>
         )}
 
         <a
@@ -245,6 +295,43 @@ export function RecursiveSidebar({
           <ExternalLink className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground transition-all duration-150" />
         </a>
       </div>
+    </>
+  )
+}
+
+export function RecursiveSidebar({
+  mobile = false,
+  onNavigate,
+}: {
+  mobile?: boolean
+  onNavigate?: () => void
+}) {
+  return (
+    <aside
+      className={cn(
+        "w-60 bg-background border-r border-border flex flex-col shrink-0 select-none",
+        mobile
+          ? "w-full border-r-0 h-full max-h-full"
+          : "hidden lg:flex h-screen max-h-screen sticky top-0"
+      )}
+    >
+      {/* Brand Lockup */}
+      <div className="h-workspace-header px-4 shrink-0 flex items-center justify-between">
+        <Link
+          href="/account/home"
+          onClick={onNavigate}
+          className="inline-flex items-center gap-2 hover:opacity-90 transition-opacity"
+        >
+          <img src="/brand/revlet-mark.svg" alt="Revlet Platform" className="w-6 h-6 shrink-0 dark:invert" />
+          <span className="font-bold text-[18px] tracking-tight text-foreground font-headline">
+            Revlet
+          </span>
+        </Link>
+      </div>
+
+      <React.Suspense fallback={<div className="flex-1" />}>
+        <SidebarNavContent mobile={mobile} onNavigate={onNavigate} />
+      </React.Suspense>
     </aside>
   )
 }

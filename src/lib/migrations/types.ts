@@ -193,6 +193,8 @@ export interface MigrationMailboxTask {
     dedupIndexR2Key?: string;
   };
   lastError?: string | null;
+  archiveStoragePath?: string | null;
+  archiveExt?: 'mbox' | 'eml' | null;
   workerLeaseId?: string | null;
   workerHeartbeatAt?: string | null;
   startedAt: string | null;
@@ -242,6 +244,7 @@ export const MailboxMappingInputSchema = z.object({
   sourcePassword: z.string().max(512).optional(),
   wave: z.string().trim().min(1).max(64).default('Wave 1'),
   autoCreate: z.boolean().optional(),
+  archiveId: z.string().trim().max(128).optional(),
   archiveR2Key: z.string().max(512).optional(),
 });
 

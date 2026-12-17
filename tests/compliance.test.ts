@@ -4,8 +4,8 @@ import { COMPLIANCE, MIN_AGE, TERMS_VERSION, PRIVACY_VERSION, getRetentionDays, 
 
 test('compliance constants are defined', () => {
   assert.equal(MIN_AGE, 18);
-  assert.equal(TERMS_VERSION, '2026-11-24');
-  assert.equal(PRIVACY_VERSION, '2026-11-24');
+  assert.equal(TERMS_VERSION, '2026-12-17');
+  assert.equal(PRIVACY_VERSION, '2026-12-17');
   assert.equal(COMPLIANCE.DSAR_RESPONSE_DAYS, 30);
   assert.equal(COMPLIANCE.DSAR_RATE_LIMIT_PER_HOUR, 5);
 });

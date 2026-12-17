@@ -40,6 +40,7 @@ import {
 } from "@/app/actions/mail-migration"
 import type { MigrationBatchRecord, MigrationErrorRecord, MigrationMailboxTask } from "@/lib/migrations/types"
 import { formatBytes, MigrationStatusBadge, SOURCE_TYPE_LABELS } from "@/components/migrations/migration-helpers"
+import { TableRouteSkeleton } from "@/components/layout/route-skeleton"
 
 const StepUpMfaDialog = dynamic(
   () => import("@/components/security/step-up-mfa-dialog").then((m) => m.StepUpMfaDialog),
@@ -261,9 +262,7 @@ function MigrationView() {
       />
 
       {loading || !batch ? (
-        <div className="py-16 text-center text-sm text-muted-foreground flex items-center justify-center gap-2">
-          <Loader2 className="w-4 h-4 animate-spin" /> Loading migration telemetry…
-        </div>
+        <TableRouteSkeleton />
       ) : (
         <div className="space-y-6">
           {/* Top 4 KPI Cards */}

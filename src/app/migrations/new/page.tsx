@@ -270,15 +270,19 @@ function MigrationView() {
   const handleArchiveFileUpload = async (file: File) => {
     if (!user || !activeOrg?.id) return
     setArchiveUploading(true)
+    setUploadedArchive(null)
+    setConnVerified(false)
     setConnMessage(null)
     try {
       const idToken = await user.getIdToken()
       const fd = new FormData()
-      fd.append("orgId", activeOrg.id)
       fd.append("file", file)
       const res = await fetch("/api/migrations/archive-upload", {
         method: "POST",
-        headers: { Authorization: `Bearer ${idToken}` },
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "x-revlet-org-id": activeOrg.id,
+        },
         body: fd,
       })
       const json = await res.json()
@@ -299,6 +303,20 @@ function MigrationView() {
   }
 
   const effectiveMappings: MailboxMappingInput[] = useMemo(() => {
+    if (sourceType === "archive") {
+      if (!uploadedArchive) return []
+      const first = mappings.find((m) => m.sourceEmail.trim() && m.targetEmail.trim())
+      if (!first) return []
+      return [
+        {
+          ...first,
+          sourceEmail: first.sourceEmail.trim().toLowerCase(),
+          targetEmail: first.targetEmail.trim().toLowerCase(),
+          wave: first.wave || waveName,
+          archiveId: uploadedArchive.archiveId,
+        },
+      ]
+    }
     if (mappingMode === "csv") {
       if (!csvResult || csvResult.globalErrors.length || csvResult.invalidRows) return []
       return csvResult.rows
@@ -308,7 +326,6 @@ function MigrationView() {
           targetEmail: r.targetEmail,
           sourcePassword: r.sourcePassword,
           wave: r.wave || waveName,
-          ...(sourceType === "archive" && uploadedArchive ? { archiveId: uploadedArchive.archiveId } : {}),
         }))
     }
     return mappings
@@ -318,7 +335,6 @@ function MigrationView() {
         sourceEmail: m.sourceEmail.trim().toLowerCase(),
         targetEmail: m.targetEmail.trim().toLowerCase(),
         wave: m.wave || waveName,
-        ...(sourceType === "archive" && uploadedArchive ? { archiveId: uploadedArchive.archiveId } : {}),
       }))
   }, [mappingMode, csvResult, mappings, waveName, sourceType, uploadedArchive])
 
@@ -427,7 +443,7 @@ function MigrationView() {
           description="Select or create an organization workspace before starting a mail migration."
         />
       ) : (
-        <div className="space-y-6 max-w-4xl">
+        <div className="space-y-6">
           {/* 4-Step Progress Rail */}
           <div className="grid grid-cols-4 gap-2">
             {STEPS.map((s) => {

@@ -1,31 +1,30 @@
 /**
- * Visible FAQ content for the public Help & Support page.
- * The same array powers the on-page FAQ list and the FAQPage structured data,
- * so search engines always see markup that matches what visitors read.
+ * Visible FAQ content for the Help & Support page.
+ * The same array powers the on-page FAQ list and FAQPage structured data.
  */
 export const SUPPORT_FAQS = [
   {
-    q: 'What is Revlet?',
-    a: 'Revlet brings your business email, domain DNS, and team access together in one simple, secure console, so your organization can run its cloud infrastructure without juggling multiple tools.',
+    q: 'What is Revlet Admin Center?',
+    a: 'Revlet Admin Center is the email administration console for RevletMail (powered by Revlet Platform). It lets you provision custom-domain mailboxes, shared inboxes, groups, security policies, and zero-downtime mail migrations from one place.',
   },
   {
-    q: 'Can I get professional email on my own domain?',
-    a: 'Yes. Revlet gives your team email addresses like you@yourcompany.com, with aliases, group mailboxes, organizational units, and easy bulk import. Recommended email security records (SPF, DKIM, and DMARC) are set up for you to help your messages reach the inbox.',
+    q: 'How do I activate business email on my own domain?',
+    a: 'Add your organization domain in Revlet Admin Center, publish the provided MX, SPF, DKIM, and DMARC records at your domain registrar or DNS provider, verify them in Setup, and activate Email Service.',
   },
   {
-    q: 'How does DNS management work in Revlet?',
-    a: 'You can add, edit, and remove DNS records for your domain from a clean, searchable list. Restore points let you save your settings before big changes and roll back if something goes wrong.',
+    q: 'Can I migrate existing email from Google Workspace, Microsoft 365, or IMAP?',
+    a: 'Yes. Open Data Migration in the sidebar to run a guided, zero-downtime migration from Google Workspace (Domain-Wide Delegation), Microsoft 365, any IMAP server, or .mbox / .eml archives with incremental delta syncs.',
   },
   {
-    q: 'Can I control what each team member can access?',
-    a: 'Yes. Invite colleagues as organization admins, or give them access only to the services they need, such as DNS or Email, separately for each organization. Nobody needs to share passwords or provider credentials.',
+    q: 'Can I control what each administrator can access?',
+    a: 'Yes. Invite colleagues with role presets or granular permissions across Email Service, Data Migration, Security & Compliance, and Help Desk—without sharing root credentials.',
   },
   {
     q: 'What happens if an email account is deleted by mistake?',
-    a: 'Deleted accounts can be restored for 14 days. After that, the account and its data are permanently removed and the organization owner is notified by email.',
+    a: 'Deleted accounts enter a 14-day recovery window and can be restored from Paused & Deleted before permanent purge.',
   },
   {
-    q: 'How quickly do DNS changes take effect?',
-    a: 'Changes are published to the DNS network right away. Most visitors see them within minutes, although some networks may take longer depending on each record’s time-to-live (TTL).',
+    q: 'What is the difference between Free and Pro support?',
+    a: 'Free plans include self-service documentation and standard best-effort ticket support (24–48 business hours). Pro plans unlock Priority Support with a < 4 business hour response target and dedicated migration & deliverability escalation.',
   },
 ] as const;

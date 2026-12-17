@@ -27,8 +27,8 @@ const SECTION_SEO: Record<string, { title: string; description: string }> = {
     description: 'Check daily and monthly sending usage, review plan limits and manage your RevletMail subscription.',
   },
   'api-tools': {
-    title: 'Mail API & Tools | Revlet Admin Center',
-    description: 'Control AI and MCP access, connect mail clients and review activity.',
+    title: 'Email Settings | Revlet Admin Center',
+    description: 'Manage MCP access and connect mail clients.',
   },
   settings: {
     title: 'Email Settings | Revlet Admin Center',

@@ -66,11 +66,9 @@ import {
   Eye,
   EyeOff,
   ShieldOff,
-  ChevronDown,
   Inbox,
   CreditCard,
   Settings2,
-  Cable,
   ShieldCheck,
 } from "lucide-react"
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
@@ -78,7 +76,7 @@ import { usePathname, useSearchParams } from "next/navigation"
 import { toast } from "@/hooks/use-toast"
 import { useUser } from "@/firebase"
 import { useActiveOrg } from "@/hooks/use-active-org"
-import { emailSlugToTab, emailTabToSlug } from "@/lib/org-routes"
+import { emailSlugToTab, emailTabToSlug, resolveEmailSection, SETTINGS_PANELS } from "@/lib/org-routes"
 import { cn } from "@/lib/utils"
 import dynamic from "next/dynamic"
 import { BillingAttribution } from "@/components/services/billing-attribution"
@@ -143,7 +141,6 @@ function getDaysRemaining(recoverableUntil: string | null): number {
 const MailApiTools = dynamic(() => import("@/components/services/mail-api-tools").then(m => m.MailApiTools))
 
 const EMAIL_SECTIONS = [
-  { value: "api-tools", label: "Mail API & Tools", icon: Cable },
   { value: "users", label: "Users & Alias", icon: Mail },
   { value: "groups", label: "Groups", icon: Users },
   { value: "shared", label: "Shared Inboxes", icon: Inbox },
@@ -247,7 +244,7 @@ export default function EmailServiceAdminPage() {
     emailPathname.match(/^\/services\/email\/([^/]+)/)?.[1] ||
     emailPathname.match(/^\/orgs\/[^/]+\/email\/([^/]+)/)?.[1]
   const requestedTab = emailSlugToTab(pathSection || emailSearchParams.get("tab"))
-  const activeTab = requestedTab === "routing" || requestedTab === "domains" ? "settings" : requestedTab || "users"
+  const { section: activeTab, settingsPanel } = resolveEmailSection(requestedTab, emailSearchParams.get("panel"))
 
   const resolvedActiveTab = activeTab === "governance" && monthlyOutboundLimit < 25000 ? "users" : activeTab
   const activeSectionTitle = EMAIL_SECTIONS.find((s) => s.value === resolvedActiveTab)?.label || "Users & Alias"
@@ -323,11 +320,13 @@ export default function EmailServiceAdminPage() {
     }
   }
 
-  const setActiveTab = (nextTab: string) => {
-    if (nextTab === activeTab) return
+  const setActiveTab = (nextTab: string, nextPanel?: string) => {
+    if (nextTab === activeTab && !nextPanel) return
     const url = new URL(window.location.href)
     url.pathname = `/services/email/${emailTabToSlug(nextTab)}`
     url.searchParams.delete("tab")
+    if (nextPanel && nextPanel !== "domain") url.searchParams.set("panel", nextPanel)
+    else url.searchParams.delete("panel")
     window.history.pushState(null, "", url.pathname + url.search + url.hash)
   }
   const [selectedUserOu, setSelectedUserOu] = useState<string>("ALL")
@@ -2920,256 +2919,254 @@ export default function EmailServiceAdminPage() {
           {/* =====================================================================
               TAB 4: SETTINGS (Domain Catch-All Routing + Required DNS Records)
           ===================================================================== */}
-          <TabsContent value="api-tools" className="mt-0">
-            {selectedOrgId && <MailApiTools key={selectedOrgId} orgId={selectedOrgId} />}
-          </TabsContent>
-          <TabsContent value="settings" className="mt-0 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 sm:p-6">
-              <div><h2 className="text-base font-semibold">AI &amp; MCP Access</h2>
-                <p className="text-sm text-muted-foreground">Manage connected assistants and review MCP activity.</p></div>
-              <Button variant="outline" onClick={() => setActiveTab("api-tools")}>Mail API &amp; Tools</Button>
-            </div>
-            <section aria-labelledby="email-domain-heading" className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <h2 id="email-domain-heading" className="text-base font-semibold text-foreground">Domain Connection</h2>
-                  <p className="text-sm leading-relaxed text-muted-foreground">{domainStatus}</p>
-                  {hasDomainRecords && !areCoreRecordsVerified && !isLoadingQuota && (
-                    <p className="text-sm text-muted-foreground">{verifiedCoreDnsCount} of {coreDnsRecords.length} required records verified</p>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" className="min-h-control-lg" onClick={() => loadAllMailData(true)} disabled={setupBusy}>
-                    <RefreshCw className={cn("mr-2 size-4", isRefreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
-                    {isRefreshing ? "Refreshing…" : "Refresh status"}
-                  </Button>
-                  {canManageMailService && (
-                    <Button className="min-h-control-lg" onClick={handleSyncDnsRecords} disabled={setupBusy}>
-                      {isSyncingDns ? "Checking domain…" : dnsServiceActive ? "Add required records" : hasDomainRecords ? "Check my records" : "Prepare records"}
-                    </Button>
-                  )}
-                </div>
-              </div>
-              {setupError && <p role="alert" className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-900 dark:text-red-300">{setupError}</p>}
-              <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} />
-            </section>
-
-            <section aria-labelledby="email-imap-pop-heading" className="rounded-xl border border-border bg-card p-4 sm:p-6 space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <h2 id="email-imap-pop-heading" className="text-base font-semibold text-foreground">IMAP &amp; POP Access</h2>
-                  <p className="text-sm text-muted-foreground">
-                    Control organization-wide external mail client access (IMAP, POP3, SMTP) and default sync behavior.
-                  </p>
-                </div>
-                <a
-                  href="https://revlet.me/docs/mailconfiguration"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-medium text-foreground hover:text-foreground underline underline-offset-4"
-                >
-                  Configuration docs
-                </a>
-              </div>
-
-              {externalPolicy?.orgId === selectedOrgId && (
-                <div className="divide-y divide-border border-t border-border">
-                  <div className="flex items-start justify-between gap-4 py-4">
-                    <div className="space-y-0.5">
-                      <h3 id="org-external-clients-label" className="text-sm font-medium text-foreground">
-                        Allow external mail clients (IMAP &amp; POP)
-                      </h3>
-                      <p className="text-xs text-muted-foreground">
-                        When disabled, app passwords and external IMAP/POP/SMTP connections are blocked for all accounts in this organization.
+          <TabsContent value="settings" className="mt-0">
+            <Tabs value={settingsPanel} onValueChange={value => setActiveTab("settings", value)} activationMode="manual" className="space-y-4">
+              <TabsList aria-label="Email settings" className="grid h-auto w-full grid-cols-2 gap-1 sm:w-fit sm:grid-cols-4">
+                {SETTINGS_PANELS.map(([value, label]) => (
+                  <TabsTrigger key={value} value={value} className="min-h-9 whitespace-normal px-2 sm:px-3">{label}</TabsTrigger>
+                ))}
+              </TabsList>
+              <TabsContent value="domain">
+                <section aria-labelledby="email-domain-heading" className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <h2 id="email-domain-heading" className="text-base font-semibold text-foreground">Domain Connection</h2>
+                      <p className="text-sm leading-relaxed text-muted-foreground">{domainStatus}</p>
+                      {hasDomainRecords && !areCoreRecordsVerified && !isLoadingQuota && (
+                        <p className="text-sm text-muted-foreground">{verifiedCoreDnsCount} of {coreDnsRecords.length} required records verified</p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button variant="outline" className="min-h-control-lg" onClick={() => loadAllMailData(true)} disabled={setupBusy}>
+                        <RefreshCw className={cn("mr-2 size-4", isRefreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
+                        {isRefreshing ? "Refreshing…" : "Refresh status"}
+                      </Button>
+                      {canManageMailService && (
+                        <Button className="min-h-control-lg" onClick={handleSyncDnsRecords} disabled={setupBusy}>
+                          {isSyncingDns ? "Checking domain…" : dnsServiceActive ? "Add required records" : hasDomainRecords ? "Check my records" : "Prepare records"}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  {setupError && <p role="alert" className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-900 dark:text-red-300">{setupError}</p>}
+                  <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} />
+                </section>
+              </TabsContent>
+              <TabsContent value="imap">
+                <section aria-labelledby="email-imap-pop-heading" className="rounded-xl border border-border bg-card p-4 sm:p-6 space-y-5">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <h2 id="email-imap-pop-heading" className="text-base font-semibold text-foreground">IMAP &amp; POP Access</h2>
+                      <p className="text-sm text-muted-foreground">
+                        Control organization-wide external mail client access (IMAP, POP3, SMTP) and default sync behavior.
                       </p>
                     </div>
-                    <Switch
-                      aria-labelledby="org-external-clients-label"
-                      checked={externalPolicy.enabled}
-                      disabled={!canManageMailService || savingExternal}
-                      onCheckedChange={(checked) => {
-                        if (!selectedOrgId) return
-                        setExternalChallenge({
-                          orgId: selectedOrgId,
-                          enabled: checked,
-                          allowUserOverride: externalPolicy.allowUserOverride,
-                          defaults: orgImapPopDefaults,
-                        })
-                      }}
-                    />
+                    <a
+                      href="https://revlet.me/docs/mailconfiguration"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-medium text-foreground hover:text-foreground underline underline-offset-4"
+                    >
+                      Configuration docs
+                    </a>
                   </div>
 
-                  <div className="flex items-start justify-between gap-4 py-4">
-                    <div className="space-y-0.5">
-                      <h3 id="org-imap-override-label" className="text-sm font-medium text-foreground">
-                        Allow individual accounts to customize IMAP &amp; POP
-                      </h3>
-                      <p className="text-xs text-muted-foreground">
-                        Turn off to lock all accounts in RevletMail to your organization defaults below.
-                      </p>
-                    </div>
-                    <Switch
-                      aria-labelledby="org-imap-override-label"
-                      checked={externalPolicy.allowUserOverride}
-                      disabled={!canManageMailService || savingExternal || !externalPolicy.enabled}
-                      onCheckedChange={(checked) => {
-                        if (!selectedOrgId) return
-                        setExternalChallenge({
-                          orgId: selectedOrgId,
-                          enabled: externalPolicy.enabled,
-                          allowUserOverride: checked,
-                          defaults: orgImapPopDefaults,
-                        })
-                      }}
-                    />
-                  </div>
-
-                  <div className="py-4 space-y-4">
-                    <div className="grid gap-4 sm:grid-cols-2">
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-foreground">Default POP download status</Label>
-                        <Select
-                          value={orgImapPopDefaults.popStatus}
-                          disabled={!canManageMailService || !externalPolicy.enabled}
-                          onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, popStatus: val as OrgImapPopDefaults['popStatus'] }))}
-                        >
-                          <SelectTrigger className="h-control">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="disabled">POP is disabled</SelectItem>
-                            <SelectItem value="all">Enable POP for all mail</SelectItem>
-                            <SelectItem value="from_now">Enable POP for mail arriving from now on</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-foreground">When messages are accessed with POP</Label>
-                        <Select
-                          value={orgImapPopDefaults.popDeleteBehavior}
-                          disabled={!canManageMailService || !externalPolicy.enabled || orgImapPopDefaults.popStatus === 'disabled'}
-                          onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, popDeleteBehavior: val as OrgImapPopDefaults['popDeleteBehavior'] }))}
-                        >
-                          <SelectTrigger className="h-control">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="keep">Keep copy in Inbox</SelectItem>
-                            <SelectItem value="mark_read">Mark copy as read</SelectItem>
-                            <SelectItem value="archive">Archive copy</SelectItem>
-                            <SelectItem value="delete">Delete copy</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-foreground">Default IMAP access</Label>
-                        <Select
-                          value={orgImapPopDefaults.imapEnabled ? 'enabled' : 'disabled'}
-                          disabled={!canManageMailService || !externalPolicy.enabled}
-                          onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapEnabled: val === 'enabled' }))}
-                        >
-                          <SelectTrigger className="h-control">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="enabled">Enable IMAP</SelectItem>
-                            <SelectItem value="disabled">Disable IMAP</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-foreground">IMAP Auto-Expunge</Label>
-                        <Select
-                          value={orgImapPopDefaults.imapAutoExpunge ? 'on' : 'off'}
-                          disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled}
-                          onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapAutoExpunge: val === 'on' }))}
-                        >
-                          <SelectTrigger className="h-control">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="on">Auto-Expunge on (default)</SelectItem>
-                            <SelectItem value="off">Auto-Expunge off (wait for client)</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-foreground">When expunged from last visible IMAP folder</Label>
-                        <Select
-                          value={orgImapPopDefaults.imapExpungeAction}
-                          disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled || orgImapPopDefaults.imapAutoExpunge}
-                          onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapExpungeAction: val as OrgImapPopDefaults['imapExpungeAction'] }))}
-                        >
-                          <SelectTrigger className="h-control">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="archive">Archive the message (default)</SelectItem>
-                            <SelectItem value="trash">Move the message to Trash</SelectItem>
-                            <SelectItem value="delete_forever">Immediately delete forever</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-medium text-foreground">IMAP folder size limit</Label>
-                        <Select
-                          value={String(orgImapPopDefaults.imapFolderSizeLimit)}
-                          disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled}
-                          onValueChange={(val) => setOrgImapPopDefaults((prev) => ({
-                            ...prev,
-                            imapFolderSizeLimit: val === 'unlimited' ? 'unlimited' : (Number(val) as 1000 | 2000 | 5000 | 10000),
-                          }))}
-                        >
-                          <SelectTrigger className="h-control">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="unlimited">Do not limit (default)</SelectItem>
-                            <SelectItem value="1000">1,000 messages</SelectItem>
-                            <SelectItem value="2000">2,000 messages</SelectItem>
-                            <SelectItem value="5000">5,000 messages</SelectItem>
-                            <SelectItem value="10000">10,000 messages</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-
-                    {canManageMailService && (
-                      <div className="flex justify-end pt-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          disabled={savingExternal}
-                          onClick={() => {
+                  {externalPolicy?.orgId === selectedOrgId && (
+                    <div className="divide-y divide-border border-t border-border">
+                      <div className="flex items-start justify-between gap-4 py-4">
+                        <div className="space-y-0.5">
+                          <h3 id="org-external-clients-label" className="text-sm font-medium text-foreground">
+                            Allow external mail clients (IMAP &amp; POP)
+                          </h3>
+                          <p className="text-xs text-muted-foreground">
+                            When disabled, app passwords and external IMAP/POP/SMTP connections are blocked for all accounts in this organization.
+                          </p>
+                        </div>
+                        <Switch
+                          aria-labelledby="org-external-clients-label"
+                          checked={externalPolicy.enabled}
+                          disabled={!canManageMailService || savingExternal}
+                          onCheckedChange={(checked) => {
                             if (!selectedOrgId) return
                             setExternalChallenge({
                               orgId: selectedOrgId,
-                              enabled: externalPolicy.enabled,
+                              enabled: checked,
                               allowUserOverride: externalPolicy.allowUserOverride,
                               defaults: orgImapPopDefaults,
                             })
                           }}
-                        >
-                          {savingExternal ? "Saving…" : "Save IMAP & POP policy"}
-                        </Button>
+                        />
                       </div>
-                    )}
-                  </div>
-                </div>
-              )}
-            </section>
 
-            <details className="group rounded-xl border border-border bg-card">
-              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-medium text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-6 [&::-webkit-details-marker]:hidden">
-                Advanced email settings
-                <ChevronDown className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" aria-hidden="true" />
-              </summary>
-              <div className="divide-y divide-border border-t border-border">
+                      <div className="flex items-start justify-between gap-4 py-4">
+                        <div className="space-y-0.5">
+                          <h3 id="org-imap-override-label" className="text-sm font-medium text-foreground">
+                            Allow individual accounts to customize IMAP &amp; POP
+                          </h3>
+                          <p className="text-xs text-muted-foreground">
+                            Turn off to lock all accounts in RevletMail to your organization defaults below.
+                          </p>
+                        </div>
+                        <Switch
+                          aria-labelledby="org-imap-override-label"
+                          checked={externalPolicy.allowUserOverride}
+                          disabled={!canManageMailService || savingExternal || !externalPolicy.enabled}
+                          onCheckedChange={(checked) => {
+                            if (!selectedOrgId) return
+                            setExternalChallenge({
+                              orgId: selectedOrgId,
+                              enabled: externalPolicy.enabled,
+                              allowUserOverride: checked,
+                              defaults: orgImapPopDefaults,
+                            })
+                          }}
+                        />
+                      </div>
+
+                      <div className="py-4 space-y-4">
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-medium text-foreground">Default POP download status</Label>
+                            <Select
+                              value={orgImapPopDefaults.popStatus}
+                              disabled={!canManageMailService || !externalPolicy.enabled}
+                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, popStatus: val as OrgImapPopDefaults['popStatus'] }))}
+                            >
+                              <SelectTrigger className="h-control">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="disabled">POP is disabled</SelectItem>
+                                <SelectItem value="all">Enable POP for all mail</SelectItem>
+                                <SelectItem value="from_now">Enable POP for mail arriving from now on</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-medium text-foreground">When messages are accessed with POP</Label>
+                            <Select
+                              value={orgImapPopDefaults.popDeleteBehavior}
+                              disabled={!canManageMailService || !externalPolicy.enabled || orgImapPopDefaults.popStatus === 'disabled'}
+                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, popDeleteBehavior: val as OrgImapPopDefaults['popDeleteBehavior'] }))}
+                            >
+                              <SelectTrigger className="h-control">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="keep">Keep copy in Inbox</SelectItem>
+                                <SelectItem value="mark_read">Mark copy as read</SelectItem>
+                                <SelectItem value="archive">Archive copy</SelectItem>
+                                <SelectItem value="delete">Delete copy</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-medium text-foreground">Default IMAP access</Label>
+                            <Select
+                              value={orgImapPopDefaults.imapEnabled ? 'enabled' : 'disabled'}
+                              disabled={!canManageMailService || !externalPolicy.enabled}
+                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapEnabled: val === 'enabled' }))}
+                            >
+                              <SelectTrigger className="h-control">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="enabled">Enable IMAP</SelectItem>
+                                <SelectItem value="disabled">Disable IMAP</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-medium text-foreground">IMAP Auto-Expunge</Label>
+                            <Select
+                              value={orgImapPopDefaults.imapAutoExpunge ? 'on' : 'off'}
+                              disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled}
+                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapAutoExpunge: val === 'on' }))}
+                            >
+                              <SelectTrigger className="h-control">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="on">Auto-Expunge on (default)</SelectItem>
+                                <SelectItem value="off">Auto-Expunge off (wait for client)</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-medium text-foreground">When expunged from last visible IMAP folder</Label>
+                            <Select
+                              value={orgImapPopDefaults.imapExpungeAction}
+                              disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled || orgImapPopDefaults.imapAutoExpunge}
+                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapExpungeAction: val as OrgImapPopDefaults['imapExpungeAction'] }))}
+                            >
+                              <SelectTrigger className="h-control">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="archive">Archive the message (default)</SelectItem>
+                                <SelectItem value="trash">Move the message to Trash</SelectItem>
+                                <SelectItem value="delete_forever">Immediately delete forever</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-medium text-foreground">IMAP folder size limit</Label>
+                            <Select
+                              value={String(orgImapPopDefaults.imapFolderSizeLimit)}
+                              disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled}
+                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({
+                                ...prev,
+                                imapFolderSizeLimit: val === 'unlimited' ? 'unlimited' : (Number(val) as 1000 | 2000 | 5000 | 10000),
+                              }))}
+                            >
+                              <SelectTrigger className="h-control">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="unlimited">Do not limit (default)</SelectItem>
+                                <SelectItem value="1000">1,000 messages</SelectItem>
+                                <SelectItem value="2000">2,000 messages</SelectItem>
+                                <SelectItem value="5000">5,000 messages</SelectItem>
+                                <SelectItem value="10000">10,000 messages</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+
+                        {canManageMailService && (
+                          <div className="flex justify-end pt-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={savingExternal}
+                              onClick={() => {
+                                if (!selectedOrgId) return
+                                setExternalChallenge({
+                                  orgId: selectedOrgId,
+                                  enabled: externalPolicy.enabled,
+                                  allowUserOverride: externalPolicy.allowUserOverride,
+                                  defaults: orgImapPopDefaults,
+                                })
+                              }}
+                            >
+                              {savingExternal ? "Saving…" : "Save IMAP & POP policy"}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </TabsContent>
+              <TabsContent value="mcp">
+                {selectedOrgId && <MailApiTools key={selectedOrgId} orgId={selectedOrgId} />}
+              </TabsContent>
+              <TabsContent value="advanced" className="divide-y divide-border rounded-xl border border-border bg-card">
                 <section className="space-y-3 p-4 sm:p-6">
                   <h3 className="text-sm font-semibold text-foreground">Mail sent to unknown addresses</h3>
                   <p className="text-sm text-muted-foreground">
@@ -3224,8 +3221,8 @@ export default function EmailServiceAdminPage() {
                     Deactivate email
                   </Button>
                 </section>
-              </div>
-            </details>
+              </TabsContent>
+            </Tabs>
           </TabsContent>
 
           <TabsContent value="shared" className="mt-0">

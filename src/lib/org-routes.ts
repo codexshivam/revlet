@@ -78,3 +78,18 @@ export function legacyWorkspaceDestination(pathname: string, search: string, has
   const query = params.toString()
   return `${buildOrgRoute(section, resolvedEmailSection || undefined)}${query ? `?${query}` : ""}${hash}`
 }
+
+export const SETTINGS_PANELS = [
+  ["domain", "Domain Setup"],
+  ["imap", "IMAP & POP"],
+  ["mcp", "MCP & Tools"],
+  ["advanced", "Advanced Settings"],
+] as const
+
+export function resolveEmailSection(tab: string | null, panel?: string | null) {
+  const legacyPanel = tab === "api-tools" ? "mcp" : tab === "routing" ? "advanced" : tab === "domains" ? "domain" : null
+  return {
+    section: legacyPanel ? "settings" : tab || "users",
+    settingsPanel: legacyPanel ?? SETTINGS_PANELS.find(([value]) => value === panel)?.[0] ?? "domain",
+  }
+}

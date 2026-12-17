@@ -28,3 +28,9 @@ export function matchesMailbox(token: { email: string; createdAt: number }, org?
     && user?.status === 'active' && !user.deleted && user.primaryEmail?.trim().toLowerCase() === token.email
     && token.createdAt > Math.max(user.sessionsRevokedAt || 0, user.sessionRevokedAt || 0);
 }
+
+export function refreshDecision(grant: FirebaseFirestore.DocumentData, clientId: string, resource: string, previous: string, now: number) {
+  if (!isLiveToken(grant, now) || !grant.expiresAt || grant.clientId !== clientId || grant.resource !== resource ||
+      !Array.isArray(grant.refreshHistory) || !grant.refreshHistory.includes(previous)) return 'invalid';
+  return grant.refreshHash === previous && grant.refreshHistory.length < 2048 ? 'rotate' : 'revoke';
+}

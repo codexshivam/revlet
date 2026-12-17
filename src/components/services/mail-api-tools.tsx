@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { Check, Copy, ExternalLink, RefreshCw } from "lucide-react"
+import { Check, Copy, ExternalLink } from "lucide-react"
 import { useUser } from "@/firebase"
 import { mailMcpAccess } from "@/app/actions/mail-mcp"
 import type { Policy } from "@/lib/mail-mcp-policy"
@@ -98,19 +98,6 @@ export function MailApiTools({ orgId }: { orgId: string }) {
         </details>
       </section>
     </div>
-    {data && <section className="rounded-xl border bg-card">
-      <div className="flex items-center justify-between gap-3 p-4 sm:px-6">
-        <h2 className="text-base font-semibold">Recent MCP activity</h2>
-        <Button size="sm" variant="outline" loading={busy} onClick={() => sync()}>{!busy && <RefreshCw />} Refresh</Button>
-      </div>
-      {data.events?.length ? <ul className="divide-y border-t">
-        {data.events.map(event => <li key={event.id} className="grid gap-1 break-all px-4 py-3 sm:grid-cols-3 sm:gap-4 sm:px-6">
-          <span>{event.actor}</span>
-          <span><span className="text-muted-foreground">{event.action.replace("MCP_", "").toLowerCase()} </span><code className="text-xs">{event.target}</code></span>
-          <time dateTime={event.date} className="text-muted-foreground sm:text-right">{new Date(event.date).toLocaleString()}</time>
-        </li>)}
-      </ul> : <p className="border-t p-4 text-muted-foreground sm:px-6">{data.events ? "No MCP activity recorded yet." : "Activity is unavailable. Refresh to try again."}</p>}
-    </section>}
     <StepUpMfaDialog open={challenge} onOpenChange={setChallenge} actionLabel="Change organization MCP access"
       onVerified={token => { setChallenge(false); void sync(choice, token) }} />
   </div>

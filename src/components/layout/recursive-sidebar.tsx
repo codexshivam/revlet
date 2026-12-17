@@ -16,11 +16,10 @@ import {
   ShieldCheck,
   CreditCard,
   Settings2,
-  Cable,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useActiveOrg } from "@/hooks/use-active-org"
-import { emailSlugToTab } from "@/lib/org-routes"
+import { emailSlugToTab, resolveEmailSection } from "@/lib/org-routes"
 
 interface NavItem {
   title: string
@@ -47,7 +46,7 @@ export function RecursiveSidebar({
     null
 
   const isEmailRoot = pathname === "/services/email" || /^\/orgs\/[^/]+\/email\/?$/.test(pathname)
-  const currentEmailSection = emailPathSection ? emailSlugToTab(emailPathSection) : isEmailRoot ? "users" : null
+  const currentEmailSection = emailPathSection ? resolveEmailSection(emailSlugToTab(emailPathSection)).section : isEmailRoot ? "users" : null
 
   const isMailActivated = Boolean(activeOrg?.mailServiceActive)
   const monthlyOutboundLimit = Number(activeOrg?.mailMonthlyLimit || 0)
@@ -151,13 +150,6 @@ export function RecursiveSidebar({
     },
     ...(!activeOrg || isMailActivated
       ? [
-          {
-            title: "Mail API & Tools",
-            icon: Cable,
-            href: "/services/email/api-tools",
-            matchPrefixes: ["/services/email/api-tools"],
-            sectionKey: "api-tools",
-          },
           {
             title: "Email Settings",
             icon: Settings2,

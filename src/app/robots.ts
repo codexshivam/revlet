@@ -4,6 +4,8 @@ import { SITE_URL } from '@/lib/seo';
 export default function robots(): MetadataRoute.Robots {
   const privateDisallowed = [
     '/services/',
+    '/migrations/',
+    '/support/',
     '/account/',
     '/management/',
     '/orgs/',

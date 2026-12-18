@@ -90,6 +90,70 @@ function summarizeCustomerInfo(
   };
 }
 
+const REGION_CURRENCY_MAP: Record<string, string> = {
+  IN: 'INR',
+  NP: 'INR',
+  GB: 'GBP',
+  CA: 'CAD',
+  AU: 'AUD',
+  NZ: 'NZD',
+  SG: 'SGD',
+  JP: 'JPY',
+  AE: 'AED',
+  CH: 'CHF',
+  SE: 'SEK',
+  NO: 'NOK',
+  DK: 'DKK',
+  PL: 'PLN',
+  BR: 'BRL',
+  MX: 'MXN',
+  ZA: 'ZAR',
+  KR: 'KRW',
+  HK: 'HKD',
+  // Eurozone
+  AT: 'EUR', BE: 'EUR', CY: 'EUR', DE: 'EUR', EE: 'EUR', ES: 'EUR',
+  FI: 'EUR', FR: 'EUR', GR: 'EUR', HR: 'EUR', IE: 'EUR', IT: 'EUR',
+  LT: 'EUR', LU: 'EUR', LV: 'EUR', MT: 'EUR', NL: 'EUR', PT: 'EUR',
+  SI: 'EUR', SK: 'EUR',
+};
+
+const TIMEZONE_CURRENCY_MAP: Record<string, string> = {
+  'Asia/Kolkata': 'INR',
+  'Asia/Calcutta': 'INR',
+  'Asia/Kathmandu': 'INR',
+  'Europe/London': 'GBP',
+  'Asia/Tokyo': 'JPY',
+  'Asia/Singapore': 'SGD',
+  'Asia/Dubai': 'AED',
+  'Australia/Sydney': 'AUD',
+  'Australia/Melbourne': 'AUD',
+  'America/Toronto': 'CAD',
+  'America/Vancouver': 'CAD',
+  'Europe/Zurich': 'CHF',
+  'Asia/Seoul': 'KRW',
+  'Asia/Hong_Kong': 'HKD',
+};
+
+export function detectLocalCurrency(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    if (TIMEZONE_CURRENCY_MAP[tz]) return TIMEZONE_CURRENCY_MAP[tz];
+    const langs = navigator.languages?.length ? navigator.languages : [navigator.language];
+    for (const lang of langs) {
+      if (!lang) continue;
+      const parts = lang.replace('_', '-').split('-');
+      const region = parts.length > 1 ? parts[parts.length - 1].toUpperCase() : '';
+      if (region && REGION_CURRENCY_MAP[region]) {
+        return REGION_CURRENCY_MAP[region];
+      }
+    }
+  } catch {
+    // Ignore Intl/navigator errors
+  }
+  return undefined;
+}
+
 async function readSnapshot(orgId: string): Promise<OrgBillingSnapshot> {
   const apiKey = getRevenueCatPublicApiKey();
   if (!apiKey) {
@@ -109,9 +173,13 @@ async function readSnapshot(orgId: string): Promise<OrgBillingSnapshot> {
   }
 
   const purchases = await getPurchasesForOrg(orgId);
+  const localCurrency = detectLocalCurrency();
+  const offeringsPromise = localCurrency
+    ? purchases.getOfferings({ currency: localCurrency }).catch(() => purchases.getOfferings())
+    : purchases.getOfferings();
   const [customerInfo, offerings] = await Promise.all([
     purchases.getCustomerInfo(),
-    purchases.getOfferings(),
+    offeringsPromise,
   ]);
 
   const currentOffering = offerings.current || offerings.all?.default || null;

@@ -9,6 +9,8 @@ import { guardOfflineAction, isClientOffline } from "@/lib/network-status"
 import { toast } from "@/hooks/use-toast"
 import { RecursiveSidebar } from "@/components/layout/recursive-sidebar"
 import { TopHeader } from "@/components/layout/top-header"
+import { BrandLoadingScreen } from "@/components/layout/brand-loading-screen"
+import { buildOrgRoute } from "@/lib/org-routes"
 import { cn } from "@/lib/utils"
 import { useUser } from "@/firebase"
 import { useActiveOrg } from "@/hooks/use-active-org"
@@ -32,30 +34,7 @@ function cacheMfaForUser(uid: string) {
 }
 
 function WorkspaceSkeleton() {
-  return (
-    <div
-      role="status"
-      aria-busy="true"
-      aria-label="Loading"
-      className="min-h-screen h-[100dvh] w-full flex items-center justify-center bg-card px-6 select-none"
-    >
-      <div className="flex flex-col items-center gap-3 text-center">
-        <img
-          src="/brand/revlet-mark.svg"
-          alt="Revlet Admin Center"
-          className="w-12 h-12 shrink-0 select-none dark:invert"
-        />
-        <div className="space-y-1">
-          <div className="text-xl font-semibold tracking-tight text-foreground font-headline">
-            Admin Center
-          </div>
-          <p className="text-xs text-muted-foreground tracking-wide">
-            Powered by Revlet Platform
-          </p>
-        </div>
-      </div>
-    </div>
-  )
+  return <BrandLoadingScreen />
 }
 
 function DashboardShellInner({
@@ -367,15 +346,15 @@ function DashboardShellInner({
           >
             {[
               {
-                label: "Overview",
+                label: "Home",
                 icon: LayoutDashboard,
-                href: "/account/home",
+                href: buildOrgRoute("overview"),
                 active: pathname === "/account/home" || /^\/orgs\/[^/]+\/overview(?:\/|$)/.test(pathname || ""),
               },
               {
                 label: "Email",
                 icon: Mail,
-                href: "/services/email",
+                href: buildOrgRoute("email", "users"),
                 active:
                   pathname === "/services/email" ||
                   (pathname || "").startsWith("/services/email/") ||
@@ -392,7 +371,7 @@ function DashboardShellInner({
               {
                 label: "Team",
                 icon: Users,
-                href: "/management/team",
+                href: buildOrgRoute("team"),
                 active:
                   pathname === "/management/team" ||
                   (pathname || "").startsWith("/management/team/") ||
@@ -437,7 +416,7 @@ export function DashboardShell({
   )
 }
 
-const PERSISTENT_WORKSPACE_PREFIXES = ["/orgs", "/account", "/services", "/management"]
+const PERSISTENT_WORKSPACE_PREFIXES = ["/orgs", "/account", "/services", "/management", "/migrations", "/support"]
 
 /**
  * Mounts one persistent DashboardShell across Revlet workspace routes

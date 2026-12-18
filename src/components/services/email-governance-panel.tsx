@@ -212,16 +212,19 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
       {mode !== "shared" && (
         <div role="group" aria-label="Security and compliance tools" className="workspace-sections">
           {visibleSections.map(({ id, label }) => (
-            <Button
+            <button
               key={id}
               type="button"
-              variant={activeSection === id ? "secondary" : "ghost"}
               aria-pressed={activeSection === id}
               onClick={() => setActiveSection(id)}
-              className="justify-start"
+              className={
+                activeSection === id
+                  ? "whitespace-nowrap rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors"
+                  : "whitespace-nowrap rounded-md border border-transparent px-3.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+              }
             >
               {label}
-            </Button>
+            </button>
           ))}
         </div>
       )}

@@ -9,7 +9,7 @@
   <a href="https://app.revlet.me/signup"><strong>Get Started Free</strong></a> &middot;
   <a href="https://app.revlet.me/login"><strong>Console Login</strong></a> &middot;
   <a href="https://mail.revlet.me/login"><strong>RevletMail</strong></a> &middot;
-  <a href="https://revlet.me/security/whitepaper/"><strong>Security Whitepaper</strong></a> &middot;
+  <a href="https://revlet.me/security-whitepaper/"><strong>Security Whitepaper</strong></a> &middot;
   <a href="https://app.revlet.me/support"><strong>Help &amp; Support</strong></a>
 </p>
 
@@ -36,7 +36,7 @@
 | **External Mail Clients & App Passwords** | Connect Apple Mail, Outlook, or Thunderbird with per-device revocable App Passwords and org-admin kill switch | Argon2id (`hash-wasm`) device credentials synced out-of-band to Stalwart, proxy session kick, and `DATA`-stage HTTP MTA Hook (`/api/mail/v1/mta-hook`) |
 | **Delegated Shared Mailboxes** | Provision team inboxes (`support@`, `sales@`) with `FULL_ACCESS`, `SEND_AS`, or `READ_ONLY` delegate permissions | Automated **Stalwart** `x:MailingList` routing + live directory synchronization (`/api/mail/v1/directory`) and SES sender authorization |
 | **Enterprise Governance & DLP** | Quarantine Console, outbound DLP rules (SSN, PAN, API keys, regex), Transport rules, eDiscovery Legal Holds, and SIEM exports | Unified policy evaluator (`mail-dlp-evaluator.ts`) for both webmail and SMTP `465`, JMAP quarantine release, and `JSON`/`NDJSON`/`CSV`/`CEF` audit streams |
-| **Deliverability & Protection** | Automated DNS health checks with one-click record repair and proactive reputation protection | Live SPF/DKIM/DMARC verification, cryptographically signed **AWS SNS** bounce/complaint webhooks, and auto-pause thresholds |
+| **Deliverability & Protection** | Domain verification and guidance for publishing mail records at your DNS provider | Live SPF/DKIM/DMARC verification, cryptographically signed **AWS SNS** bounce/complaint webhooks, and auto-pause thresholds |
 | **Data Retention & Recovery** | Safe 14-day recovery window for deleted accounts and deactivated domains, with Legal Hold purge immunity | Scheduled purge pipeline (`purgeExpiredMailData`) with Legal Hold enforcement, device-credential suspension, and branded owner alerts |
 | **Guided Mail Migration** | 4-step guided wizard for Google Workspace, Microsoft 365, IMAP, and `.mbox`/`.eml` archives with delta syncs | Auto-scaling `revlet-migrator` worker fleet (ECS Fargate `ap-south-1`), Upstash Redis deduplication, and Stalwart JMAP `Email/import` |
 | **2-Step Verification & Step-Up MFA** | Authenticator App (TOTP), Passkeys / Hardware Security Keys, Recovery Email OTP, Backup Codes, and org-wide MFA policies | AES-256-GCM encrypted MFA secrets (`mail-mfa-record.ts`), shared Firestore revocation/rate-limit state, and cryptographic Step-Up tokens |
@@ -53,7 +53,7 @@
 
 ## How Revlet Works
 
-Revlet coordinates identity verification, DNS automation, mail provisioning, and governance sync through a resilient server-side pipeline:
+Revlet verifies identity and domain ownership before provisioning mail and applying the organization’s policies.
 
 ```text
 [ AUTHENTICATED USER ACTION ]
@@ -61,13 +61,13 @@ Revlet coordinates identity verification, DNS automation, mail provisioning, and
        ├──► STAGE 1: ZERO-TRUST TENANCY, RBAC & STEP-UP MFA (auth-helper.ts / mfa.ts)
        │      ├── Verify Firebase Auth ID token cryptographically
        │      ├── Confirm organization ownership or active, non-suspended team membership
-       │      ├── Enforce per-organization service scopes (Org: Admin, DNS:*, Email:*, Security:*, Compliance:*)
+       │      ├── Enforce per-organization service scopes (Org: Admin, Migration:*, Email:*, Security:*, Compliance:*)
        │      └── Require Step-Up MFA verification token for destructive, DLP, Legal Hold, and SIEM export actions
        │
-       ├──► STAGE 2: DNS & DOMAIN ORCHESTRATION (dns-service.ts)
-       │      ├── Connect organization-isolated DNS zones (platform-managed or BYOT encrypted keys)
-       │      ├── Manage A, AAAA, CNAME, MX, TXT, and SRV records with snapshot protection
-       │      └── Automatically clean conflicting MX records and sync Email Service DNS records
+       ├──► STAGE 2: MAIL DOMAIN VERIFICATION (src/lib/email/domains.ts)
+       │      ├── Check domain ownership and the organization binding
+       │      ├── Show the records to publish at the domain’s DNS provider
+       │      └── Check the published records and sending identity
        │
        ├──► STAGE 3: EMAIL, SHARED MAILBOX & DIRECTORY PROVISIONING (email-service.ts / email-governance.ts)
        │      ├── Provision domain identity & 2048-bit RSA DKIM keys in Amazon SES v2
@@ -102,9 +102,9 @@ Revlet is engineered with **Defense-in-Depth** so every organization's domains, 
 │                        │ (sns-bounce/route.ts)       │ verified amazonaws.com certs    │
 ├────────────────────────┼─────────────────────────────┼─────────────────────────────────┤
 │ 4. Database Integrity  │ Granular Firestore Rules    │ Blocks client-side elevation of │
-│                        │ (firestore.rules)           │ ownerId, zoneId, or service state│
+│                        │ (firestore.rules)           │ ownership, quotas or mail state │
 ├────────────────────────┼─────────────────────────────┼─────────────────────────────────┤
-│ 5. Secret Quarantine   │ Server-Only Credentials     │ AES-GCM encrypted BYOT/MFA keys │
+│ 5. Secret Quarantine   │ Server-Only Credentials     │ AES-GCM encrypted MFA secrets   │
 │                        │                             │ & server-side SES/Stalwart keys │
 └────────────────────────┴─────────────────────────────┴─────────────────────────────────┘
 ```
@@ -121,14 +121,14 @@ Revlet is engineered with **Defense-in-Depth** so every organization's domains, 
   * **DLP & Mail Flow Rules**: Block or quarantine messages containing SSNs, credit cards, API keys, keywords, or custom regexes; append legal disclaimers; block risky attachment extensions; sandbox external links; or moderate external recipients.
   * **eDiscovery & Legal Holds**: Place custodian or organization-wide litigation holds that automatically block both the 14-day account purge and Revlet Mail's 21-day ephemeral purge cron, and export tamper-evident eDiscovery bundles.
   * **Persistent SIEM & Security Audit Logs**: Filter and export immutable security events in `JSON`, `NDJSON`, `CSV`, or `CEF` (Common Event Format for Splunk, Sentinel, and QRadar).
-* **Built-In Deliverability Guardrails**: Missing DNS records are surfaced automatically with one-click repair for managed DNS zones, while Amazon SES 2048-bit DKIM and signed SNS bounce monitoring protect your domain reputation.
+* **Mail domains** — Open [Domains](https://app.revlet.me/services/email/domains), publish the requested records with your DNS provider and verify them in Admin Center.
 
-### 2. Authoritative DNS Management (`/services/dns`)
-* **Fast, Clean Record Control**: Search, filter, paginate, and update DNS records across desktop and mobile without navigating complex legacy screens.
-* **Snapshots & Confidence**: Capture zone snapshots before major changes and roll back in one click.
+### 2. Mail migration (`/migrations`)
+
+Create a batch for Google Workspace, Microsoft 365, IMAP, MBOX or EML. Admin Center tracks the batch and dispatches jobs to the separate Revlet Migrator worker. Convert PST files to MBOX or EML before uploading.
 
 ### 3. Team Management (`/management/team`)
-* **Right-Sized Access Per Organization**: Grant trusted colleagues `Org: Admin` access or assign granular `DNS`, `Email`, `Security: Admin`, `Compliance: Admin`, or `HelpDesk: Admin` permissions for each organization they manage.
+* **Right-Sized Access Per Organization**: Grant trusted colleagues `Org: Admin` access or assign granular `Migration`, `Email`, `Security: Admin`, `Compliance: Admin`, or `HelpDesk: Admin` permissions for each organization they manage.
 * **Zero Credential Sharing**: Team members sign in with their own Revlet accounts—never with your registrar, Cloudflare, AWS, or mail server root credentials.
 
 ### 4. Account Settings & 2-Step Verification (`/management/settings`)
@@ -143,10 +143,10 @@ Revlet is engineered with **Defense-in-Depth** so every organization's domains, 
 ## Getting Started (Self-Hosting & Local Development)
 
 ### Prerequisites
-* **Node.js**: `v20.x` or later (LTS recommended)
+* **Node.js** `24.x` (see `package.json`)
 * **npm**: `v10.x` or later
 * **Firebase Project**: Authentication, Firestore, and Storage enabled
-* **DNS Provider Token**: Cloudflare API token (if using platform-managed DNS)
+* **Domain setup** requires access to publish records at your DNS provider.
 * **Mail Stack (for Email Service)**: Amazon SES v2 credentials and a Stalwart Mail server endpoint
 
 ### 1. Clone & Install Dependencies
@@ -160,7 +160,7 @@ npm install
 ```bash
 cp .env.example .env.local
 ```
-Review [`.env.example`](.env.example) and populate `.env.local` with your credentials for Firebase, Cloudflare, Stalwart Mail, Amazon SES, `TOKEN_ENCRYPTION_SECRET`, `REVLET_MAIL_INTERNAL_SECRET`, `REVLET_ALERTS_FROM`, and `CRON_SECRET`. Never commit `.env.local` or any private keys.
+Review [`.env.example`](.env.example) and populate `.env.local` with your credentials for Firebase, Stalwart Mail, Amazon SES, `TOKEN_ENCRYPTION_SECRET`, `REVLET_MAIL_INTERNAL_SECRET`, `REVLET_ALERTS_FROM`, and `CRON_SECRET`. Never commit `.env.local` or any private keys.
 
 ### 3. Launch Development Server
 ```bash
@@ -171,6 +171,7 @@ Open [http://localhost:9002](http://localhost:9002) in your browser.
 ### 4. Verify & Build for Production
 ```bash
 npm run typecheck
+node --import tsx --test tests/*.test.ts
 npm run lint
 npm run build
 ```
@@ -192,7 +193,7 @@ npm run build
 
 ## Official Ecosystem & Channels
 
-* **Revlet Platform:** [`https://revlet.me/`](https://revlet.me/) ([DNS Management](https://revlet.me/dns/) · [RevletMail](https://revlet.me/mail/) · [Security Whitepaper](https://revlet.me/security/whitepaper/) · [About](https://revlet.me/about/))
+* **Revlet Platform:** [`https://revlet.me/`](https://revlet.me/) ([Domain setup](https://revlet.me/docs/domain-setup/) · [RevletMail](https://revlet.me/mail/) · [Security Whitepaper](https://revlet.me/security-whitepaper/) · [About](https://revlet.me/company/))
 * **Revlet Console:** [`https://app.revlet.me/login`](https://app.revlet.me/login) · [`https://app.revlet.me/signup`](https://app.revlet.me/signup) · [`https://app.revlet.me/support`](https://app.revlet.me/support)
 * **RevletMail (`Revlet Mail`):** [`https://mail.revlet.me/login`](https://mail.revlet.me/login)
 * **Repositories:** [`codexshivam/revlet`](https://github.com/codexshivam/revlet) · [`codexshivam/revletmail`](https://github.com/codexshivam/revletmail) · [`codexshivam/revlet-website`](https://github.com/codexshivam/revlet-website)

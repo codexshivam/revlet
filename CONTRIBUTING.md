@@ -51,7 +51,7 @@ All contributors and maintainers are expected to uphold our [Code of Conduct](CO
 ## Development Workflow
 
 ### Prerequisites
-* **Node.js**: `v20.x` or later (LTS recommended)
+* **Node.js** `24.x` (see `package.json`)
 * **npm**: `v10.x` or later
 * Git
 

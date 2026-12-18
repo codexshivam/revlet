@@ -196,7 +196,7 @@ function OrganizationBilling({
   const status = days <= 0 ? 'Expired' : days <= 7 ? 'Expiring in '+days+(days===1?' day':' days') : 'Active';
   const monthlyPct = Math.min(100, Math.round((monthlySent / Math.max(1, monthlyLimit)) * 100));
   const dailyPct = Math.min(100, Math.round((dailySent / Math.max(1, dailyLimit)) * 100));
-  const isIndiaOrNepalLocale = useMemo(() => {
+  const isIndiaLocale = useMemo(() => {
     if (typeof window === 'undefined') return false;
     try {
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
@@ -204,9 +204,7 @@ function OrganizationBilling({
       return (
         tz === 'Asia/Kolkata' ||
         tz === 'Asia/Calcutta' ||
-        tz === 'Asia/Kathmandu' ||
-        lang.endsWith('-in') ||
-        lang.endsWith('-np')
+        lang.endsWith('-in')
       );
     } catch {
       return false;
@@ -230,7 +228,7 @@ function OrganizationBilling({
     const liveFormatted = pkg?.webBillingProduct?.currentPrice?.formattedPrice;
     if (liveFormatted) return liveFormatted;
     const spec = REVLET_MAIL_PLANS[tier];
-    if (isIndiaOrNepalLocale) {
+    if (isIndiaLocale) {
       return interval === 'annual'
         ? `₹${spec.annualPriceInr.toLocaleString('en-IN')}`
         : `₹${spec.monthlyPriceInr.toLocaleString('en-IN')}`;
@@ -258,7 +256,7 @@ function OrganizationBilling({
       }
     }
     const spec = REVLET_MAIL_PLANS[tier];
-    if (isIndiaOrNepalLocale) {
+    if (isIndiaLocale) {
       const monthlyEquivInr = Math.round(spec.annualPriceInr / 12).toLocaleString('en-IN');
       return `₹${monthlyEquivInr}/mo equivalent · 2 months free`;
     }

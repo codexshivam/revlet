@@ -520,81 +520,30 @@ export default function AccountHomePage() {
         <PendingInvitationsBanner />
         <SetupChecklist />
 
-        {/* Workspace KPI Summary Strip */}
-        {!isLoadingOrgs && orgs.length > 0 && (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 items-stretch">
-            {[
-              {
-                label: "Organizations",
-                value: String(orgs.length),
-                meta: `${orgs.filter((o) => o.ownerId === user?.uid).length} owned`,
-              },
-              {
-                label: "Email Services",
-                value: String(orgs.filter((o) => o.mailServiceActive).length),
-                meta: `of ${orgs.length} active`,
-              },
-              {
-                label: "Monthly Sends",
-                value: orgs.reduce((sum, o) => sum + Number(o.mailMonthlySent || 0), 0).toLocaleString(),
-                meta: `${orgs.reduce((sum, o) => sum + Number(o.mailMonthlyLimit || 0), 0).toLocaleString()} limit`,
-              },
-              {
-                label: "Daily Pace",
-                value: orgs.reduce((sum, o) => sum + Number(o.mailDailySent || 0), 0).toLocaleString(),
-                meta: `${orgs.reduce((sum, o) => sum + Number(o.mailDailyLimit || 0), 0).toLocaleString()} / 24h`,
-              },
-            ].map((kpi) => (
-              <div
-                key={kpi.label}
-                className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-card p-4"
-              >
-                <span className="text-xs font-medium text-muted-foreground">{kpi.label}</span>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="font-mono text-xl font-semibold tabular-nums tracking-tight text-foreground">
-                    {kpi.value}
-                  </span>
-                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                    {kpi.meta}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
         {/* Organizations container */}
-        <section className="overflow-hidden rounded-xl border border-border bg-card">
-          <div className="flex flex-col gap-3 border-b border-border p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-semibold tracking-tight text-foreground">Organizations</h2>
-                <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
-                  {orgs.length}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Workspaces and custom domains linked to your Revlet account.
-              </p>
-            </div>
-          </div>
-
-          <div>
+        <Card className="bg-card border border-border/80 shadow-none overflow-hidden rounded-xl">
+          <CardContent className="p-0">
             {isLoadingOrgs ? (
               <TableSkeleton />
             ) : orgs.length === 0 ? (
-              <div className="flex flex-col items-center justify-center px-5 py-16 text-center sm:px-6">
-                <div className="mb-3 flex size-11 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
-                  <Building2 className="size-5" strokeWidth={1.5} />
+              <div className="py-20 text-center space-y-3 px-4 max-w-sm mx-auto">
+                <div className="w-12 h-12 rounded-xl bg-background border border-border/80 flex items-center justify-center mx-auto text-muted-foreground">
+                  <Building2 className="w-5 h-5" strokeWidth={1.5} />
                 </div>
-                <h3 className="text-sm font-headline font-semibold text-foreground">
-                  No Organizations Registered
-                </h3>
-                <p className="mt-1 max-w-md text-xs text-muted-foreground leading-relaxed">
-                  Register your organization to manage domain routing, email accounts, and workspaces.
-                </p>
-                <div className="pt-4">
-                  <Button size="sm" onClick={handleOpenCreate} className="h-9">
+                <div className="space-y-1">
+                  <h3 className="text-sm font-headline font-semibold text-foreground">
+                    No Organizations Registered
+                  </h3>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Register your organization to manage domain routing, email accounts, and workspaces.
+                  </p>
+                </div>
+                <div className="pt-1">
+                  <Button
+                    size="sm"
+                    onClick={handleOpenCreate}
+                    className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
+                  >
                     <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
                     Register Organization
                   </Button>
@@ -603,13 +552,19 @@ export default function AccountHomePage() {
             ) : (
               <>
                 {/* Desktop table */}
-                <div className="hidden md:block overflow-x-auto">
+                <div className="hidden md:block">
                   <Table>
                     <TableHeader>
-                      <TableRow className="hover:bg-transparent">
-                        <TableHead className="pl-6">Organization</TableHead>
-                        <TableHead>Managed Domain</TableHead>
-                        <TableHead className="text-right pr-6">Actions</TableHead>
+                      <TableRow className="bg-background/50 hover:bg-background/50 border-b border-border/80">
+                        <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
+                          Organization
+                        </TableHead>
+                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
+                          Managed Domain
+                        </TableHead>
+                        <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
+                          Actions
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -748,8 +703,8 @@ export default function AccountHomePage() {
                 </div>
               </>
             )}
-          </div>
-        </section>
+          </CardContent>
+        </Card>
 
         {/* Dialogs */}
         <div className="dialogs-portal">

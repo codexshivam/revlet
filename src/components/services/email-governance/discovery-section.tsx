@@ -27,8 +27,8 @@ export function DiscoverySection({ visible, user, orgId, legalHolds, downloadFil
   if (!visible) return null
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      <Card className="lg:col-span-5 border-border shadow-none">
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <Card className="lg:col-span-1 border-border/80 shadow-none">
         <CardHeader>
           <CardTitle className="font-medium text-foreground">
             Place Litigation / Legal Hold
@@ -88,28 +88,28 @@ export function DiscoverySection({ visible, user, orgId, legalHolds, downloadFil
         </CardContent>
       </Card>
 
-      <Card className="lg:col-span-7 border-border shadow-none">
-        <CardHeader className="border-b border-border pb-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <CardTitle className="font-semibold text-foreground">
-                Active Legal Holds &amp; Governance Metadata Export
+      <Card className="lg:col-span-2 border-border/80 shadow-none">
+        <CardHeader>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <CardTitle className="font-medium text-foreground">
+                Active Legal Holds & Governance Metadata Export
               </CardTitle>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground mt-0.5">
                 Exports hold records, audit events (up to 500), and quarantined evidence (up to 200). Live mailbox contents are not included.
               </p>
             </div>
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2">
               <Input
                 value={eDiscoveryQuery}
                 onChange={(e) => setEDiscoveryQuery(e.target.value)}
                 placeholder="Filter eDiscovery query..."
-                className="h-9 w-full sm:w-48 text-xs"
+                className="h-control-sm w-48"
               />
               <Button
                 size="sm"
                 variant="outline"
-                className="h-9 shrink-0"
+                className="h-control-sm shrink-0"
                 onClick={() =>
                   runWithStepUp("Export eDiscovery evidence bundle", async (tok) => {
                     const idToken = await user!.getIdToken()

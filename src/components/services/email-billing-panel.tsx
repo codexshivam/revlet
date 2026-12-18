@@ -326,26 +326,15 @@ function OrganizationBilling({
   return (
     <div className="space-y-6">
       {/* 1. Active Plan & Live Quota Summary */}
-      <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <div className="flex flex-col gap-4 border-b border-border p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+      <div className="rounded-xl border border-border/80 bg-card p-5 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="font-headline text-base font-semibold tracking-tight text-foreground">
+              <h2 className="font-headline text-base font-semibold text-foreground">
                 {activePlan?.name ??
                   (verified?.legacy ? 'Legacy access' : verified ? 'No active plan' : 'Plan unverified')}
               </h2>
-              {activePlan && (
-                <span
-                  className={cn(
-                    'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
-                    days <= 7
-                      ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300'
-                      : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300',
-                  )}
-                >
-                  {status}
-                </span>
-              )}
+              {activePlan && <span className={cn('inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold',days<=7?'border-amber-300 bg-amber-50 text-amber-900':'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300')}>{status}</span>}
             </div>
             <p className="text-xs text-muted-foreground">
               Email plan and sending usage for{' '}
@@ -363,9 +352,9 @@ function OrganizationBilling({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             {canManage && verified?.status !== 'admin_override' && snapshot?.managementUrl && (
-              <Button variant="outline" size="sm" asChild className="h-9">
+              <Button variant="outline" size="sm" asChild className="h-control-sm">
                 <a href={snapshot.managementUrl} target="_blank" rel="noopener noreferrer">
                   <CreditCard className="mr-1.5 h-3.5 w-3.5" />
                   Manage subscription
@@ -377,132 +366,101 @@ function OrganizationBilling({
         </div>
 
         {/* Quota Usage Bars */}
-        <div className="p-5 sm:p-6 space-y-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div className="rounded-lg border border-border bg-muted/40 p-4 sm:p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-foreground">Monthly Email Sends</span>
-                <span className="font-mono font-semibold tabular-nums text-foreground">
-                  {monthlySent.toLocaleString()} / {monthlyLimit.toLocaleString()}
-                </span>
-              </div>
-              <div
-                role="progressbar"
-                aria-valuenow={monthlyPct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="Monthly email sends"
-                className="h-2 w-full overflow-hidden rounded-full bg-muted"
-              >
-                <div
-                  className={cn(
-                    'h-full rounded-full transition-all duration-300',
-                    monthlySent > monthlyLimit ? 'bg-amber-600' : 'bg-primary',
-                  )}
-                  style={{ width: `${monthlyPct}%` }}
-                />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span className="font-mono tabular-nums">{monthlyPct}% used</span>
-                <span className="tabular-nums">
-                  Resets {nextMonth.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}, 12:00 AM UTC
-                </span>
-              </div>
-              {(verified?.pending || (verified?.blocked && !activePlan)) && (
-                <p role="status" className="text-xs text-amber-800 dark:text-amber-300">
-                  Payment verification pending. Do not pay again. Refresh the page or contact support if this continues.
-                </p>
-              )}
-              {verified?.status === 'billing_issue' && (
-                <p role="alert" className="text-xs text-red-700 dark:text-red-400">
-                  Renewal payment needs attention. Update your payment method in subscription management.
-                </p>
-              )}
-              {verified?.status === 'canceling' && (
-                <p role="status" className="text-xs text-muted-foreground">
-                  Renewal is canceled. Access continues until the date shown above.
-                </p>
-              )}
-              {activePlan && verified?.status !== 'admin_override' && (
-                <p className="text-[11px] text-muted-foreground">
-                  Use subscription management or contact support to change your plan or billing interval.
-                </p>
-              )}
+        <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
+          <div className="rounded-lg border border-border bg-background/70 p-3.5 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-foreground">Monthly Email Sends</span>
+              <span className="font-mono font-semibold tabular-nums text-foreground">
+                {monthlySent.toLocaleString()} / {monthlyLimit.toLocaleString()}
+              </span>
             </div>
-
-            <div className="rounded-lg border border-border bg-muted/40 p-4 sm:p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-foreground">Daily Sending Pace</span>
-                <span className="font-mono font-semibold tabular-nums text-foreground">
-                  {dailySent.toLocaleString()} / {dailyLimit.toLocaleString()}
-                </span>
-              </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
               <div
-                role="progressbar"
-                aria-valuenow={dailyPct}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label="Daily sending pace"
-                className="h-2 w-full overflow-hidden rounded-full bg-muted"
-              >
-                <div
-                  className="h-full rounded-full bg-primary transition-all duration-300"
-                  style={{ width: `${dailyPct}%` }}
-                />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                <span className="font-mono tabular-nums">{dailyPct}% of 24h window</span>
-                <span className="tabular-nums">
-                  {minutes ? `Resets in ${Math.floor(minutes / 60)}h ${minutes % 60}m` : 'No sends pending reset'}
-                </span>
-              </div>
+                className={cn(
+                  'h-full rounded-full transition-all duration-300',
+                  monthlySent > monthlyLimit ? 'bg-amber-600' : 'bg-primary',
+                )}
+                style={{ width: `${monthlyPct}%` }}
+              />
             </div>
+            <p className="text-[11px] text-muted-foreground">Resets at {nextMonth.toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'})}, 12:00 AM UTC</p>
+            {(verified?.pending || (verified?.blocked && !activePlan)) && (
+              <p role="status">
+                Payment verification pending. Do not pay again. Refresh the page or contact support if this continues.
+              </p>
+            )}
+            {verified?.status === 'billing_issue' && (
+              <p role="alert">
+                Renewal payment needs attention. Update your payment method in subscription management.
+              </p>
+            )}
+            {verified?.status === 'canceling' && (
+              <p role="status">Renewal is canceled. Access continues until the date shown above.</p>
+            )}
+            {activePlan && verified?.status !== 'admin_override' && (
+              <p>Use subscription management or contact support to change your plan or billing interval.</p>
+            )}
           </div>
 
-          {!assigned && !loading && !getRevenueCatPublicApiKey() && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-950 dark:text-amber-300">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
-              <div>
-                Online checkout is currently being finalized. Please check back shortly or contact support to
-                upgrade your plan.
-              </div>
+          <div className="rounded-lg border border-border bg-background/70 p-3.5 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-foreground">Daily Sending Pace</span>
+              <span className="font-mono font-semibold tabular-nums text-foreground">
+                {dailySent.toLocaleString()} / {dailyLimit.toLocaleString()}
+              </span>
             </div>
-          )}
-
-          {!assigned && loadError && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-900 dark:text-red-300">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
-              <span>{loadError}</span>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-primary transition-all duration-300"
+                style={{ width: `${dailyPct}%` }}
+              />
             </div>
-          )}
+            <p className="text-[11px] text-muted-foreground">
+               {minutes ? 'Resets in '+Math.floor(minutes/60)+' hours '+minutes%60+' minutes' : 'No sends pending reset'}
+            </p>
+          </div>
         </div>
-      </section>
+
+        {!assigned && !loading && !getRevenueCatPublicApiKey() && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-950 dark:text-amber-300">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+            <div>
+              Online checkout is currently being finalized. Please check back shortly or contact support to
+              upgrade your plan.
+            </div>
+          </div>
+        )}
+
+        {!assigned && loadError && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-900 dark:text-red-300">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+            <span>{loadError}</span>
+          </div>
+        )}
+      </div>
 
       {/* 2. Pricing Tiers & Billing Interval Toggle */}
       <div className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div className="space-y-0.5">
-            <h3 className="font-headline text-base font-semibold tracking-tight text-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-headline text-sm font-bold tracking-tight text-foreground">
               Pricing Plans
             </h3>
-            <p className="text-xs text-muted-foreground">
-              Scale sending capacity and enterprise compliance controls as your organization grows.
-            </p>
           </div>
 
           <div
             role="group"
             aria-label="Billing interval"
-            className="inline-flex w-fit items-center gap-1 rounded-lg border border-border bg-muted/50 p-1 text-xs"
+            className="inline-flex items-center rounded-lg border border-border bg-muted p-0.5 text-xs"
           >
             <button
               type="button"
               onClick={() => setInterval('monthly')}
               className={cn(
-                'rounded-md px-3 py-1.5 font-medium transition-colors',
+                'rounded-md px-3 py-1.5 font-semibold transition-all',
                 interval === 'monthly'
-                  ? 'border border-border bg-card text-foreground'
-                  : 'border border-transparent text-muted-foreground hover:text-foreground',
+                  ? 'bg-card text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground',
               )}
             >
               Monthly
@@ -511,10 +469,10 @@ function OrganizationBilling({
               type="button"
               onClick={() => setInterval('annual')}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-medium transition-colors',
+                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 font-semibold transition-all',
                 interval === 'annual'
-                  ? 'border border-border bg-card text-foreground'
-                  : 'border border-transparent text-muted-foreground hover:text-foreground',
+                  ? 'bg-card text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground',
               )}
             >
               <span>Annual</span>
@@ -525,7 +483,7 @@ function OrganizationBilling({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {(['standard', 'pro'] as const).map((tierKey) => {
             const plan = REVLET_MAIL_PLANS[tierKey];
             const isCurrent = verified?.status === 'admin_override'
@@ -539,65 +497,63 @@ function OrganizationBilling({
               <div
                 key={tierKey}
                 className={cn(
-                  'flex flex-col justify-between rounded-xl bg-card p-5 sm:p-6',
-                  isPro ? 'border-2 border-foreground/80' : 'border border-border',
+                  'flex flex-col rounded-xl border bg-card p-5 transition-shadow',
+                  isPro ? 'border-zinc-950 shadow-sm ring-1 ring-ring/10' : 'border-border/90',
                 )}
               >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h4 className="font-headline text-base font-semibold text-foreground">{plan.name}</h4>
-                      <p className="mt-1 text-xs text-muted-foreground leading-relaxed">{plan.tagline}</p>
-                    </div>
-                    {isCurrent ? (
-                      <span className="shrink-0 rounded-full border border-border bg-muted px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-foreground">
-                        Current
-                      </span>
-                    ) : plan.badge ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary-foreground">
-                        <Sparkles className="h-2.5 w-2.5" />
-                        {plan.badge}
-                      </span>
-                    ) : null}
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h4 className="font-headline text-base font-bold text-foreground">{plan.name}</h4>
+                    <p className="mt-1 text-xs text-muted-foreground leading-relaxed">{plan.tagline}</p>
                   </div>
-
-                  <div className="mt-5 pb-5 border-b border-border">
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="font-headline text-3xl font-semibold tracking-tight tabular-nums text-foreground">
-                        {formatDisplayPrice(tierKey)}
-                      </span>
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {interval === 'annual' ? '/ year' : '/ month'}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-[11px] font-medium text-muted-foreground">
-                      {interval === 'annual'
-                        ? isIndiaOrNepalLocale
-                          ? `₹${monthlyEquivInr}/mo equivalent · 2 months free ($${plan.annualPriceUsd.toFixed(2)} USD)`
-                          : `$${plan.annualMonthlyEquivalentUsd.toFixed(2)}/mo equivalent · 2 months free (₹${plan.annualPriceInr.toLocaleString('en-IN')} INR IN/NP)`
-                        : isIndiaOrNepalLocale
-                          ? `Billed monthly · India & Nepal INR ($${plan.monthlyPriceUsd.toFixed(2)} USD)`
-                          : `Billed monthly · ₹${plan.monthlyPriceInr.toLocaleString('en-IN')} INR in India & Nepal`}
-                    </p>
-                  </div>
-
-                  <ul className="mt-5 space-y-2.5 text-xs text-foreground">
-                    {plan.features.map((feat) => (
-                      <li key={feat} className="flex items-start gap-2.5">
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground stroke-[2.25]" />
-                        <span>{feat}</span>
-                      </li>
-                    ))}
-                    {plan.excludedFeatures?.map((ex) => (
-                      <li key={ex} className="flex items-start gap-2.5 text-muted-foreground">
-                        <Minus className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                        <span>{ex}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  {isCurrent ? (
+                    <span className="shrink-0 rounded-md border border-border bg-muted px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-foreground">
+                      Current
+                    </span>
+                  ) : plan.badge ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary-foreground">
+                      <Sparkles className="h-2.5 w-2.5" />
+                      {plan.badge}
+                    </span>
+                  ) : null}
                 </div>
 
-                <div className="mt-6 pt-2">
+                <div className="mt-4 pb-4 border-b border-border">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="font-headline text-3xl font-bold tracking-tight text-foreground">
+                      {formatDisplayPrice(tierKey)}
+                    </span>
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {interval === 'annual' ? '/ year' : '/ month'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] font-medium text-muted-foreground">
+                    {interval === 'annual'
+                      ? isIndiaOrNepalLocale
+                        ? `₹${monthlyEquivInr}/mo equivalent · 2 months free ($${plan.annualPriceUsd.toFixed(2)} USD)`
+                        : `$${plan.annualMonthlyEquivalentUsd.toFixed(2)}/mo equivalent · 2 months free (₹${plan.annualPriceInr.toLocaleString('en-IN')} INR IN/NP)`
+                      : isIndiaOrNepalLocale
+                        ? `Billed monthly · India & Nepal INR ($${plan.monthlyPriceUsd.toFixed(2)} USD)`
+                        : `Billed monthly · ₹${plan.monthlyPriceInr.toLocaleString('en-IN')} INR in India & Nepal`}
+                  </p>
+                </div>
+
+                <ul className="mt-4 flex-1 space-y-2.5 text-xs text-foreground">
+                  {plan.features.map((feat) => (
+                    <li key={feat} className="flex items-start gap-2">
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground stroke-[2.5]" />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                  {plan.excludedFeatures?.map((ex) => (
+                    <li key={ex} className="flex items-start gap-2 text-muted-foreground">
+                      <Minus className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{ex}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="mt-5 pt-2">
                   <Button
                     type="button"
                     variant={isPro ? 'default' : 'outline'}
@@ -637,44 +593,23 @@ function OrganizationBilling({
         </div>
       </div>
 
-      {/* 3. FAQs Accordion Card */}
-      <section className="overflow-hidden rounded-xl border border-border bg-card">
-        <div className="border-b border-border p-5 sm:p-6">
-          <h3 className="text-base font-semibold tracking-tight text-foreground">FAQs</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Common questions about sending limits, resets, and subscription management.
-          </p>
-        </div>
-        <div className="divide-y divide-border">
-          {[
-            ['How are sends counted?', 'Each recipient counts as one send. Incoming email does not count toward your limits.'],
-            ['When do my limits reset?', 'Each send leaves the daily total after 24 hours. The countdown shows the next release. Monthly usage resets at midnight UTC on the first of each month.'],
-            ['What happens when I reach a limit?', 'Sending pauses until both limits have room. You can still receive email. There are no overage charges.'],
-            ['How do I change or cancel my plan?', assigned ? 'Your administrator manages this plan. Contact them to change or remove it.' : 'Open Manage subscription to review your renewal options. Contact support if you need help changing plans.'],
-            ['What if checkout closes before confirmation?', 'Refresh this page to check your payment. If verification is pending, contact support before paying again.'],
-          ].map(([question, answer]) => (
-            <details key={question} className="group">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-sm font-medium text-foreground transition-colors hover:bg-muted/30 sm:px-6 [&::-webkit-details-marker]:hidden">
-                <span>{question}</span>
-                <Plus className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-45" />
-              </summary>
-              <p className="px-5 pb-4 text-xs leading-6 text-muted-foreground sm:px-6">{answer}</p>
-            </details>
-          ))}
-        </div>
+      <section className="divide-y rounded-xl border border-border/80 bg-card px-5">
+        <h3 className="py-4 text-sm font-bold">FAQs</h3>
+        {[
+          ['How are sends counted?', 'Each recipient counts as one send. Incoming email does not count toward your limits.'],
+          ['When do my limits reset?', 'Each send leaves the daily total after 24 hours. The countdown shows the next release. Monthly usage resets at midnight UTC on the first of each month.'],
+          ['What happens when I reach a limit?', 'Sending pauses until both limits have room. You can still receive email. There are no overage charges.'],
+          ['How do I change or cancel my plan?', assigned ? 'Your administrator manages this plan. Contact them to change or remove it.' : 'Open Manage subscription to review your renewal options. Contact support if you need help changing plans.'],
+          ['What if checkout closes before confirmation?', 'Refresh this page to check your payment. If verification is pending, contact support before paying again.'],
+        ].map(([question,answer])=><details key={question} className="group">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3.5 text-sm font-medium [&::-webkit-details-marker]:hidden">{question}<Plus className="size-4 shrink-0 text-muted-foreground group-open:rotate-45"/></summary>
+          <p className="pb-4 text-sm leading-6 text-muted-foreground">{answer}</p>
+        </details>)}
       </section>
-
-      {/* 4. Minimal Billing Footer */}
-      <footer className="flex flex-col items-center justify-between gap-2 pt-1 text-xs text-muted-foreground sm:flex-row">
+      <footer className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
         <span>Cancel your subscription anytime.</span>
-        <div className="flex items-center gap-4">
-          <a className="underline underline-offset-4 hover:text-foreground transition-colors" href="https://revlet.me/refund-policy/">
-            Refund Policy
-          </a>
-          <a className="underline underline-offset-4 hover:text-foreground transition-colors" href="https://revlet.me/terms/">
-            Terms of Service
-          </a>
-        </div>
+        <a className="underline underline-offset-4" href="https://revlet.me/refund-policy/">Refund Policy</a>
+        <a className="underline underline-offset-4" href="https://revlet.me/terms/">Terms of Service</a>
       </footer>
     </div>
   );

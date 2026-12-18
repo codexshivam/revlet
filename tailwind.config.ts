@@ -13,8 +13,8 @@ export default {
         sans: ['var(--font-inter)', 'Inter', 'sans-serif'],
         body: ['var(--font-inter)', 'Inter', 'sans-serif'],
         headline: ['var(--font-inter)', 'Inter', 'sans-serif'],
-        mono: ['var(--font-jetbrains-mono)', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
-        code: ['var(--font-jetbrains-mono)', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        mono: ['var(--font-inter)', 'Inter', 'sans-serif'],
+        code: ['var(--font-inter)', 'Inter', 'sans-serif'],
       },
       spacing: {
         'control-sm': '2rem',

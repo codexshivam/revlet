@@ -134,8 +134,8 @@ export function OrgSelector({
           aria-label="Select organization"
           disabled={loading}
           className={cn(
-            "justify-between h-9 font-medium border-border bg-card hover:bg-muted/60 hover:text-foreground transition-colors rounded-lg text-foreground text-xs px-2.5",
-            compact ? "w-full min-w-0 flex-1 sm:flex-none sm:w-auto sm:min-w-[180px] sm:max-w-[260px]" : "w-full max-w-[450px]"
+            "justify-between h-control font-medium border-border bg-card hover:bg-background hover:border-input hover:text-foreground transition-all shadow-sm rounded-lg text-foreground",
+            compact ? "w-full min-w-0 flex-1 md:flex-none md:w-auto md:min-w-[180px] md:max-w-[280px]" : "w-full max-w-[450px]"
           )}
         >
           <div className="flex items-center gap-2 truncate">

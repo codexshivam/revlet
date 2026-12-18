@@ -15,14 +15,14 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
         Skip to main content
       </a>
       {/* Top Header */}
-      <header className="w-full bg-card border-b border-border px-4 sm:px-6 lg:px-8 pt-[env(safe-area-inset-top)] h-workspace-header flex items-center justify-between shrink-0">
+      <header className="w-full bg-card border-b border-border px-4 sm:px-8 lg:px-12 pt-[env(safe-area-inset-top)] min-h-14 flex items-center justify-between shrink-0">
         <a
           href="https://revlet.me/"
           aria-label="Revlet Admin Center"
-          className="inline-flex items-center gap-2.5 hover:opacity-85 transition-opacity"
+          className="flex items-center gap-2 hover:opacity-85 transition-opacity"
         >
           <img src="/brand/revlet-mark.svg" alt="Revlet Admin Center" className="w-6 h-6 shrink-0 dark:invert" />
-          <span className="font-semibold text-[15px] tracking-tight text-foreground font-headline">
+          <span className="font-semibold text-base tracking-tight text-foreground">
             Admin Center
           </span>
         </a>

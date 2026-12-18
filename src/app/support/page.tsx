@@ -243,10 +243,11 @@ export default function SupportPage() {
       <div className="min-w-0 w-full space-y-6">
         <PageHeader
           title="Support"
+          description="Submit engineering inquiries, track open requests, or reach our team directly."
           actions={
-            <Button asChild variant="outline">
+            <Button asChild variant="outline" size="sm" className="h-9">
               <a href="mailto:hello@revlet.me">
-                <Mail aria-hidden="true" />
+                <Mail className="size-3.5" aria-hidden="true" />
                 hello@revlet.me
               </a>
             </Button>
@@ -254,19 +255,19 @@ export default function SupportPage() {
         />
 
         {/* Ticket Submission Card */}
-        <Card className="bg-card border-border shadow-none rounded-xl">
-          <CardHeader className="border-b border-border px-6 py-5">
-            <CardTitle className="font-semibold text-foreground flex items-center gap-2">
+        <section className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="border-b border-border p-5 sm:p-6 space-y-1">
+            <h2 className="text-base font-semibold tracking-tight text-foreground flex items-center gap-2">
               {isProTier && <ShieldCheck className="w-4 h-4 text-emerald-500" />}
               Open a support ticket
-            </CardTitle>
-            <CardDescription className="text-muted-foreground">
+            </h2>
+            <p className="text-xs text-muted-foreground">
               {isProTier
                 ? "Priority queue enabled. Our engineering team responds within 4 business hours."
                 : "Describe your issue in detail. Our team typically responds within 24–48 business hours."}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="p-6 space-y-6">
+            </p>
+          </div>
+          <div className="p-5 sm:p-6 space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-2">
                 <Label htmlFor="subject" className="text-xs font-medium text-foreground">
@@ -333,68 +334,67 @@ export default function SupportPage() {
               />
             </div>
 
-            <div className="flex justify-end pt-4 border-t border-border">
-              <Button
-                onClick={handleSubmitTicket}
-                loading={isSubmitting}
-                className="h-control px-5 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-lg shadow-none flex items-center justify-center gap-2"
-              >
-                {isSubmitting ? "Submitting..." : "Submit Ticket"}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+          <div className="flex flex-col gap-3 border-t border-border bg-muted/40 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+            <span className="text-xs text-muted-foreground">
+              Tickets are linked to your active workspace and account email.
+            </span>
+            <Button
+              size="sm"
+              onClick={handleSubmitTicket}
+              loading={isSubmitting}
+              className="h-9 px-4 w-full sm:w-auto"
+            >
+              {isSubmitting ? "Submitting..." : "Submit Ticket"}
+            </Button>
+          </div>
+        </section>
 
         {/* Tickets History Card */}
-        <Card className="bg-card border-border shadow-none rounded-xl">
-          <CardHeader className="border-b border-border px-6 py-4 flex flex-row items-center justify-between gap-4">
-            <div className="space-y-0.5">
-              <CardTitle className="font-semibold text-foreground">
-                Support Tickets
-              </CardTitle>
-              <CardDescription className="text-muted-foreground">
+        <section className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="border-b border-border p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold tracking-tight text-foreground">
+                  Support Tickets
+                </h2>
+                <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+                  {tickets.length}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
                 History and status of your submitted inquiries.
-              </CardDescription>
+              </p>
             </div>
-            <Badge
-              variant="outline"
-              className="text-xs font-normal tabular-nums text-muted-foreground bg-background border-border px-2 py-0.5 rounded"
-            >
-              {tickets.length} {tickets.length === 1 ? "ticket" : "tickets"}
-            </Badge>
-          </CardHeader>
-          <CardContent className="p-0 min-h-[180px]">
+          </div>
+          <div className="min-h-[180px]">
             {isLoadingTickets ? (
               <div className="flex flex-col items-center justify-center py-16 gap-3">
                 <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
                 <p className="text-xs text-muted-foreground">Loading support history...</p>
               </div>
             ) : tickets.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 text-center px-4">
-                <p className="text-sm font-medium text-foreground">No Support Tickets Found</p>
+              <div className="flex flex-col items-center justify-center px-5 py-14 text-center sm:px-6">
+                <div className="mb-3 flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
+                  <Mail className="size-4" aria-hidden="true" />
+                </div>
+                <p className="text-sm font-semibold text-foreground">No support tickets yet</p>
+                <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                  Submitted support requests and replies from our team will appear here.
+                </p>
               </div>
             ) : (
               <>
                 {/* Desktop Table View */}
-                <div className="hidden md:block">
+                <div className="hidden md:block overflow-x-auto">
                   <Table>
                     <TableHeader>
-                      <TableRow className="border-b border-border bg-background/50 hover:bg-background/50">
-                        <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground w-[160px]">
-                          Ticket ID
-                        </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
-                          Subject
-                        </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-muted-foreground w-[180px]">
-                          Category
-                        </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-muted-foreground w-[130px]">
-                          Date Opened
-                        </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-muted-foreground w-[140px]">
-                          Status
-                        </TableHead>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead className="pl-6 w-[160px]">Ticket ID</TableHead>
+                        <TableHead>Subject</TableHead>
+                        <TableHead className="w-[180px]">Category</TableHead>
+                        <TableHead className="w-[130px]">Date Opened</TableHead>
+                        <TableHead className="w-[140px]">Status</TableHead>
                         <TableHead className="w-[40px] pr-6" />
                       </TableRow>
                     </TableHeader>
@@ -614,8 +614,8 @@ export default function SupportPage() {
                 </div>
               </>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
       </div>
     </DashboardShell>
   )

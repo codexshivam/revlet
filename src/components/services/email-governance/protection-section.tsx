@@ -32,7 +32,7 @@ export function MailProtectionSection({ visible, user, orgId, canSecurityAdmin, 
   if (!visible) return null
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
       {canSecurityAdmin && planTier !== "pro" && (
       <Card className="border-border/80 shadow-none">
         <CardHeader>

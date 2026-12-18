@@ -311,7 +311,7 @@ export function StepUpMfaDialog({
                 <div className="text-xs text-muted-foreground space-y-2 p-3 rounded-md bg-muted/50 border">
                   <p>Authenticator App is not enrolled yet on your account.</p>
                   <Link
-                    href="/management/settings"
+                    href="/management/settings?section=security"
                     onClick={() => onOpenChange(false)}
                     className="text-foreground font-medium underline inline-block hover:text-foreground"
                   >
@@ -349,7 +349,7 @@ export function StepUpMfaDialog({
                 <div className="text-xs text-muted-foreground space-y-2 p-3 rounded-md bg-muted/50 border">
                   <p>No Passkeys registered on your account.</p>
                   <Link
-                    href="/management/settings"
+                    href="/management/settings?section=security"
                     onClick={() => onOpenChange(false)}
                     className="text-foreground font-medium underline inline-block hover:text-foreground"
                   >
@@ -369,7 +369,7 @@ export function StepUpMfaDialog({
                 <div className="text-xs text-muted-foreground space-y-2 p-3 rounded-md bg-muted/50 border">
                   <p>No verified secondary email configured.</p>
                   <Link
-                    href="/management/settings"
+                    href="/management/settings?section=security"
                     onClick={() => onOpenChange(false)}
                     className="text-foreground font-medium underline inline-block hover:text-foreground"
                   >

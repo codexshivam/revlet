@@ -86,6 +86,20 @@ export const SETTINGS_PANELS = [
   ["advanced", "Advanced Settings"],
 ] as const
 
+export type EmailSettingsPanel = (typeof SETTINGS_PANELS)[number][0]
+
+export function buildEmailSettingsRoute(panel?: EmailSettingsPanel): string {
+  const base = buildOrgRoute("email", "settings")
+  return panel && panel !== "domain" ? `${base}?panel=${panel}` : base
+}
+
+export type AccountSettingsSection = "profile" | "security" | "appearance" | "privacy"
+
+export function buildAccountSettingsRoute(section?: AccountSettingsSection): string {
+  const base = buildOrgRoute("settings")
+  return section && section !== "profile" ? `${base}?section=${section}` : base
+}
+
 export function resolveEmailSection(tab: string | null, panel?: string | null) {
   const legacyPanel = tab === "api-tools" ? "mcp" : tab === "routing" ? "advanced" : tab === "domains" ? "domain" : null
   return {

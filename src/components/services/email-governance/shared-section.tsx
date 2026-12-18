@@ -9,7 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { createSharedMailbox, updateSharedMailboxDelegates, deleteSharedMailbox, type SharedMailboxRecord, type SharedMailboxDelegate } from "@/app/actions/email-governance"
-import { Plus, Trash2, Search } from "lucide-react"
+import { Inbox, Plus, Trash2, Search } from "lucide-react"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { GovernanceSectionProps } from "./section-props"
 
 const sharedAccessLabels: Record<SharedMailboxDelegate["accessLevel"], string> = {
@@ -91,22 +92,24 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
 
   return (
     <>
-      <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
-        <div className="p-4 border-b border-border/80 bg-background/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <h2 className="text-base font-semibold text-foreground">
-              Shared inboxes
-              <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums">
+      <section className="overflow-hidden rounded-xl border border-border bg-card">
+        <div className="flex flex-col gap-4 border-b border-border p-5 lg:flex-row lg:items-center lg:justify-between sm:p-6">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-semibold tracking-tight text-foreground">
+                Shared inboxes
+              </h2>
+              <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
                 {sharedMailboxes.length}
               </span>
-            </h2>
-            <p className="text-sm text-muted-foreground">
+            </div>
+            <p className="text-xs text-muted-foreground">
               Give people access to one team inbox, such as support@ or billing@.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-56">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center shrink-0">
+            <div className="relative w-full sm:w-64">
               <Search
                 className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
                 strokeWidth={1.5}
@@ -115,12 +118,11 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
                 value={sharedSearchQuery}
                 onChange={(e) => setSharedSearchQuery(e.target.value)}
                 aria-label="Search shared inboxes"
-                placeholder="Search shared inboxes"
-                className="min-h-control-lg pl-9 border-border bg-card rounded-lg"
+                placeholder="Search shared inboxes..."
+                className="h-9 pl-9 border-border bg-card rounded-lg text-xs"
               />
             </div>
-            <Button onClick={openCreateInbox} className="min-h-control-lg w-full sm:w-auto"
-            >
+            <Button size="sm" onClick={openCreateInbox} className="h-9 w-full sm:w-auto">
               <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
               Add shared inbox
             </Button>
@@ -128,22 +130,21 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
         </div>
 
         {filteredSharedMailboxes.length === 0 ? (
-          <div className="py-16 px-4 text-center space-y-2">
-            <p className="text-sm font-medium text-foreground">
+          <div className="flex flex-col items-center justify-center px-5 py-16 text-center sm:px-6">
+            <div className="mb-3 flex size-11 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
+              <Inbox className="size-5" aria-hidden="true" />
+            </div>
+            <p className="text-sm font-semibold text-foreground">
               {sharedMailboxes.length === 0 ? "No shared inboxes yet" : "No matching shared inboxes"}
             </p>
-            <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+            <p className="mt-1 max-w-md text-xs text-muted-foreground">
               {sharedMailboxes.length === 0
-                ? "Create an inbox your team can read and reply from together."
+                ? "Create a shared inbox your team can read and reply from together."
                 : "Try a different name, address, or team member."}
             </p>
             {sharedMailboxes.length === 0 && (
-              <div className="pt-2">
-                <Button
-                  size="sm"
-                  onClick={openCreateInbox}
-                  className="bg-primary hover:bg-primary/95 !text-primary-foreground font-medium h-control px-4 rounded-lg"
-                >
+              <div className="pt-4">
+                <Button size="sm" onClick={openCreateInbox} className="h-9">
                   <Plus className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
                   Add shared inbox
                 </Button>
@@ -151,39 +152,120 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
             )}
           </div>
         ) : (
-          <ul className="divide-y divide-border">
-            {filteredSharedMailboxes.map((mailbox) => (
-              <li key={mailbox.id} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center sm:px-5">
-                <div className="min-w-0">
-                  <p className="break-words text-sm font-medium text-foreground">{mailbox.displayName}</p>
-                  <p className="break-all text-sm text-muted-foreground">{mailbox.email}</p>
-                </div>
-                <div className="min-w-0 text-sm text-muted-foreground">
-                  <p>{mailbox.delegates.length ? `${mailbox.delegates.length} ${mailbox.delegates.length === 1 ? "person has" : "people have"} access` : "No one has access yet"}</p>
-                  {mailbox.delegates.length === 1 && <p className="break-all text-xs">{mailbox.delegates[0].email} · {sharedAccessLabels[mailbox.delegates[0].accessLevel]}</p>}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    className="min-h-control-lg"
-                    onClick={() => {
-                      setEditingSharedMailbox(mailbox)
-                      setEditingDelegates([...mailbox.delegates])
-                      setNewDelegateEmail("")
-                      setNewDelegateAccess("FULL_ACCESS")
-                    }}
-                  >
-                    Manage access
-                  </Button>
-                  <Button variant="ghost" size="icon" className="size-11 text-destructive" aria-label={`Delete ${mailbox.email}`} onClick={() => setDeletingSharedMailbox(mailbox)}>
-                    <Trash2 className="size-4" aria-hidden="true" />
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
+          <>
+            {/* Desktop Table View */}
+            <div className="hidden md:block overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="pl-6">Inbox Name</TableHead>
+                    <TableHead>Email Address</TableHead>
+                    <TableHead>Members</TableHead>
+                    <TableHead className="text-right pr-6">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredSharedMailboxes.map((mailbox) => (
+                    <TableRow key={mailbox.id}>
+                      <TableCell className="pl-6">
+                        <span className="text-xs font-semibold text-foreground">{mailbox.displayName}</span>
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-foreground">{mailbox.email}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        <div className="flex flex-col">
+                          <span className="font-mono tabular-nums text-foreground">
+                            {mailbox.delegates.length}{" "}
+                            {mailbox.delegates.length === 1 ? "member" : "members"}
+                          </span>
+                          {mailbox.delegates.length === 1 && (
+                            <span className="text-[11px] text-muted-foreground truncate max-w-[260px]">
+                              {mailbox.delegates[0].email} · {sharedAccessLabels[mailbox.delegates[0].accessLevel]}
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right pr-6">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-8 px-3 text-xs"
+                            onClick={() => {
+                              setEditingSharedMailbox(mailbox)
+                              setEditingDelegates([...mailbox.delegates])
+                              setNewDelegateEmail("")
+                              setNewDelegateAccess("FULL_ACCESS")
+                            }}
+                          >
+                            Manage access
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="size-8 text-muted-foreground hover:text-destructive"
+                            aria-label={`Delete ${mailbox.email}`}
+                            onClick={() => setDeletingSharedMailbox(mailbox)}
+                          >
+                            <Trash2 className="size-4" aria-hidden="true" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+
+            {/* Mobile Card List */}
+            <ul className="divide-y divide-border md:hidden">
+              {filteredSharedMailboxes.map((mailbox) => (
+                <li key={mailbox.id} className="p-4 space-y-3">
+                  <div className="min-w-0">
+                    <p className="break-words text-sm font-semibold text-foreground">{mailbox.displayName}</p>
+                    <p className="break-all font-mono text-xs text-muted-foreground mt-0.5">{mailbox.email}</p>
+                  </div>
+                  <div className="min-w-0 text-xs text-muted-foreground">
+                    <p className="font-mono tabular-nums">
+                      {mailbox.delegates.length
+                        ? `${mailbox.delegates.length} ${mailbox.delegates.length === 1 ? "person has" : "people have"} access`
+                        : "No one has access yet"}
+                    </p>
+                    {mailbox.delegates.length === 1 && (
+                      <p className="break-all text-[11px] mt-0.5">
+                        {mailbox.delegates[0].email} · {sharedAccessLabels[mailbox.delegates[0].accessLevel]}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-9 flex-1 text-xs"
+                      onClick={() => {
+                        setEditingSharedMailbox(mailbox)
+                        setEditingDelegates([...mailbox.delegates])
+                        setNewDelegateEmail("")
+                        setNewDelegateAccess("FULL_ACCESS")
+                      }}
+                    >
+                      Manage access
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="icon-sm"
+                      className="size-9 text-destructive border-destructive/30 hover:bg-destructive/10"
+                      aria-label={`Delete ${mailbox.email}`}
+                      onClick={() => setDeletingSharedMailbox(mailbox)}
+                    >
+                      <Trash2 className="size-4" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
-      </div>
+      </section>
 
       <AlertDialog open={Boolean(deletingSharedMailbox)} onOpenChange={(open) => { if (!open) setDeletingSharedMailbox(null) }}>
         <AlertDialogContent className="max-w-md">
@@ -236,16 +318,16 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
               />
             </div>
             <div>
-              <Label htmlFor="shared-inbox-address" className="text-sm">Email address</Label>
-              <div className="mt-1 flex flex-col gap-1.5 sm:flex-row sm:items-center">
+              <Label htmlFor="shared-inbox-address" className="text-xs font-medium text-foreground">Email address</Label>
+              <div className="mt-1.5 flex items-center overflow-hidden rounded-lg border border-input bg-card focus-within:ring-2 focus-within:ring-ring">
                 <Input
                   id="shared-inbox-address"
                   value={smLocalPart}
                   onChange={(e) => setSmLocalPart(e.target.value)}
                   placeholder="support"
-                  className="min-h-control-lg"
+                  className="h-control border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
                 />
-                <span className="text-xs font-mono text-muted-foreground break-all">
+                <span className="shrink-0 border-l border-border bg-muted/60 px-3 py-2.5 font-mono text-xs text-muted-foreground">
                   @{domain || "example.com"}
                 </span>
               </div>

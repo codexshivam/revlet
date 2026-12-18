@@ -94,11 +94,11 @@
 
 @layer components {
   .workspace-content {
-    @apply flex min-w-0 w-full flex-1 flex-col px-4 py-6 sm:px-6 xl:px-8;
+    @apply flex min-w-0 w-full max-w-6xl mx-auto flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8;
   }
 
   .workspace-sections {
-    @apply flex min-w-0 flex-wrap items-center gap-2 border-b border-border pb-2;
+    @apply inline-flex max-w-full min-w-0 items-center gap-1 overflow-x-auto rounded-lg border border-border bg-muted/50 p-1;
   }
 }
 
@@ -113,7 +113,7 @@
     @apply font-headline;
   }
   code, kbd, samp, pre {
-    font-family: inherit;
+    @apply font-mono;
   }
 }
 

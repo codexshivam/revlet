@@ -18,15 +18,15 @@ export function TopHeader() {
   }, [pathname])
 
   return (
-    <header className="h-workspace-header border-b border-border bg-card flex items-center justify-between gap-2 px-4 sm:px-6 xl:px-8 shrink-0 relative z-30">
-      {/* 1. Mobile Menu + Brand & Organization Selector */}
-      <div className="flex items-center gap-2 min-w-0 flex-1">
+    <header className="h-workspace-header border-b border-border bg-card flex items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 shrink-0 sticky top-0 z-30">
+      {/* 1. Mobile Menu + Organization Selector */}
+      <div className="flex items-center gap-2.5 min-w-0 flex-1">
         <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
           <SheetTrigger asChild>
             <Button
-              variant="ghost"
-              size="icon"
-              className="lg:hidden size-control text-muted-foreground hover:bg-muted rounded-lg shrink-0"
+              variant="outline"
+              size="icon-sm"
+              className="lg:hidden size-9 text-muted-foreground hover:text-foreground border-border bg-card hover:bg-muted rounded-lg shrink-0"
               aria-label="Open navigation menu"
             >
               <Menu className="w-4 h-4" />
@@ -41,31 +41,31 @@ export function TopHeader() {
         <OrgSelector compact />
       </div>
 
-      {/* 2. Platform Actions (Desktop only) */}
-      <div className="hidden md:flex items-center gap-2 shrink-0">
+      {/* 2. Platform Utility Actions */}
+      <div className="flex items-center gap-2 shrink-0">
         <Button
           type="button"
           variant="outline"
           size="sm"
           onClick={() => window.dispatchEvent(new CustomEvent("revlet:open-command-palette"))}
           aria-label="Open quick navigation command palette"
-          className="group inline-flex h-control-sm px-4 text-xs font-normal gap-2 text-muted-foreground border-border bg-muted/70 hover:bg-muted hover:text-foreground rounded-lg transition-all duration-150"
+          className="group inline-flex h-9 px-2.5 sm:px-3 text-xs font-medium gap-2 text-muted-foreground border-border bg-muted/40 hover:bg-muted hover:text-foreground rounded-lg transition-colors"
         >
-          <Search className="size-4 text-muted-foreground group-hover:text-foreground transition-all duration-150" aria-hidden="true" />
-          <span>Quick jump</span>
-          <kbd className="rounded border border-border bg-card inline-grid min-h-6 place-items-center px-2 text-xs font-medium text-muted-foreground group-hover:border-ring group-hover:text-foreground transition-colors duration-150">
+          <Search className="size-3.5 text-muted-foreground group-hover:text-foreground transition-colors" aria-hidden="true" />
+          <span className="hidden sm:inline">Quick jump</span>
+          <kbd className="hidden sm:inline-grid rounded border border-border bg-card min-h-5 place-items-center px-1.5 font-mono text-[11px] font-medium text-muted-foreground group-hover:text-foreground transition-colors">
             ⌘K
           </kbd>
         </Button>
         <Button
           asChild
-          variant="ghost"
+          variant="outline"
           size="sm"
-          className="group h-control-sm px-4 text-xs font-medium gap-2 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-all duration-150"
+          className="group h-9 px-2.5 sm:px-3 text-xs font-medium gap-2 text-muted-foreground border-border bg-card hover:text-foreground hover:bg-muted rounded-lg transition-colors"
         >
           <Link href="/support" aria-label="Help & Support">
-            <LifeBuoy className="size-4 text-muted-foreground group-hover:text-foreground transition-all duration-200" aria-hidden="true" />
-            <span>Support</span>
+            <LifeBuoy className="size-3.5 text-muted-foreground group-hover:text-foreground transition-colors" aria-hidden="true" />
+            <span className="hidden sm:inline">Support</span>
           </Link>
         </Button>
       </div>

@@ -83,6 +83,7 @@ import { BillingAttribution } from "@/components/services/billing-attribution"
 import { PageHeader } from "@/components/layout/page-header"
 import { EmptyOrgState } from "@/components/services/empty-org-state"
 import { EmailDomainRecords } from "@/components/services/email-domain-records"
+import { DnsPostureStrip, MailEndpointsStrip } from "@/components/services/email-settings-strips"
 
 const EmailGovernancePanel = dynamic(
   () => import("@/components/services/email-governance-panel").then((m) => m.EmailGovernancePanel),
@@ -1845,19 +1846,24 @@ export default function EmailServiceAdminPage() {
               TAB 1: USERS DIRECTORY
           ===================================================================== */}
           <TabsContent value="users" className="mt-0">
-            <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
-              <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
+            <section className="overflow-hidden rounded-xl border border-border bg-card">
+              <div className="flex flex-col gap-4 border-b border-border p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
                 <div className="space-y-1">
-                  <h2 className="text-base font-semibold text-foreground">Users &amp; Alias</h2>
-                  <p className="text-sm text-muted-foreground">Give each person their own address and inbox.</p>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-semibold tracking-tight text-foreground">Users &amp; Alias</h2>
+                    <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+                      {activeUsers.length}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">Give each person their own address and inbox.</p>
                 </div>
                 {canCreateAccounts && (
-                  <Button className="min-h-control-lg w-full sm:w-auto" onClick={openCreateAccount}>
-                    <Plus className="mr-2 size-4" aria-hidden="true" /> Add Email Account
+                  <Button size="sm" className="h-9 w-full sm:w-auto shrink-0" onClick={openCreateAccount}>
+                    <Plus className="mr-1.5 size-4" aria-hidden="true" /> Add Email Account
                   </Button>
                 )}
               </div>
-              <div className="p-4 border-b border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-background/40">
+              <div className="flex flex-col gap-3 border-b border-border bg-muted/30 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <div className="flex items-center gap-2 flex-1 min-w-0">
                   <div className="relative flex-1 sm:max-w-xs">
                     <Search
@@ -1868,8 +1874,8 @@ export default function EmailServiceAdminPage() {
                       value={userSearchQuery}
                       onChange={(e) => setUserSearchQuery(e.target.value)}
                       aria-label="Search email accounts"
-                      placeholder="Search accounts"
-                      className="min-h-control-lg pl-9 border-border bg-card rounded-lg"
+                      placeholder="Search accounts..."
+                      className="h-9 pl-9 border-border bg-card rounded-lg text-xs"
                     />
                   </div>
 
@@ -1879,10 +1885,10 @@ export default function EmailServiceAdminPage() {
                         variant="outline"
                         size="sm"
                         className={cn(
-                          "min-h-11 px-3 text-sm font-medium rounded-lg shrink-0 gap-1.5",
+                          "h-9 px-3 text-xs font-medium rounded-lg shrink-0 gap-1.5",
                           selectedUserOu !== "ALL"
-                            ? "border-primary/40 bg-primary/5 text-primary hover:bg-primary/10"
-                            : "border-border bg-card text-foreground hover:bg-background"
+                            ? "border-foreground/40 bg-card text-foreground"
+                            : "border-border bg-card text-muted-foreground hover:text-foreground"
                         )}
                         aria-label="Filter accounts by Organizational Unit"
                       >
@@ -1933,27 +1939,29 @@ export default function EmailServiceAdminPage() {
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                  {canCreateAccounts && <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setBulkImportErrors([])
-                      setIsBulkImportOpen(true)
-                    }}
-                    className="min-h-control-lg px-3 font-medium border-border bg-card hover:bg-background text-foreground rounded-lg shrink-0"
-                  >
-                    <Upload className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" strokeWidth={1.5} />
-                    Import accounts
-                  </Button>}
+                  {canCreateAccounts && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setBulkImportErrors([])
+                        setIsBulkImportOpen(true)
+                      }}
+                      className="h-9 px-3 text-xs font-medium border-border bg-card hover:bg-muted text-foreground rounded-lg shrink-0"
+                    >
+                      <Upload className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" strokeWidth={1.5} />
+                      Import
+                    </Button>
+                  )}
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={handleExportUsersCsv}
                     disabled={users.length === 0}
-                    className="min-h-control-lg px-3 font-medium border-border bg-card hover:bg-background text-foreground rounded-lg shrink-0"
+                    className="h-9 px-3 text-xs font-medium border-border bg-card hover:bg-muted text-foreground rounded-lg shrink-0"
                   >
                     <Download className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" strokeWidth={1.5} />
-                    Export accounts
+                    Export
                   </Button>
                 </div>
               </div>
@@ -2336,28 +2344,33 @@ export default function EmailServiceAdminPage() {
                 onPageSizeChange={setUsersPageSize}
                 itemLabel="users"
               />
-            </div>
+            </section>
           </TabsContent>
 
           {/* =====================================================================
               TAB 2: GROUPS (Same Styling & Approach as Users Directory Tab)
           ===================================================================== */}
           <TabsContent value="groups" className="mt-0">
-            <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
-              <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
+            <section className="overflow-hidden rounded-xl border border-border bg-card">
+              <div className="flex flex-col gap-4 border-b border-border p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
                 <div className="space-y-1">
-                  <h2 className="text-base font-semibold text-foreground">Groups</h2>
-                  <p className="text-sm text-muted-foreground">Messages to a group address go to each member’s own inbox.</p>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-semibold tracking-tight text-foreground">Groups</h2>
+                    <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+                      {groups.length}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">Messages to a group address go to each member’s own inbox.</p>
                 </div>
                 {canManageMailService && (
-                  <Button className="min-h-control-lg w-full sm:w-auto" onClick={openCreateGroup}>
-                    <Plus className="mr-2 size-4" aria-hidden="true" /> Create Group
+                  <Button size="sm" className="h-9 w-full sm:w-auto shrink-0" onClick={openCreateGroup}>
+                    <Plus className="mr-1.5 size-4" aria-hidden="true" /> Create Group
                   </Button>
                 )}
               </div>
-              <div className="p-4 border-b border-border/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-background/40">
+              <div className="flex flex-col gap-3 border-b border-border bg-muted/30 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <Select value={selectedGroupOu} onValueChange={setSelectedGroupOu}>
-                  <SelectTrigger aria-label="Filter groups by Organizational Unit" className="min-h-control-lg w-full lg:w-52">
+                  <SelectTrigger aria-label="Filter groups by Organizational Unit" className="h-9 w-full sm:w-52 bg-card text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -2368,20 +2381,18 @@ export default function EmailServiceAdminPage() {
                   </SelectContent>
                 </Select>
 
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1 sm:w-56">
-                    <Search
-                      className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
-                      strokeWidth={1.5}
-                    />
-                    <Input
-                      value={groupSearchQuery}
-                      onChange={(e) => setGroupSearchQuery(e.target.value)}
-                      aria-label="Search groups"
-                      placeholder="Search groups"
-                      className="min-h-control-lg pl-9 border-border bg-card rounded-lg"
-                    />
-                  </div>
+                <div className="relative w-full sm:w-64">
+                  <Search
+                    className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
+                    strokeWidth={1.5}
+                  />
+                  <Input
+                    value={groupSearchQuery}
+                    onChange={(e) => setGroupSearchQuery(e.target.value)}
+                    aria-label="Search groups"
+                    placeholder="Search groups..."
+                    className="h-9 pl-9 border-border bg-card rounded-lg text-xs"
+                  />
                 </div>
               </div>
 
@@ -2607,36 +2618,41 @@ export default function EmailServiceAdminPage() {
                   </div>
                 </>
               )}
-              <TablePagination
-                totalItems={filteredGroups.length}
-                currentPage={groupsPage}
-                pageSize={groupsPageSize}
-                onPageChange={setGroupsPage}
-                onPageSizeChange={setGroupsPageSize}
-                itemLabel="groups"
-              />
-            </div>
+              <div className="border-t border-border bg-muted/40">
+                <TablePagination
+                  totalItems={filteredGroups.length}
+                  currentPage={groupsPage}
+                  pageSize={groupsPageSize}
+                  onPageChange={setGroupsPage}
+                  onPageSizeChange={setGroupsPageSize}
+                  itemLabel="groups"
+                />
+              </div>
+            </section>
           </TabsContent>
 
           {/* =====================================================================
               TAB 3: SUSPENDED ACCOUNTS & 14-DAY DELETED RECOVERY
           ===================================================================== */}
           <TabsContent value="suspended" className="space-y-6 mt-0">
-            <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
-              <div className="p-4 border-b border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-background/40">
-                <div className="space-y-0.5">
-                  <h2 className="text-xs font-medium text-foreground">
-                    Paused accounts
-                    <span className="ml-2 font-mono text-muted-foreground tabular-nums">
+            {/* Paused accounts */}
+            <section className="overflow-hidden rounded-xl border border-border bg-card">
+              <div className="flex flex-col gap-4 border-b border-border p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-semibold tracking-tight text-foreground">
+                      Paused accounts
+                    </h2>
+                    <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
                       {filteredSuspendedUsers.length}
                     </span>
-                  </h2>
+                  </div>
                   <p className="text-xs text-muted-foreground">
                     People with paused accounts can sign in again after an administrator restores access.
                   </p>
                 </div>
 
-                <div className="relative w-full sm:w-56">
+                <div className="relative w-full sm:w-72 shrink-0">
                   <Search
                     className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
                     strokeWidth={1.5}
@@ -2645,92 +2661,100 @@ export default function EmailServiceAdminPage() {
                     value={suspendedSearchQuery}
                     onChange={(e) => setSuspendedSearchQuery(e.target.value)}
                     aria-label="Search paused and deleted accounts"
-                    placeholder="Search paused and deleted accounts"
-                    className="h-control pl-9 border-border bg-card rounded-lg"
+                    placeholder="Search paused & deleted..."
+                    className="h-9 pl-9 border-border bg-card rounded-lg text-xs"
                   />
                 </div>
               </div>
 
-              {isLoadingDirectory ? <Skeleton className="m-4 h-12" /> : filteredSuspendedUsers.length === 0 ? (
-                <div className="py-12 text-center text-xs text-muted-foreground">
-                  No paused accounts
+              {isLoadingDirectory ? (
+                <div className="p-5 sm:p-6">
+                  <Skeleton className="h-12 w-full" />
+                </div>
+              ) : filteredSuspendedUsers.length === 0 ? (
+                <div className="flex flex-col items-center justify-center px-5 py-12 text-center sm:px-6">
+                  <div className="mb-3 flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
+                    <Ban className="size-4" aria-hidden="true" />
+                  </div>
+                  <p className="text-sm font-semibold text-foreground">
+                    {suspendedSearchQuery.trim() ? "No matching paused accounts" : "No paused accounts"}
+                  </p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    {suspendedSearchQuery.trim()
+                      ? "Try adjusting your search query."
+                      : "Paused accounts stop signing in while preserving all mailbox history until restored."}
+                  </p>
                 </div>
               ) : (
                 <>
                   {/* Desktop Table View */}
-                  <div className="hidden md:block">
+                  <div className="hidden md:block overflow-x-auto">
                     <Table>
                       <TableHeader>
-                        <TableRow className="bg-card hover:bg-card border-b border-border/80">
-                          <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
-                            Account Name
-                          </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
-                        Primary Address
-                      </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
-                        Organizational Unit
-                      </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
-                        Actions
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {paginatedSuspendedUsers.map((u) => (
-                      <TableRow key={u.id} className="border-b border-border last:border-0">
-                        <TableCell className="pl-6 py-3.5">
-                          <div className="flex items-center gap-2.5">
-                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
-                            <span className="text-xs font-medium text-foreground">
-                              {u.displayName}
-                            </span>
-                          </div>
-                        </TableCell>
-                        <TableCell className="py-3.5 text-xs font-mono text-foreground">
-                          {u.primaryEmail}
-                        </TableCell>
-                        <TableCell className="py-3.5 text-xs font-mono text-muted-foreground">
-                          {u.orgUnitPath}
-                        </TableCell>
-                        <TableCell className="text-right pr-6 py-3.5">
-                          {canManageMailService && <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Email item actions"
-                                className="h-control-sm w-8 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg"
-                              >
-                                <MoreVertical className="w-4 h-4" strokeWidth={1.5} />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                              align="end"
-                              className="w-48 bg-card border border-border shadow-md rounded-xl p-1"
-                            >
-                              <DropdownMenuItem
-                                onSelect={() => handleSuspendOrReactivateUser(u, false)}
-                                className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
-                              >
-                                <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
-                                <span>Reactivate Account</span>
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onSelect={() => setDeletingUser(u)}
-                                className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground cursor-pointer rounded-md"
-                              >
-                                <Trash2 className="w-4 h-4" strokeWidth={1.5} />
-                                <span>Delete Email Account</span>
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead className="pl-6">Account Name</TableHead>
+                          <TableHead>Primary Address</TableHead>
+                          <TableHead>Organizational Unit</TableHead>
+                          <TableHead className="text-right pr-6">Actions</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {paginatedSuspendedUsers.map((u) => (
+                          <TableRow key={u.id}>
+                            <TableCell className="pl-6">
+                              <div className="flex items-center gap-2.5">
+                                <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" />
+                                <span className="text-xs font-semibold text-foreground">
+                                  {u.displayName}
+                                </span>
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-xs font-mono text-foreground">
+                              {u.primaryEmail}
+                            </TableCell>
+                            <TableCell className="text-xs font-mono text-muted-foreground">
+                              {u.orgUnitPath}
+                            </TableCell>
+                            <TableCell className="text-right pr-6">
+                              {canManageMailService && (
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      aria-label="Email item actions"
+                                      className="size-8 text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg"
+                                    >
+                                      <MoreVertical className="w-4 h-4" strokeWidth={1.5} />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent
+                                    align="end"
+                                    className="w-48 bg-card border border-border shadow-md rounded-xl p-1"
+                                  >
+                                    <DropdownMenuItem
+                                      onSelect={() => handleSuspendOrReactivateUser(u, false)}
+                                      className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
+                                    >
+                                      <RotateCcw className="w-4 h-4" strokeWidth={1.5} />
+                                      <span>Reactivate Account</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      onSelect={() => setDeletingUser(u)}
+                                      className="group gap-2 py-2 text-xs text-destructive focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground cursor-pointer rounded-md"
+                                    >
+                                      <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                                      <span>Delete Email Account</span>
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
                   </div>
 
                   {/* Mobile Paused accounts Card View */}
@@ -2740,7 +2764,7 @@ export default function EmailServiceAdminPage() {
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
-                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
+                              <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" />
                               <span className="text-sm font-semibold text-foreground truncate">
                                 {u.displayName}
                               </span>
@@ -2760,9 +2784,9 @@ export default function EmailServiceAdminPage() {
                             size="sm"
                             disabled={!canManageMailService}
                             onClick={() => handleSuspendOrReactivateUser(u, false)}
-                            className="h-control-sm px-2.5 font-medium border-border text-foreground rounded-lg"
+                            className="h-9 px-3 text-xs font-medium border-border text-foreground rounded-lg"
                           >
-                            <RotateCcw className="w-3.5 h-3.5 mr-1 text-muted-foreground" strokeWidth={1.5} />
+                            <RotateCcw className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" strokeWidth={1.5} />
                             Reactivate
                           </Button>
                           <Button
@@ -2771,9 +2795,9 @@ export default function EmailServiceAdminPage() {
                             size="sm"
                             disabled={!canManageMailService}
                             onClick={() => setDeletingUser(u)}
-                            className="h-control-sm px-2.5 ml-auto font-medium border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg"
+                            className="h-9 px-3 ml-auto text-xs font-medium border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg"
                           >
-                            <Trash2 className="w-3.5 h-3.5 mr-1" strokeWidth={1.5} />
+                            <Trash2 className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.5} />
                             Delete
                           </Button>
                         </div>
@@ -2782,90 +2806,105 @@ export default function EmailServiceAdminPage() {
                   </div>
                 </>
               )}
-              <TablePagination
-                totalItems={filteredSuspendedUsers.length}
-                currentPage={suspendedPage}
-                pageSize={suspendedPageSize}
-                onPageChange={setSuspendedPage}
-                onPageSizeChange={setSuspendedPageSize}
-                itemLabel="suspended accounts"
-              />
-            </div>
+              <div className="border-t border-border bg-muted/40">
+                <TablePagination
+                  totalItems={filteredSuspendedUsers.length}
+                  currentPage={suspendedPage}
+                  pageSize={suspendedPageSize}
+                  onPageChange={setSuspendedPage}
+                  onPageSizeChange={setSuspendedPageSize}
+                  itemLabel="paused accounts"
+                />
+              </div>
+            </section>
 
             {/* Deleted accounts — 14-day recovery */}
-            <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
-              <div className="p-4 border-b border-border/80 bg-background/40 space-y-0.5">
-                <h2 className="text-xs font-medium text-foreground">
-                  Deleted Accounts (14-Day Recovery)
-                  <span className="ml-2 font-mono text-muted-foreground tabular-nums">
+            <section className="overflow-hidden rounded-xl border border-border bg-card">
+              <div className="border-b border-border p-5 sm:p-6 space-y-1">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold tracking-tight text-foreground">
+                    Deleted Accounts (14-Day Recovery)
+                  </h2>
+                  <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
                     {filteredDeletedUsers.length}
                   </span>
-                </h2>
+                </div>
                 <p className="text-xs text-muted-foreground">
-                  Accounts can be restored for 14 days after deletion before permanent removal
+                  Accounts can be restored for 14 days after deletion before permanent removal.
                 </p>
               </div>
 
-              {isLoadingDirectory ? <Skeleton className="m-4 h-12" /> : filteredDeletedUsers.length === 0 ? (
-                <div className="py-12 text-center text-xs text-muted-foreground">
-                  No deleted accounts in the 14-day recovery window
+              {isLoadingDirectory ? (
+                <div className="p-5 sm:p-6">
+                  <Skeleton className="h-12 w-full" />
+                </div>
+              ) : filteredDeletedUsers.length === 0 ? (
+                <div className="flex flex-col items-center justify-center px-5 py-12 text-center sm:px-6">
+                  <div className="mb-3 flex size-10 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
+                    <Trash2 className="size-4" aria-hidden="true" />
+                  </div>
+                  <p className="text-sm font-semibold text-foreground">
+                    {suspendedSearchQuery.trim()
+                      ? "No matching deleted accounts"
+                      : "No deleted accounts in recovery"}
+                  </p>
+                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                    {suspendedSearchQuery.trim()
+                      ? "Try adjusting your search query."
+                      : "Deleted mailboxes appear here for 14 days so you can restore them if needed."}
+                  </p>
                 </div>
               ) : (
                 <>
                   {/* Desktop Table View */}
-                  <div className="hidden md:block">
+                  <div className="hidden md:block overflow-x-auto">
                     <Table>
                       <TableHeader>
-                        <TableRow className="bg-card hover:bg-card border-b border-border/80">
-                          <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
-                            Account Name
-                          </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
-                        Primary Address
-                      </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-muted-foreground">
-                        Recovery Window
-                      </TableHead>
-                      <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
-                        Actions
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {paginatedDeletedUsers.map((u) => {
-                      const daysLeft = getDaysRemaining(u.recoverableUntil)
-                      return (
-                        <TableRow key={u.id} className="border-b border-border last:border-0">
-                          <TableCell className="pl-6 py-3.5">
-                            <div className="flex items-center gap-2.5">
-                              <span className="h-1.5 w-1.5 rounded-full bg-rose-600 shrink-0" />
-                              <span className="text-xs font-medium text-foreground">
-                                {u.displayName}
-                              </span>
-                            </div>
-                          </TableCell>
-                          <TableCell className="py-3.5 text-xs font-mono text-foreground">
-                            {u.primaryEmail}
-                          </TableCell>
-                          <TableCell className="py-3.5 text-xs font-mono text-muted-foreground tabular-nums">
-                            {daysLeft} {daysLeft === 1 ? "Day" : "Days"} Remaining
-                          </TableCell>
-                          <TableCell className="text-right pr-6 py-3.5">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={!canManageMailService}
-                            onClick={() => handleRecoverDeletedUser(u)}
-                              className="h-control-sm px-3 font-medium border-border text-foreground hover:bg-background rounded-lg transition-colors"
-                            >
-                              Recover Account
-                            </Button>
-                          </TableCell>
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead className="pl-6">Account Name</TableHead>
+                          <TableHead>Primary Address</TableHead>
+                          <TableHead>Recovery Window</TableHead>
+                          <TableHead className="text-right pr-6">Actions</TableHead>
                         </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
+                      </TableHeader>
+                      <TableBody>
+                        {paginatedDeletedUsers.map((u) => {
+                          const daysLeft = getDaysRemaining(u.recoverableUntil)
+                          return (
+                            <TableRow key={u.id}>
+                              <TableCell className="pl-6">
+                                <div className="flex items-center gap-2.5">
+                                  <span className="h-2 w-2 rounded-full bg-rose-600 shrink-0" />
+                                  <span className="text-xs font-semibold text-foreground">
+                                    {u.displayName}
+                                  </span>
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-xs font-mono text-foreground">
+                                {u.primaryEmail}
+                              </TableCell>
+                              <TableCell>
+                                <span className="inline-flex items-center rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 font-mono text-[11px] font-medium tabular-nums text-amber-800 dark:text-amber-300">
+                                  {daysLeft} {daysLeft === 1 ? "Day" : "Days"} Remaining
+                                </span>
+                              </TableCell>
+                              <TableCell className="text-right pr-6">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={!canManageMailService}
+                                  onClick={() => handleRecoverDeletedUser(u)}
+                                  className="h-8 px-3 text-xs font-medium border-border text-foreground hover:bg-muted rounded-lg"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.5} />
+                                  Recover Account
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          )
+                        })}
+                      </TableBody>
+                    </Table>
                   </div>
 
                   {/* Mobile Deleted Accounts Card View */}
@@ -2877,7 +2916,7 @@ export default function EmailServiceAdminPage() {
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-2">
-                                <span className="h-1.5 w-1.5 rounded-full bg-rose-600 shrink-0" />
+                                <span className="h-2 w-2 rounded-full bg-rose-600 shrink-0" />
                                 <span className="text-sm font-semibold text-foreground truncate">
                                   {u.displayName}
                                 </span>
@@ -2886,7 +2925,7 @@ export default function EmailServiceAdminPage() {
                                 {u.primaryEmail}
                               </div>
                             </div>
-                            <span className="text-[11px] font-mono text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-2 py-0.5 rounded shrink-0 tabular-nums">
+                            <span className="inline-flex items-center rounded-full border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-amber-800 dark:text-amber-300 shrink-0">
                               {daysLeft}d left
                             </span>
                           </div>
@@ -2895,8 +2934,9 @@ export default function EmailServiceAdminPage() {
                             variant="outline"
                             disabled={!canManageMailService}
                             onClick={() => handleRecoverDeletedUser(u)}
-                            className="h-control-sm px-3 font-medium border-border text-foreground hover:bg-background rounded-lg w-full"
+                            className="h-9 px-3 text-xs font-medium border-border text-foreground hover:bg-muted rounded-lg w-full"
                           >
+                            <RotateCcw className="w-3.5 h-3.5 mr-1.5" strokeWidth={1.5} />
                             Recover Account
                           </Button>
                         </div>
@@ -2905,241 +2945,340 @@ export default function EmailServiceAdminPage() {
                   </div>
                 </>
               )}
-              <TablePagination
-                totalItems={filteredDeletedUsers.length}
-                currentPage={deletedPage}
-                pageSize={deletedPageSize}
-                onPageChange={setDeletedPage}
-                onPageSizeChange={setDeletedPageSize}
-                itemLabel="deleted accounts"
-              />
-            </div>
+              <div className="border-t border-border bg-muted/40">
+                <TablePagination
+                  totalItems={filteredDeletedUsers.length}
+                  currentPage={deletedPage}
+                  pageSize={deletedPageSize}
+                  onPageChange={setDeletedPage}
+                  onPageSizeChange={setDeletedPageSize}
+                  itemLabel="deleted accounts"
+                />
+              </div>
+            </section>
           </TabsContent>
 
           {/* =====================================================================
               TAB 4: SETTINGS (Domain Catch-All Routing + Required DNS Records)
           ===================================================================== */}
           <TabsContent value="settings" className="mt-0">
-            <Tabs value={settingsPanel} onValueChange={value => setActiveTab("settings", value)} activationMode="manual" className="space-y-4">
-              <TabsList aria-label="Email settings" className="grid h-auto w-full grid-cols-2 gap-1 sm:w-fit sm:grid-cols-4">
-                {SETTINGS_PANELS.map(([value, label]) => (
-                  <TabsTrigger key={value} value={value} className="min-h-9 whitespace-normal px-2 sm:px-3">{label}</TabsTrigger>
-                ))}
-              </TabsList>
-              <TabsContent value="domain">
-                <section aria-labelledby="email-domain-heading" className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <h2 id="email-domain-heading" className="text-base font-semibold text-foreground">Domain Connection</h2>
+            <Tabs value={settingsPanel} onValueChange={value => setActiveTab("settings", value)} activationMode="manual" className="space-y-6">
+              <div className="overflow-x-auto pb-0.5">
+                <TabsList aria-label="Email settings" className="inline-flex h-auto w-auto items-center gap-1 rounded-lg border border-border bg-muted/50 p-1">
+                  {SETTINGS_PANELS.map(([value, label]) => (
+                    <TabsTrigger
+                      key={value}
+                      value={value}
+                      className="min-h-8 whitespace-nowrap rounded-md px-3.5 py-1.5 text-xs font-medium data-[state=active]:border data-[state=active]:border-border data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-none"
+                    >
+                      {label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </div>
+
+              {/* DNS / Domain Setup */}
+              <TabsContent value="domain" className="mt-0 space-y-6">
+                {requiredDnsRecords.length > 0 && (
+                  <DnsPostureStrip records={requiredDnsRecords} />
+                )}
+
+                <section aria-labelledby="email-domain-heading" className="overflow-hidden rounded-xl border border-border bg-card">
+                  <div className="flex flex-col gap-4 border-b border-border p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+                    <div className="min-w-0 space-y-1">
+                      <h2 id="email-domain-heading" className="text-base font-semibold tracking-tight text-foreground">
+                        Domain Connection
+                      </h2>
                       <p className="text-sm leading-relaxed text-muted-foreground">{domainStatus}</p>
                       {hasDomainRecords && !areCoreRecordsVerified && !isLoadingQuota && (
-                        <p className="text-sm text-muted-foreground">{verifiedCoreDnsCount} of {coreDnsRecords.length} required records verified</p>
+                        <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                          {verifiedCoreDnsCount} of {coreDnsRecords.length} required records verified
+                        </p>
                       )}
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <Button variant="outline" className="min-h-control-lg" onClick={() => loadAllMailData(true)} disabled={setupBusy}>
-                        <RefreshCw className={cn("mr-2 size-4", isRefreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <Button variant="outline" size="sm" className="h-9" onClick={() => loadAllMailData(true)} disabled={setupBusy}>
+                        <RefreshCw className={cn("mr-1.5 size-3.5", isRefreshing && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
                         {isRefreshing ? "Refreshing…" : "Refresh status"}
                       </Button>
                       {canManageMailService && (
-                        <Button className="min-h-control-lg" onClick={handleSyncDnsRecords} disabled={setupBusy}>
+                        <Button size="sm" className="h-9" onClick={handleSyncDnsRecords} disabled={setupBusy}>
                           {isSyncingDns ? "Checking domain…" : dnsServiceActive ? "Add required records" : hasDomainRecords ? "Check my records" : "Prepare records"}
                         </Button>
                       )}
                     </div>
                   </div>
-                  {setupError && <p role="alert" className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-900 dark:text-red-300">{setupError}</p>}
-                  <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} />
-                </section>
-              </TabsContent>
-              <TabsContent value="imap">
-                <section aria-labelledby="email-imap-pop-heading" className="rounded-xl border border-border bg-card p-4 sm:p-6 space-y-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <h2 id="email-imap-pop-heading" className="text-base font-semibold text-foreground">IMAP &amp; POP Access</h2>
-                      <p className="text-sm text-muted-foreground">
-                        Control organization-wide external mail client access (IMAP, POP3, SMTP) and default sync behavior.
+
+                  <div className="p-5 sm:p-6 space-y-4">
+                    {setupError && (
+                      <p role="alert" className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-900 dark:text-red-300">
+                        {setupError}
                       </p>
-                    </div>
+                    )}
+                    <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} defaultOpen />
+                  </div>
+
+                  <div className="flex flex-col gap-2 border-t border-border bg-muted/40 px-5 py-3.5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                    <span>DNS changes typically propagate within 5–30 minutes depending on your registrar.</span>
                     <a
                       href="https://revlet.me/docs/mailconfiguration"
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-xs font-medium text-foreground hover:text-foreground underline underline-offset-4"
+                      className="font-medium text-foreground underline underline-offset-4 hover:opacity-80 shrink-0"
                     >
-                      Configuration docs
+                      View DNS setup guide →
                     </a>
+                  </div>
+                </section>
+              </TabsContent>
+
+              {/* IMAP & POP */}
+              <TabsContent value="imap" className="mt-0 space-y-6">
+                <MailEndpointsStrip />
+
+                <section aria-labelledby="email-imap-pop-heading" className="overflow-hidden rounded-xl border border-border bg-card">
+                  <div className="flex flex-col gap-4 border-b border-border p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+                    <div className="space-y-1">
+                      <h2 id="email-imap-pop-heading" className="text-base font-semibold tracking-tight text-foreground">
+                        IMAP &amp; POP Access
+                      </h2>
+                      <p className="text-sm text-muted-foreground">
+                        Control organization-wide external mail client access (IMAP, POP3, SMTP) and default sync behavior.
+                      </p>
+                    </div>
+                    <Button variant="outline" size="sm" asChild className="h-9 shrink-0 w-fit">
+                      <a
+                        href="https://revlet.me/docs/mailconfiguration"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Configuration docs
+                      </a>
+                    </Button>
                   </div>
 
                   {externalPolicy?.orgId === selectedOrgId && (
-                    <div className="divide-y divide-border border-t border-border">
-                      <div className="flex items-start justify-between gap-4 py-4">
-                        <div className="space-y-0.5">
-                          <h3 id="org-external-clients-label" className="text-sm font-medium text-foreground">
-                            Allow external mail clients (IMAP &amp; POP)
-                          </h3>
-                          <p className="text-xs text-muted-foreground">
-                            When disabled, app passwords and external IMAP/POP/SMTP connections are blocked for all accounts in this organization.
-                          </p>
+                    <>
+                      {/* Section 1: Governance Toggles */}
+                      <div className="divide-y divide-border border-b border-border">
+                        <div className="flex items-center justify-between gap-6 p-5 sm:px-6">
+                          <div className="max-w-prose space-y-0.5">
+                            <h3 id="org-external-clients-label" className="text-sm font-medium text-foreground">
+                              Allow external mail clients (IMAP &amp; POP)
+                            </h3>
+                            <p className="text-xs leading-relaxed text-muted-foreground">
+                              When disabled, app passwords and external IMAP/POP/SMTP connections are blocked for all accounts in this organization.
+                            </p>
+                          </div>
+                          <Switch
+                            aria-labelledby="org-external-clients-label"
+                            checked={externalPolicy.enabled}
+                            disabled={!canManageMailService || savingExternal}
+                            onCheckedChange={(checked) => {
+                              if (!selectedOrgId) return
+                              setExternalChallenge({
+                                orgId: selectedOrgId,
+                                enabled: checked,
+                                allowUserOverride: externalPolicy.allowUserOverride,
+                                defaults: orgImapPopDefaults,
+                              })
+                            }}
+                          />
                         </div>
-                        <Switch
-                          aria-labelledby="org-external-clients-label"
-                          checked={externalPolicy.enabled}
-                          disabled={!canManageMailService || savingExternal}
-                          onCheckedChange={(checked) => {
-                            if (!selectedOrgId) return
-                            setExternalChallenge({
-                              orgId: selectedOrgId,
-                              enabled: checked,
-                              allowUserOverride: externalPolicy.allowUserOverride,
-                              defaults: orgImapPopDefaults,
-                            })
-                          }}
-                        />
+
+                        <div className="flex items-center justify-between gap-6 p-5 sm:px-6">
+                          <div className="max-w-prose space-y-0.5">
+                            <h3 id="org-imap-override-label" className="text-sm font-medium text-foreground">
+                              Allow individual accounts to customize IMAP &amp; POP
+                            </h3>
+                            <p className="text-xs leading-relaxed text-muted-foreground">
+                              Turn off to lock all accounts in RevletMail to your organization defaults below.
+                            </p>
+                          </div>
+                          <Switch
+                            aria-labelledby="org-imap-override-label"
+                            checked={externalPolicy.allowUserOverride}
+                            disabled={!canManageMailService || savingExternal || !externalPolicy.enabled}
+                            onCheckedChange={(checked) => {
+                              if (!selectedOrgId) return
+                              setExternalChallenge({
+                                orgId: selectedOrgId,
+                                enabled: externalPolicy.enabled,
+                                allowUserOverride: checked,
+                                defaults: orgImapPopDefaults,
+                              })
+                            }}
+                          />
+                        </div>
                       </div>
 
-                      <div className="flex items-start justify-between gap-4 py-4">
-                        <div className="space-y-0.5">
-                          <h3 id="org-imap-override-label" className="text-sm font-medium text-foreground">
-                            Allow individual accounts to customize IMAP &amp; POP
-                          </h3>
-                          <p className="text-xs text-muted-foreground">
-                            Turn off to lock all accounts in RevletMail to your organization defaults below.
-                          </p>
+                      {/* Section 2: Nested Recessed Protocol Sub-cards */}
+                      <div className="space-y-5 p-5 sm:p-6">
+                        {/* POP3 Protocol Defaults */}
+                        <div className="rounded-lg border border-border bg-muted/40 p-4 sm:p-5 space-y-4">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-sm font-semibold text-foreground">POP3 Protocol Defaults</h3>
+                            <span className="inline-flex items-center rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                              {orgImapPopDefaults.popStatus === "disabled" ? "Disabled" : "Enabled"}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                            <div className="space-y-1.5">
+                              <Label className="text-xs font-medium text-foreground">Default POP download status</Label>
+                              <Select
+                                value={orgImapPopDefaults.popStatus}
+                                disabled={!canManageMailService || !externalPolicy.enabled}
+                                onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, popStatus: val as OrgImapPopDefaults['popStatus'] }))}
+                              >
+                                <SelectTrigger className="h-control bg-card">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="disabled">POP is disabled</SelectItem>
+                                  <SelectItem value="all">Enable POP for all mail</SelectItem>
+                                  <SelectItem value="from_now">Enable POP for mail arriving from now on</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <Label className="text-xs font-medium text-foreground">When messages are accessed with POP</Label>
+                              <Select
+                                value={orgImapPopDefaults.popDeleteBehavior}
+                                disabled={!canManageMailService || !externalPolicy.enabled || orgImapPopDefaults.popStatus === 'disabled'}
+                                onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, popDeleteBehavior: val as OrgImapPopDefaults['popDeleteBehavior'] }))}
+                              >
+                                <SelectTrigger className="h-control bg-card">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="keep">Keep copy in Inbox</SelectItem>
+                                  <SelectItem value="mark_read">Mark copy as read</SelectItem>
+                                  <SelectItem value="archive">Archive copy</SelectItem>
+                                  <SelectItem value="delete">Delete copy</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
                         </div>
-                        <Switch
-                          aria-labelledby="org-imap-override-label"
-                          checked={externalPolicy.allowUserOverride}
-                          disabled={!canManageMailService || savingExternal || !externalPolicy.enabled}
-                          onCheckedChange={(checked) => {
-                            if (!selectedOrgId) return
-                            setExternalChallenge({
-                              orgId: selectedOrgId,
-                              enabled: externalPolicy.enabled,
-                              allowUserOverride: checked,
-                              defaults: orgImapPopDefaults,
-                            })
-                          }}
-                        />
+
+                        {/* IMAP Sync & Retention */}
+                        <div className="rounded-lg border border-border bg-muted/40 p-4 sm:p-5 space-y-4">
+                          <div className="flex items-center justify-between gap-2">
+                            <h3 className="text-sm font-semibold text-foreground">IMAP Sync &amp; Retention</h3>
+                            <span className={cn(
+                              "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+                              orgImapPopDefaults.imapEnabled
+                                ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300"
+                                : "border-border bg-card text-muted-foreground"
+                            )}>
+                              {orgImapPopDefaults.imapEnabled ? "Enabled" : "Disabled"}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                            <div className="space-y-1.5">
+                              <Label className="text-xs font-medium text-foreground">Default IMAP access</Label>
+                              <Select
+                                value={orgImapPopDefaults.imapEnabled ? 'enabled' : 'disabled'}
+                                disabled={!canManageMailService || !externalPolicy.enabled}
+                                onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapEnabled: val === 'enabled' }))}
+                              >
+                                <SelectTrigger className="h-control bg-card">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="enabled">Enable IMAP</SelectItem>
+                                  <SelectItem value="disabled">Disable IMAP</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <Label className="text-xs font-medium text-foreground">IMAP Auto-Expunge</Label>
+                              <Select
+                                value={orgImapPopDefaults.imapAutoExpunge ? 'on' : 'off'}
+                                disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled}
+                                onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapAutoExpunge: val === 'on' }))}
+                              >
+                                <SelectTrigger className="h-control bg-card">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="on">Auto-Expunge on (default)</SelectItem>
+                                  <SelectItem value="off">Auto-Expunge off (wait for client)</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <Label className="text-xs font-medium text-foreground">When expunged from last visible IMAP folder</Label>
+                              <Select
+                                value={orgImapPopDefaults.imapExpungeAction}
+                                disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled || orgImapPopDefaults.imapAutoExpunge}
+                                onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapExpungeAction: val as OrgImapPopDefaults['imapExpungeAction'] }))}
+                              >
+                                <SelectTrigger className="h-control bg-card">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="archive">Archive the message (default)</SelectItem>
+                                  <SelectItem value="trash">Move the message to Trash</SelectItem>
+                                  <SelectItem value="delete_forever">Immediately delete forever</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <Label className="text-xs font-medium text-foreground">IMAP folder size limit</Label>
+                              <Select
+                                value={String(orgImapPopDefaults.imapFolderSizeLimit)}
+                                disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled}
+                                onValueChange={(val) => setOrgImapPopDefaults((prev) => ({
+                                  ...prev,
+                                  imapFolderSizeLimit: val === 'unlimited' ? 'unlimited' : (Number(val) as 1000 | 2000 | 5000 | 10000),
+                                }))}
+                              >
+                                <SelectTrigger className="h-control bg-card">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="unlimited">Do not limit (default)</SelectItem>
+                                  <SelectItem value="1000">1,000 messages</SelectItem>
+                                  <SelectItem value="2000">2,000 messages</SelectItem>
+                                  <SelectItem value="5000">5,000 messages</SelectItem>
+                                  <SelectItem value="10000">10,000 messages</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="py-4 space-y-4">
-                        <div className="grid gap-4 sm:grid-cols-2">
-                          <div className="space-y-1.5">
-                            <Label className="text-xs font-medium text-foreground">Default POP download status</Label>
-                            <Select
-                              value={orgImapPopDefaults.popStatus}
-                              disabled={!canManageMailService || !externalPolicy.enabled}
-                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, popStatus: val as OrgImapPopDefaults['popStatus'] }))}
+                      {/* Recessed Footer Action Bar */}
+                      {canManageMailService && (
+                        <div className="flex flex-col gap-3 border-t border-border bg-muted/40 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                          <span className="text-xs text-muted-foreground">
+                            Changes require MFA verification and apply to all organization mailboxes.
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={savingExternal}
+                              onClick={() =>
+                                setOrgImapPopDefaults({
+                                  popStatus: "disabled",
+                                  popDeleteBehavior: "keep",
+                                  imapEnabled: true,
+                                  imapAutoExpunge: true,
+                                  imapExpungeAction: "archive",
+                                  imapFolderSizeLimit: "unlimited",
+                                })
+                              }
                             >
-                              <SelectTrigger className="h-control">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="disabled">POP is disabled</SelectItem>
-                                <SelectItem value="all">Enable POP for all mail</SelectItem>
-                                <SelectItem value="from_now">Enable POP for mail arriving from now on</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <Label className="text-xs font-medium text-foreground">When messages are accessed with POP</Label>
-                            <Select
-                              value={orgImapPopDefaults.popDeleteBehavior}
-                              disabled={!canManageMailService || !externalPolicy.enabled || orgImapPopDefaults.popStatus === 'disabled'}
-                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, popDeleteBehavior: val as OrgImapPopDefaults['popDeleteBehavior'] }))}
-                            >
-                              <SelectTrigger className="h-control">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="keep">Keep copy in Inbox</SelectItem>
-                                <SelectItem value="mark_read">Mark copy as read</SelectItem>
-                                <SelectItem value="archive">Archive copy</SelectItem>
-                                <SelectItem value="delete">Delete copy</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <Label className="text-xs font-medium text-foreground">Default IMAP access</Label>
-                            <Select
-                              value={orgImapPopDefaults.imapEnabled ? 'enabled' : 'disabled'}
-                              disabled={!canManageMailService || !externalPolicy.enabled}
-                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapEnabled: val === 'enabled' }))}
-                            >
-                              <SelectTrigger className="h-control">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="enabled">Enable IMAP</SelectItem>
-                                <SelectItem value="disabled">Disable IMAP</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <Label className="text-xs font-medium text-foreground">IMAP Auto-Expunge</Label>
-                            <Select
-                              value={orgImapPopDefaults.imapAutoExpunge ? 'on' : 'off'}
-                              disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled}
-                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapAutoExpunge: val === 'on' }))}
-                            >
-                              <SelectTrigger className="h-control">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="on">Auto-Expunge on (default)</SelectItem>
-                                <SelectItem value="off">Auto-Expunge off (wait for client)</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <Label className="text-xs font-medium text-foreground">When expunged from last visible IMAP folder</Label>
-                            <Select
-                              value={orgImapPopDefaults.imapExpungeAction}
-                              disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled || orgImapPopDefaults.imapAutoExpunge}
-                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({ ...prev, imapExpungeAction: val as OrgImapPopDefaults['imapExpungeAction'] }))}
-                            >
-                              <SelectTrigger className="h-control">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="archive">Archive the message (default)</SelectItem>
-                                <SelectItem value="trash">Move the message to Trash</SelectItem>
-                                <SelectItem value="delete_forever">Immediately delete forever</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <Label className="text-xs font-medium text-foreground">IMAP folder size limit</Label>
-                            <Select
-                              value={String(orgImapPopDefaults.imapFolderSizeLimit)}
-                              disabled={!canManageMailService || !externalPolicy.enabled || !orgImapPopDefaults.imapEnabled}
-                              onValueChange={(val) => setOrgImapPopDefaults((prev) => ({
-                                ...prev,
-                                imapFolderSizeLimit: val === 'unlimited' ? 'unlimited' : (Number(val) as 1000 | 2000 | 5000 | 10000),
-                              }))}
-                            >
-                              <SelectTrigger className="h-control">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="unlimited">Do not limit (default)</SelectItem>
-                                <SelectItem value="1000">1,000 messages</SelectItem>
-                                <SelectItem value="2000">2,000 messages</SelectItem>
-                                <SelectItem value="5000">5,000 messages</SelectItem>
-                                <SelectItem value="10000">10,000 messages</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </div>
-
-                        {canManageMailService && (
-                          <div className="flex justify-end pt-1">
+                              Reset to defaults
+                            </Button>
                             <Button
                               type="button"
                               size="sm"
@@ -3157,70 +3296,88 @@ export default function EmailServiceAdminPage() {
                               {savingExternal ? "Saving…" : "Save IMAP & POP policy"}
                             </Button>
                           </div>
-                        )}
-                      </div>
-                    </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </section>
               </TabsContent>
-              <TabsContent value="mcp">
+
+              {/* MCP Tools */}
+              <TabsContent value="mcp" className="mt-0">
                 {selectedOrgId && <MailApiTools key={selectedOrgId} orgId={selectedOrgId} />}
               </TabsContent>
-              <TabsContent value="advanced" className="divide-y divide-border rounded-xl border border-border bg-card">
-                <section className="space-y-3 p-4 sm:p-6">
-                  <h3 className="text-sm font-semibold text-foreground">Mail sent to unknown addresses</h3>
-                  <p className="text-sm text-muted-foreground">
-                    {catchAllEmail
-                      ? `Messages to unknown @${selectedOrg.domain} addresses go to ${catchAllEmail}.`
-                      : `Messages to unknown @${selectedOrg.domain} addresses are rejected.`}
-                  </p>
-                  {catchAllSyncStatus !== 'active' && (
-                    <p className="text-xs text-amber-800 dark:text-amber-300" role="status">
-                      {catchAllSyncStatus === 'pending' ? 'Updating mail routing…' : 'Routing could not be verified. Choose the target again to retry.'}
-                    </p>
-                  )}
-                  <Select
-                    value={catchAllUserId || "NONE"}
-                    disabled={!canManageMailService || isUpdatingCatchAll || isLoadingDirectory || !hasLoadedDirectory}
-                    onValueChange={(value) => handleCatchAllTargetChange(value === "NONE" ? null : value)}
-                  >
-                    <SelectTrigger aria-label="Where to send mail for unknown addresses" className="min-h-control-lg w-full max-w-md text-left">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="NONE">Reject these messages</SelectItem>
-                      {catchAllUserId && !activeUsers.some((account) => account.id === catchAllUserId) && (
-                        <SelectItem value={catchAllUserId} disabled>{catchAllEmail || "Current mailbox unavailable"}</SelectItem>
-                      )}
-                      {activeUsers.map((account) => (
-                        <SelectItem key={account.id} value={account.id}>{account.displayName} ({account.primaryEmail})</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </section>
-                {securityPolicy?.orgId === selectedOrgId && (
-                  <section className="flex items-start justify-between gap-4 p-4 sm:p-6">
+
+              {/* Advanced Settings */}
+              <TabsContent value="advanced" className="mt-0">
+                <div className="overflow-hidden rounded-xl border border-border bg-card divide-y divide-border">
+                  <section className="space-y-3 p-5 sm:p-6">
                     <div className="space-y-1">
-                      <h3 id="email-two-step-label" className="text-sm font-semibold text-foreground">Require two-step verification</h3>
-                      <p className="text-sm text-muted-foreground">Require an extra sign-in check for people in this workspace.</p>
+                      <h3 className="text-sm font-semibold text-foreground">Mail sent to unknown addresses</h3>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        {catchAllEmail
+                          ? `Messages to unknown @${selectedOrg.domain} addresses go to ${catchAllEmail}.`
+                          : `Messages to unknown @${selectedOrg.domain} addresses are rejected.`}
+                      </p>
                     </div>
-                    <Switch
-                      aria-labelledby="email-two-step-label"
-                      checked={securityPolicy.enforceMfa}
-                      disabled={isUpdatingEnforceMfa}
-                      onCheckedChange={(checked) => handleToggleEnforceMfa(checked)}
-                    />
+                    {catchAllSyncStatus !== 'active' && (
+                      <p className="text-xs text-amber-800 dark:text-amber-300" role="status">
+                        {catchAllSyncStatus === 'pending' ? 'Updating mail routing…' : 'Routing could not be verified. Choose the target again to retry.'}
+                      </p>
+                    )}
+                    <Select
+                      value={catchAllUserId || "NONE"}
+                      disabled={!canManageMailService || isUpdatingCatchAll || isLoadingDirectory || !hasLoadedDirectory}
+                      onValueChange={(value) => handleCatchAllTargetChange(value === "NONE" ? null : value)}
+                    >
+                      <SelectTrigger aria-label="Where to send mail for unknown addresses" className="h-control w-full max-w-md text-left">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="NONE">Reject these messages</SelectItem>
+                        {catchAllUserId && !activeUsers.some((account) => account.id === catchAllUserId) && (
+                          <SelectItem value={catchAllUserId} disabled>{catchAllEmail || "Current mailbox unavailable"}</SelectItem>
+                        )}
+                        {activeUsers.map((account) => (
+                          <SelectItem key={account.id} value={account.id}>{account.displayName} ({account.primaryEmail})</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </section>
-                )}
-                <section className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-6">
-                  <div className="space-y-1">
-                    <h3 className="text-sm font-semibold text-foreground">Turn off email</h3>
-                    <p className="text-sm text-muted-foreground">Pause email for this domain and schedule permanent deletion in 14 days.</p>
-                  </div>
-                  <Button variant="outline" onClick={() => setIsDeactivateConfirmOpen(true)} disabled={!canDeactivateMailService} className="min-h-control-lg text-destructive hover:text-destructive">
-                    Deactivate email
-                  </Button>
-                </section>
+
+                  {securityPolicy?.orgId === selectedOrgId && (
+                    <section className="flex items-center justify-between gap-6 p-5 sm:p-6">
+                      <div className="max-w-prose space-y-1">
+                        <h3 id="email-two-step-label" className="text-sm font-semibold text-foreground">Require two-step verification</h3>
+                        <p className="text-xs leading-relaxed text-muted-foreground">Require an extra sign-in check for people in this workspace.</p>
+                      </div>
+                      <Switch
+                        aria-labelledby="email-two-step-label"
+                        checked={securityPolicy.enforceMfa}
+                        disabled={isUpdatingEnforceMfa}
+                        onCheckedChange={(checked) => handleToggleEnforceMfa(checked)}
+                      />
+                    </section>
+                  )}
+
+                  <section className="flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6 bg-muted/20">
+                    <div className="space-y-1">
+                      <h3 className="text-sm font-semibold text-foreground">Turn off email</h3>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        Pause email for this domain and schedule permanent deletion in 14 days.
+                      </p>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setIsDeactivateConfirmOpen(true)}
+                      disabled={!canDeactivateMailService}
+                      className="h-9 w-full sm:w-auto text-destructive hover:text-destructive border-destructive/30 hover:bg-destructive/10"
+                    >
+                      Deactivate email
+                    </Button>
+                  </section>
+                </div>
               </TabsContent>
             </Tabs>
           </TabsContent>

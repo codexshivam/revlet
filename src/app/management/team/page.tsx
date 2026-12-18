@@ -785,7 +785,7 @@ export default function TeamManagementPage() {
         {/* Header */}
         <PageHeader
           title="Team Management"
-          className="pb-6"
+          description="Assign organization roles and granular service permissions across your workspaces."
           actions={
             orgs.length > 0 ? (
               <Dialog open={isInviteOpen} onOpenChange={setIsInviteOpen}>
@@ -882,8 +882,19 @@ export default function TeamManagementPage() {
           }
         />
 
-        <Card className="bg-card border border-border/80 shadow-none overflow-hidden rounded-xl">
-          <CardContent className="p-0">
+        <section className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="border-b border-border p-5 sm:p-6 space-y-1">
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-semibold tracking-tight text-foreground">Team members</h2>
+              <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+                {members.length}
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Manage active administrators, service operators, and pending invitations.
+            </p>
+          </div>
+          <div>
             {teamLoadError ? (
               <div role="alert" className="space-y-3 p-5 text-sm">
                 <p>{teamLoadError}</p>
@@ -892,43 +903,31 @@ export default function TeamManagementPage() {
             ) : isLoading || isContextOrgsLoading ? (
               <TableSkeleton rows={4} cols={5} />
             ) : members.length === 0 ? (
-              <div className="py-20 text-center space-y-3 px-4 max-w-sm mx-auto">
-                <div className="w-12 h-12 rounded-xl bg-background border border-border/80 flex items-center justify-center mx-auto text-muted-foreground">
-                  <Users className="w-5 h-5" strokeWidth={1.5} />
+              <div className="flex flex-col items-center justify-center px-5 py-16 text-center sm:px-6">
+                <div className="mb-3 flex size-11 items-center justify-center rounded-full border border-border bg-muted/50 text-muted-foreground">
+                  <Users className="size-5" strokeWidth={1.5} />
                 </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-headline font-semibold text-foreground">
-                    No team members invited
-                  </h3>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    {orgs.length > 0
-                      ? "Invite team members to collaborate across your organizations."
-                      : "Register your own organization in Account Home to invite team members."}
-                  </p>
-                </div>
+                <h3 className="text-sm font-headline font-semibold text-foreground">
+                  No team members invited
+                </h3>
+                <p className="mt-1 max-w-md text-xs text-muted-foreground leading-relaxed">
+                  {orgs.length > 0
+                    ? "Invite team members to collaborate across your organizations."
+                    : "Register your own organization in Account Home to invite team members."}
+                </p>
               </div>
             ) : (
               <>
                 {/* Desktop View */}
-                <div className="hidden md:block">
+                <div className="hidden md:block overflow-x-auto">
                   <Table>
                     <TableHeader>
-                      <TableRow className="bg-background/50 hover:bg-background/50 border-b border-border/80">
-                        <TableHead className="text-xs font-medium py-3 pl-6 text-muted-foreground">
-                          Team member
-                        </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
-                          Organizations
-                        </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
-                          Access
-                        </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-muted-foreground">
-                          Status
-                        </TableHead>
-                        <TableHead className="text-xs font-medium py-3 text-right pr-6 text-muted-foreground">
-                          Actions
-                        </TableHead>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead className="pl-6">Team member</TableHead>
+                        <TableHead>Organizations</TableHead>
+                        <TableHead>Access</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right pr-6">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -1165,8 +1164,8 @@ export default function TeamManagementPage() {
                 </div>
               </>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </section>
 
         {/* Edit access dialog */}
         <Dialog open={!!memberToEdit} onOpenChange={(open) => !open && setMemberToEdit(null)}>

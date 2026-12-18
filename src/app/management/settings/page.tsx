@@ -426,23 +426,29 @@ export default function SettingsPage() {
     <DashboardShell>
       <div className="min-w-0 w-full space-y-6">
         {/* Header */}
-        <PageHeader title="Account Settings" />
+        <PageHeader
+          title="Account Settings"
+          description="Manage your personal profile, security controls, appearance, and privacy preferences."
+        />
 
         <nav className="workspace-sections" aria-label="Settings sections">
           {navItems.map(({ id, label, icon: Icon }) => {
             const active = activeSection === id
             return (
-              <Button
+              <button
                 key={id}
                 type="button"
-                variant={active ? "secondary" : "ghost"}
                 aria-current={active ? "true" : undefined}
                 onClick={() => setActiveSection(id)}
-                className="justify-start"
+                className={
+                  active
+                    ? "inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors"
+                    : "inline-flex items-center gap-2 whitespace-nowrap rounded-md border border-transparent px-3.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                }
               >
-                <Icon aria-hidden="true" />
-                {label}
-              </Button>
+                <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{label}</span>
+              </button>
             )
           })}
         </nav>
@@ -451,15 +457,15 @@ export default function SettingsPage() {
         {/* Appearance */}
         {activeSection === "appearance" && (
         <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
-          <CardHeader className="p-6 pb-4">
+          <CardHeader className="p-5 sm:p-6 border-b border-border">
             <CardTitle className="font-headline font-semibold text-foreground">
               Appearance
             </CardTitle>
-            <CardDescription className="text-muted-foreground">
+            <CardDescription className="text-muted-foreground text-xs">
               Choose how Revlet looks on this device
             </CardDescription>
           </CardHeader>
-          <CardContent className="p-6 pt-0">
+          <CardContent className="p-5 sm:p-6">
             <div className="w-full divide-y divide-border rounded-lg border border-border bg-background">
               <div className="flex min-h-16 items-center gap-3 p-3 sm:px-4">
                 <Moon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -498,15 +504,15 @@ export default function SettingsPage() {
         {activeSection === "profile" && (
         <>
         <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
-          <CardHeader className="p-6 pb-4">
+          <CardHeader className="p-5 sm:p-6 border-b border-border">
             <CardTitle className="font-headline font-semibold text-foreground">
               Profile Details
             </CardTitle>
-            <CardDescription className="text-muted-foreground">
+            <CardDescription className="text-muted-foreground text-xs">
               Display name shown across your organizations and administrative activities
             </CardDescription>
           </CardHeader>
-          <CardContent className="p-6 pt-0 space-y-4">
+          <CardContent className="p-5 sm:p-6 space-y-4">
             <div className="space-y-1.5 max-w-md">
               <Label htmlFor="display-name" className="text-xs font-medium text-foreground">
                 Display Name
@@ -549,15 +555,15 @@ export default function SettingsPage() {
 
         {/* 2. Administrative Email Change */}
         <Card className="bg-card border border-border shadow-none rounded-xl overflow-hidden">
-          <CardHeader className="p-6 pb-4">
+          <CardHeader className="p-5 sm:p-6 border-b border-border">
             <CardTitle className="font-headline font-semibold text-foreground">
               Administrative Email
             </CardTitle>
-            <CardDescription className="text-muted-foreground">
+            <CardDescription className="text-muted-foreground text-xs">
               Update your primary login address. A verification link will be sent to confirm ownership
             </CardDescription>
           </CardHeader>
-          <CardContent className="p-6 pt-0 space-y-4">
+          <CardContent className="p-5 sm:p-6 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label htmlFor="new-email" className="text-xs font-medium text-foreground">

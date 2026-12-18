@@ -3,16 +3,20 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import {
+  ArrowRightLeft,
+  Ban,
   Building2,
   Cable,
   Check,
+  CreditCard,
   ExternalLink,
-  Globe,
+  Inbox,
   LayoutDashboard,
   LifeBuoy,
   Mail,
   Settings,
-  ShieldAlert,
+  Settings2,
+  ShieldCheck,
   UserPlus,
   Users,
 } from "lucide-react"
@@ -27,7 +31,11 @@ import {
   CommandShortcut,
 } from "@/components/ui/command"
 import { useActiveOrg } from "@/hooks/use-active-org"
-import { buildOrgRoute } from "@/lib/org-routes"
+import {
+  buildAccountSettingsRoute,
+  buildEmailSettingsRoute,
+  buildOrgRoute,
+} from "@/lib/org-routes"
 import { useToast } from "@/hooks/use-toast"
 
 export function CommandPalette() {
@@ -35,6 +43,9 @@ export function CommandPalette() {
   const router = useRouter()
   const { orgs, activeOrg, activeOrgId, setActiveOrgId } = useActiveOrg()
   const { toast } = useToast()
+
+  const isMailActivated = Boolean(activeOrg?.mailServiceActive)
+  const monthlyOutboundLimit = Number(activeOrg?.mailMonthlyLimit || 0)
 
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -70,21 +81,17 @@ export function CommandPalette() {
   return (
     <CommandDialog open={open} onOpenChange={setOpen}>
       <CommandInput placeholder="Type a command, page, or organization (⌘K)..." />
-      <CommandList className="max-h-[360px]">
+      <CommandList className="max-h-[380px]">
         <CommandEmpty>No matching commands, pages, or organizations found.</CommandEmpty>
 
         <CommandGroup heading="Navigation">
           <CommandItem onSelect={() => navigate(buildOrgRoute("overview"))}>
             <LayoutDashboard className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
-            <span>Workspace Overview</span>
+            <span>Account Home</span>
             <CommandShortcut>Home</CommandShortcut>
           </CommandItem>
-          <CommandItem onSelect={() => navigate(buildOrgRoute("email", "users"))}>
-            <Mail className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
-            <span>Users &amp; Alias</span>
-          </CommandItem>
           <CommandItem onSelect={() => navigate("/migrations")}>
-            <Globe className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <ArrowRightLeft className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Data Migration</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate(buildOrgRoute("team"))}>
@@ -95,39 +102,78 @@ export function CommandPalette() {
             <Settings className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Account Settings</span>
           </CommandItem>
+          <CommandItem onSelect={() => navigate(buildAccountSettingsRoute("security"))}>
+            <ShieldCheck className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Account Security &amp; 2-Step Verification</span>
+          </CommandItem>
         </CommandGroup>
 
         <CommandSeparator />
 
-        <CommandGroup heading="Email Directory">
-          <CommandItem onSelect={() => navigate(buildOrgRoute("email", "users"))}>
-            <Mail className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
-            <span>Email: Users Directory</span>
-          </CommandItem>
-          <CommandItem onSelect={() => navigate(buildOrgRoute("email", "groups"))}>
-            <Users className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
-            <span>Email: Groups</span>
-          </CommandItem>
-          <CommandItem onSelect={() => navigate(buildOrgRoute("email", "suspended"))}>
-            <ShieldAlert className="mr-2 h-4 w-4 text-amber-600 dark:text-amber-400 group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
-            <span>Email: Suspended Accounts</span>
-          </CommandItem>
-          {activeOrg?.mailServiceActive && <CommandItem onSelect={() => navigate(buildOrgRoute("email", "settings") + "?panel=mcp")}>
-            <Cable className="mr-2 size-4 text-muted-foreground" />
-            <span>Email Settings: MCP &amp; Tools</span>
-          </CommandItem>}
-          <CommandItem onSelect={() => navigate(buildOrgRoute("email", "settings"))}>
-            <Settings className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
-            <span>Email Settings</span>
-          </CommandItem>
+        <CommandGroup heading="Email Service">
+          {activeOrg && !isMailActivated ? (
+            <CommandItem onSelect={() => navigate(buildOrgRoute("email"))}>
+              <Mail className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+              <span>Email Setup</span>
+            </CommandItem>
+          ) : (
+            <>
+              <CommandItem onSelect={() => navigate(buildOrgRoute("email", "users"))}>
+                <Mail className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                <span>Users &amp; Alias</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigate(buildOrgRoute("email", "groups"))}>
+                <Users className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                <span>Groups</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigate(buildOrgRoute("email", "shared"))}>
+                <Inbox className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                <span>Shared Inboxes</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigate(buildOrgRoute("email", "suspended"))}>
+                <Ban className="mr-2 h-4 w-4 text-amber-600 dark:text-amber-400 group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                <span>Paused &amp; Deleted</span>
+              </CommandItem>
+              {monthlyOutboundLimit >= 25000 && (
+                <CommandItem onSelect={() => navigate(buildOrgRoute("email", "governance"))}>
+                  <ShieldCheck className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                  <span>Security &amp; Compliance</span>
+                </CommandItem>
+              )}
+              <CommandItem onSelect={() => navigate(buildOrgRoute("email", "billing"))}>
+                <CreditCard className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                <span>Usage &amp; Subscription</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigate(buildEmailSettingsRoute("domain"))}>
+                <Settings2 className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                <span>Email Settings: Domain Setup (DNS)</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigate(buildEmailSettingsRoute("imap"))}>
+                <Settings2 className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                <span>Email Settings: IMAP &amp; POP</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigate(buildEmailSettingsRoute("mcp"))}>
+                <Cable className="mr-2 size-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                <span>Email Settings: MCP &amp; Tools</span>
+              </CommandItem>
+              <CommandItem onSelect={() => navigate(buildEmailSettingsRoute("advanced"))}>
+                <Settings2 className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+                <span>Email Settings: Advanced Settings</span>
+              </CommandItem>
+            </>
+          )}
         </CommandGroup>
 
         <CommandSeparator />
 
         <CommandGroup heading="Quick Actions">
-          <CommandItem onSelect={() => navigate("/management/team")}>
+          <CommandItem onSelect={() => navigate(buildOrgRoute("team"))}>
             <UserPlus className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
             <span>Invite Team Member</span>
+          </CommandItem>
+          <CommandItem onSelect={() => navigate("/migrations/new")}>
+            <ArrowRightLeft className="mr-2 h-4 w-4 text-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />
+            <span>Start New Migration</span>
           </CommandItem>
           <CommandItem onSelect={() => navigate("/support")}>
             <LifeBuoy className="mr-2 h-4 w-4 text-muted-foreground group-hover:!text-primary-foreground group-data-[selected='true']:!text-primary-foreground" />

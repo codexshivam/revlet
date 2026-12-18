@@ -71,7 +71,7 @@ export function PendingInvitationsBanner() {
             title: "2-Step Verification Required",
             description: "Enable 2-Step Verification in Account Settings before accepting privileged workspace access.",
           })
-          router.push("/management/settings")
+          router.push("/management/settings?section=security")
           return
         }
         throw new Error(res.error || "Could not accept invitation.")
@@ -89,7 +89,7 @@ export function PendingInvitationsBanner() {
         if (perms.every((p: string) => p.startsWith("DNS:"))) {
           router.push("/account/home")
         } else if (perms.every((p: string) => p.startsWith("Email:"))) {
-          router.push("/services/email")
+          router.push("/services/email/users")
         }
       }
     } catch (err: any) {

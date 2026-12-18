@@ -188,14 +188,14 @@ export function RecursiveSidebar({
             onClick={onNavigate}
             aria-current={isActive ? "page" : undefined}
             className={cn(
-              "w-full flex items-center justify-between px-2 rounded-lg text-xs transition-colors duration-150 group",
-              mobile ? "h-control-lg" : "h-control",
+              "w-full flex items-center justify-between px-3 rounded-lg text-[13px] transition-colors duration-150 group",
+              mobile ? "h-11" : "h-9",
               isActive
-                ? "bg-card text-foreground font-semibold border border-border shadow-xs"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground font-medium"
+                ? "bg-card text-foreground font-semibold border border-border"
+                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground font-medium border border-transparent"
             )}
           >
-            <div className="flex items-center gap-2 truncate">
+            <div className="flex items-center gap-2.5 truncate">
               <item.icon
                 aria-hidden="true"
                 className={cn(
@@ -215,34 +215,34 @@ export function RecursiveSidebar({
   return (
     <aside
       className={cn(
-        "w-60 bg-background border-r border-border flex flex-col shrink-0 select-none",
+        "w-64 bg-muted/30 dark:bg-background border-r border-border flex flex-col shrink-0 select-none",
         mobile
-          ? "w-full border-r-0 h-full max-h-full"
+          ? "w-full border-r-0 h-full max-h-full bg-background"
           : "hidden lg:flex h-screen max-h-screen sticky top-0"
       )}
     >
       {/* Brand Lockup */}
-      <div className="h-workspace-header px-4 shrink-0 flex items-center justify-between">
+      <div className="h-workspace-header px-4 border-b border-border shrink-0 flex items-center justify-between">
         <Link
           href="/account/home"
           onClick={onNavigate}
-          className="inline-flex items-center gap-2 hover:opacity-90 transition-opacity"
+          className="inline-flex items-center gap-2.5 hover:opacity-90 transition-opacity"
         >
           <img src="/brand/revlet-mark.svg" alt="Revlet Admin Center" className="w-6 h-6 shrink-0 dark:invert" />
-          <span className="font-bold text-[17px] tracking-tight text-foreground font-headline">
+          <span className="font-semibold text-[15px] tracking-tight text-foreground font-headline">
             Admin Center
           </span>
         </Link>
       </div>
 
       {/* Scrollable Navigation Sections */}
-      <nav aria-label="Primary navigation" className="flex-1 min-h-0 overflow-y-auto px-4 custom-scrollbar space-y-4 pb-4">
-        <div className="border-y border-border py-3">{renderNavList(generalItems)}</div>
-        {renderNavList(serviceItems)}
+      <nav aria-label="Primary navigation" className="flex-1 min-h-0 overflow-y-auto p-3 custom-scrollbar space-y-3">
+        <div>{renderNavList(generalItems)}</div>
+        <div className="border-t border-border/80 pt-3">{renderNavList(serviceItems)}</div>
       </nav>
 
       {/* Bottom Pinned Items */}
-      <div className="p-4 border-t border-border space-y-1 bg-background shrink-0 mt-auto">
+      <div className="p-3 border-t border-border space-y-0.5 bg-muted/30 dark:bg-background shrink-0 mt-auto">
         {bottomNavItems.map((item, idx) => {
           const isActive = isItemActive(item)
 
@@ -253,11 +253,11 @@ export function RecursiveSidebar({
               onClick={onNavigate}
               aria-current={isActive ? "page" : undefined}
               className={cn(
-                "w-full flex items-center gap-2 px-2 rounded-lg text-xs transition-colors duration-150 group",
-                mobile ? "h-control-lg" : "h-control",
+                "w-full flex items-center gap-2.5 px-3 rounded-lg text-[13px] transition-colors duration-150 group",
+                mobile ? "h-11" : "h-9",
                 isActive
-                  ? "bg-card text-foreground font-semibold border border-border shadow-xs"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground font-medium"
+                  ? "bg-card text-foreground font-semibold border border-border"
+                  : "text-muted-foreground hover:bg-muted/70 hover:text-foreground font-medium border border-transparent"
               )}
             >
               <item.icon
@@ -278,11 +278,11 @@ export function RecursiveSidebar({
             onClick={onNavigate}
             aria-current={pathname.startsWith("/support") ? "page" : undefined}
             className={cn(
-              "w-full flex items-center gap-2 px-2 rounded-lg text-xs transition-colors duration-150 group",
-              mobile ? "h-control-lg" : "h-control",
+              "w-full flex items-center gap-2.5 px-3 rounded-lg text-[13px] transition-colors duration-150 group",
+              mobile ? "h-11" : "h-9",
               pathname.startsWith("/support")
-                ? "bg-card text-foreground font-semibold border border-border shadow-xs"
-                : "text-muted-foreground hover:bg-muted hover:text-foreground font-medium"
+                ? "bg-card text-foreground font-semibold border border-border"
+                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground font-medium border border-transparent"
             )}
           >
             <LifeBuoy
@@ -302,8 +302,8 @@ export function RecursiveSidebar({
           rel="noopener noreferrer"
           onClick={onNavigate}
           className={cn(
-            "w-full flex items-center justify-between px-2 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors duration-150 group",
-            mobile ? "h-control-lg" : "h-control"
+            "w-full flex items-center justify-between px-3 rounded-lg text-[13px] font-medium text-muted-foreground hover:bg-muted/70 hover:text-foreground transition-colors duration-150 group border border-transparent",
+            mobile ? "h-11" : "h-9"
           )}
           title="Open RevletMail Webmail"
         >

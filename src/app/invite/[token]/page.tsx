@@ -83,7 +83,7 @@ export default function JoinWorkspaceInvitePage() {
       }
       const onlyEmail = perms.length > 0 && perms.every((p) => p.startsWith("Email:") || p.startsWith("Migration:"))
       if (onlyEmail) {
-        router.replace("/services/email")
+        router.replace("/services/email/users")
       } else {
         router.replace("/account/home")
       }
@@ -476,7 +476,7 @@ export default function JoinWorkspaceInvitePage() {
                       Enable an authenticator app, passkey, or recovery email in Account Settings before accepting privileged workspace access.
                     </p>
                     <Button asChild size="sm" variant="outline" className="h-control-sm bg-card border-rose-300 dark:border-rose-700 text-rose-900 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-950/40">
-                      <Link href="/management/settings">Open Account Settings →</Link>
+                      <Link href="/management/settings?section=security">Open Security Settings →</Link>
                     </Button>
                   </div>
                 )}

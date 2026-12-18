@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useRef } from "react"
 import dynamic from "next/dynamic"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
+import { buildAccountSettingsRoute, type AccountSettingsSection } from "@/lib/org-routes"
 import { DashboardShell } from "@/components/layout/dashboard-shell"
 import { PageHeader } from "@/components/layout/page-header"
 import { FeatureErrorBoundary } from "@/components/ui/feature-error-boundary"
@@ -43,11 +44,38 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 
+const VALID_SETTINGS_SECTIONS = new Set<AccountSettingsSection>(["profile", "security", "appearance", "privacy"])
+
+function parseSettingsSection(raw: string | null): AccountSettingsSection {
+  if (raw && VALID_SETTINGS_SECTIONS.has(raw as AccountSettingsSection)) {
+    return raw as AccountSettingsSection
+  }
+  return "profile"
+}
+
 export default function SettingsPage() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const { user, loading } = useUser()
   const { theme, resolvedTheme, ready, setTheme } = useTheme()
-  const [activeSection, setActiveSection] = useState<"profile" | "security" | "appearance" | "privacy">("profile")
+  const [activeSection, setActiveSectionState] = useState<AccountSettingsSection>(() =>
+    parseSettingsSection(searchParams.get("section"))
+  )
+
+  useEffect(() => {
+    setActiveSectionState(parseSettingsSection(searchParams.get("section")))
+  }, [searchParams])
+
+  const setActiveSection = (next: AccountSettingsSection) => {
+    setActiveSectionState(next)
+    if (typeof window !== "undefined") {
+      const target = buildAccountSettingsRoute(next)
+      const current = `${window.location.pathname}${window.location.search}`
+      if (target !== current) {
+        window.history.replaceState(null, "", target)
+      }
+    }
+  }
   const auth = useAuth()
   const db = useFirestore()
 

@@ -6,6 +6,7 @@ import { useUser } from "@/firebase"
 import { mailMcpAccess } from "@/app/actions/mail-mcp"
 import type { Policy } from "@/lib/mail-mcp-policy"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { StepUpMfaDialog } from "@/components/security/step-up-mfa-dialog"
 
 const modes = [
@@ -27,7 +28,7 @@ export function MailApiTools({ orgId }: { orgId: string }) {
   const { user } = useUser()
   const [data, setData] = useState<Awaited<ReturnType<typeof mailMcpAccess>>>()
   const [choice, setChoice] = useState<Policy>()
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(true)
   const [challenge, setChallenge] = useState(false)
   const [notice, setNotice] = useState("")
   const [copied, setCopied] = useState(false)
@@ -54,21 +55,40 @@ export function MailApiTools({ orgId }: { orgId: string }) {
       <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-6">
         <h2 className="text-base font-semibold">AI &amp; MCP Access</h2>
         <p className="text-muted-foreground">Set what connected assistants can do across this organization. Changes also apply to queued sends.</p>
-        {data && <fieldset disabled={busy} className="divide-y rounded-lg border">
-          <legend className="sr-only">Access policy</legend>
-          {modes.map(([value, label, detail]) =>
-            <label key={value} className="flex cursor-pointer items-start gap-3 p-4">
-              <input type="radio" name="mcp-policy" value={value} checked={choice === value} onChange={() => setChoice(value)} className="mt-1 accent-foreground" />
-              <span><span className="font-medium">{label}</span>
-                {data.policy === value && <span className="ml-2 rounded bg-muted px-2 py-0.5 text-xs">Current</span>}
-                <span className="mt-1 block text-muted-foreground">{detail}</span></span>
-            </label>)}
-        </fieldset>}
-        <div className="flex items-center gap-3">
-          {data ? <Button disabled={choice === data.policy} loading={busy} onClick={() => setChallenge(true)}>Save policy</Button>
-            : <Button variant="outline" loading={busy} onClick={() => sync()}>{busy ? "Checking access" : "Retry"}</Button>}
-          <span role="status" className="text-muted-foreground">{notice}</span>
-        </div>
+        {!data && busy ? (
+          <div className="space-y-4" aria-busy="true" aria-label="Loading AI and MCP access policy">
+            <div className="divide-y rounded-lg border">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex items-start gap-3 p-4">
+                  <Skeleton className="mt-1 h-4 w-4 rounded-full shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-4 w-28" />
+                    <Skeleton className="h-3.5 w-full max-w-md" />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <Skeleton className="h-control w-28 rounded-lg" />
+          </div>
+        ) : (
+          <>
+            {data && <fieldset disabled={busy} className="divide-y rounded-lg border">
+              <legend className="sr-only">Access policy</legend>
+              {modes.map(([value, label, detail]) =>
+                <label key={value} className="flex cursor-pointer items-start gap-3 p-4">
+                  <input type="radio" name="mcp-policy" value={value} checked={choice === value} onChange={() => setChoice(value)} className="mt-1 accent-foreground" />
+                  <span><span className="font-medium">{label}</span>
+                    {data.policy === value && <span className="ml-2 rounded bg-muted px-2 py-0.5 text-xs">Current</span>}
+                    <span className="mt-1 block text-muted-foreground">{detail}</span></span>
+                </label>)}
+            </fieldset>}
+            <div className="flex items-center gap-3">
+              {data ? <Button disabled={choice === data.policy} loading={busy} onClick={() => setChallenge(true)}>Save policy</Button>
+                : <Button variant="outline" onClick={() => sync()}>Retry</Button>}
+              <span role="status" className="text-muted-foreground">{notice}</span>
+            </div>
+          </>
+        )}
       </section>
       <section className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-6">
         <h2 className="text-base font-semibold">Connect an assistant</h2>

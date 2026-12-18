@@ -784,7 +784,7 @@ export async function updateMailCatchAll(
     let attemptedRemoval = false;
     let attemptedAddition = false;
     try {
-      if (oldTarget) {
+      if (oldTarget && oldTarget.stalwartAccountId) {
         attemptedRemoval = true;
         await routeMailbox(oldTarget, false);
       }

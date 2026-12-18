@@ -15,6 +15,7 @@ import {
 import { knownPackage, productFor } from '@/lib/billing-catalog';
 import { useUser } from '@/firebase';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import {
@@ -239,6 +240,31 @@ function OrganizationBilling({
       : `$${spec.monthlyPriceUsd.toFixed(2)}`;
   };
 
+  const formatBillingSubtext = (tier: RevletMailPlanTier) => {
+    if (interval !== 'annual') return 'Billed monthly';
+    const pkg = getPackageFor(tier, 'annual');
+    const currentPrice = pkg?.webBillingProduct?.currentPrice;
+    if (currentPrice && typeof currentPrice.amountMicros === 'number' && currentPrice.currency) {
+      const monthlyAmount = currentPrice.amountMicros / 1_000_000 / 12;
+      try {
+        const formatted = new Intl.NumberFormat(undefined, {
+          style: 'currency',
+          currency: currentPrice.currency,
+          maximumFractionDigits: currentPrice.currency === 'INR' || currentPrice.currency === 'JPY' ? 0 : 2,
+        }).format(monthlyAmount);
+        return `${formatted}/mo equivalent · 2 months free`;
+      } catch {
+        // Fall through to default formatting
+      }
+    }
+    const spec = REVLET_MAIL_PLANS[tier];
+    if (isIndiaOrNepalLocale) {
+      const monthlyEquivInr = Math.round(spec.annualPriceInr / 12).toLocaleString('en-IN');
+      return `₹${monthlyEquivInr}/mo equivalent · 2 months free`;
+    }
+    return `$${spec.annualMonthlyEquivalentUsd.toFixed(2)}/mo equivalent · 2 months free`;
+  };
+
   const handleUpgrade = async (tier: RevletMailPlanTier) => {
     if (!canManage) {
       toast({
@@ -369,7 +395,7 @@ function OrganizationBilling({
         <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
           <div className="rounded-lg border border-border bg-background/70 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-foreground">Monthly Email Sends</span>
+              <span className="font-semibold text-foreground">Monthly Send Quota</span>
               <span className="font-mono font-semibold tabular-nums text-foreground">
                 {monthlySent.toLocaleString()} / {monthlyLimit.toLocaleString()}
               </span>
@@ -404,7 +430,7 @@ function OrganizationBilling({
 
           <div className="rounded-lg border border-border bg-background/70 p-3.5 space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-foreground">Daily Sending Pace</span>
+              <span className="font-semibold text-foreground">Daily Send Quota</span>
               <span className="font-mono font-semibold tabular-nums text-foreground">
                 {dailySent.toLocaleString()} / {dailyLimit.toLocaleString()}
               </span>
@@ -491,7 +517,6 @@ function OrganizationBilling({
               : verified?.packageId === tierKey + '_' + interval;
             const isPro = tierKey === 'pro';
             const isPurchasing = purchasingTier === tierKey;
-            const monthlyEquivInr = Math.round(plan.annualPriceInr / 12).toLocaleString('en-IN');
 
             return (
               <div
@@ -519,23 +544,26 @@ function OrganizationBilling({
                 </div>
 
                 <div className="mt-4 pb-4 border-b border-border">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="font-headline text-3xl font-bold tracking-tight text-foreground">
-                      {formatDisplayPrice(tierKey)}
-                    </span>
-                    <span className="text-xs font-medium text-muted-foreground">
-                      {interval === 'annual' ? '/ year' : '/ month'}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] font-medium text-muted-foreground">
-                    {interval === 'annual'
-                      ? isIndiaOrNepalLocale
-                        ? `₹${monthlyEquivInr}/mo equivalent · 2 months free ($${plan.annualPriceUsd.toFixed(2)} USD)`
-                        : `$${plan.annualMonthlyEquivalentUsd.toFixed(2)}/mo equivalent · 2 months free (₹${plan.annualPriceInr.toLocaleString('en-IN')} INR IN/NP)`
-                      : isIndiaOrNepalLocale
-                        ? `Billed monthly · India & Nepal INR ($${plan.monthlyPriceUsd.toFixed(2)} USD)`
-                        : `Billed monthly · ₹${plan.monthlyPriceInr.toLocaleString('en-IN')} INR in India & Nepal`}
-                  </p>
+                  {loading && !assigned ? (
+                    <div className="space-y-2">
+                      <Skeleton className="h-9 w-32" />
+                      <Skeleton className="h-3.5 w-40" />
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="font-headline text-3xl font-bold tracking-tight tabular-nums text-foreground">
+                          {formatDisplayPrice(tierKey)}
+                        </span>
+                        <span className="text-xs font-medium text-muted-foreground">
+                          {interval === 'annual' ? '/ year' : '/ month'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] font-medium text-muted-foreground">
+                        {formatBillingSubtext(tierKey)}
+                      </p>
+                    </>
+                  )}
                 </div>
 
                 <ul className="mt-4 flex-1 space-y-2.5 text-xs text-foreground">

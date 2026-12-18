@@ -193,6 +193,7 @@ export default function EmailServiceAdminPage() {
     setDeactivationChallengeOrg(null)
     setCredentialStepUp(null)
     setRequiredDnsRecords([])
+    setCatchAllSyncStatus('active')
   }, [selectedOrgId])
   const [isSyncingDns, setIsSyncingDns] = useState(false)
 
@@ -321,14 +322,38 @@ export default function EmailServiceAdminPage() {
   }
 
   const setActiveTab = (nextTab: string, nextPanel?: string) => {
-    if (nextTab === activeTab && !nextPanel) return
+    if (nextTab === activeTab && (!nextPanel || nextPanel === settingsPanel)) return
     const url = new URL(window.location.href)
     url.pathname = `/services/email/${emailTabToSlug(nextTab)}`
     url.searchParams.delete("tab")
-    if (nextPanel && nextPanel !== "domain") url.searchParams.set("panel", nextPanel)
-    else url.searchParams.delete("panel")
+    if (nextTab === "settings" && nextPanel && nextPanel !== "domain") {
+      url.searchParams.set("panel", nextPanel)
+    } else {
+      url.searchParams.delete("panel")
+    }
     window.history.pushState(null, "", url.pathname + url.search + url.hash)
   }
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !selectedOrgId || !isEffectiveServiceActive) return
+    if (!emailPathname.startsWith("/services/email")) return
+    const canonicalPath = `/services/email/${emailTabToSlug(resolvedActiveTab)}`
+    const url = new URL(window.location.href)
+    const needsCanonical =
+      url.pathname !== canonicalPath ||
+      url.searchParams.has("tab") ||
+      (resolvedActiveTab === "settings" && settingsPanel === "domain" && url.searchParams.has("panel")) ||
+      (resolvedActiveTab !== "settings" && url.searchParams.has("panel"))
+    if (!needsCanonical) return
+    url.pathname = canonicalPath
+    url.searchParams.delete("tab")
+    if (resolvedActiveTab === "settings" && settingsPanel !== "domain") {
+      url.searchParams.set("panel", settingsPanel)
+    } else {
+      url.searchParams.delete("panel")
+    }
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash)
+  }, [emailPathname, isEffectiveServiceActive, resolvedActiveTab, selectedOrgId, settingsPanel])
   const [selectedUserOu, setSelectedUserOu] = useState<string>("ALL")
   const [userSearchQuery, setUserSearchQuery] = useState("")
   const [selectedGroupOu, setSelectedGroupOu] = useState<string>("ALL")
@@ -2931,9 +2956,15 @@ export default function EmailServiceAdminPage() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
                       <h2 id="email-domain-heading" className="text-base font-semibold text-foreground">Domain Connection</h2>
-                      <p className="text-sm leading-relaxed text-muted-foreground">{domainStatus}</p>
-                      {hasDomainRecords && !areCoreRecordsVerified && !isLoadingQuota && (
-                        <p className="text-sm text-muted-foreground">{verifiedCoreDnsCount} of {coreDnsRecords.length} required records verified</p>
+                      {isLoadingQuota && requiredDnsRecords.length === 0 ? (
+                        <Skeleton className="h-4 w-64 mt-1" />
+                      ) : (
+                        <>
+                          <p className="text-sm leading-relaxed text-muted-foreground">{domainStatus}</p>
+                          {hasDomainRecords && !areCoreRecordsVerified && !isLoadingQuota && (
+                            <p className="text-sm text-muted-foreground">{verifiedCoreDnsCount} of {coreDnsRecords.length} required records verified</p>
+                          )}
+                        </>
                       )}
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -2949,7 +2980,26 @@ export default function EmailServiceAdminPage() {
                     </div>
                   </div>
                   {setupError && <p role="alert" className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-sm text-red-900 dark:text-red-300">{setupError}</p>}
-                  <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} />
+                  {isLoadingQuota && requiredDnsRecords.length === 0 ? (
+                    <div className="rounded-lg border border-border bg-card overflow-hidden" aria-busy="true" aria-label="Loading DNS records">
+                      <div className="px-4 py-3 border-b border-border flex items-center justify-between">
+                        <Skeleton className="h-4 w-48" />
+                        <Skeleton className="h-4 w-4 rounded" />
+                      </div>
+                      <div className="divide-y divide-border">
+                        {[0, 1, 2, 3].map((i) => (
+                          <div key={i} className="px-4 py-3 grid grid-cols-[3rem_1fr_2fr_4rem] gap-3 items-center">
+                            <Skeleton className="h-4 w-10" />
+                            <Skeleton className="h-4 w-3/4" />
+                            <Skeleton className="h-4 w-full" />
+                            <Skeleton className="h-4 w-14 ml-auto" />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} />
+                  )}
                 </section>
               </TabsContent>
               <TabsContent value="imap">
@@ -3175,9 +3225,25 @@ export default function EmailServiceAdminPage() {
                       : `Messages to unknown @${selectedOrg.domain} addresses are rejected.`}
                   </p>
                   {catchAllSyncStatus !== 'active' && (
-                    <p className="text-xs text-amber-800 dark:text-amber-300" role="status">
-                      {catchAllSyncStatus === 'pending' ? 'Updating mail routing…' : 'Routing could not be verified. Choose the target again to retry.'}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-amber-800 dark:text-amber-300" role="status">
+                      <span>
+                        {catchAllSyncStatus === 'pending'
+                          ? 'Updating mail routing…'
+                          : 'Routing could not be verified. Retry or choose another target.'}
+                      </span>
+                      {catchAllSyncStatus === 'failed' && canManageMailService && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          disabled={isUpdatingCatchAll}
+                          onClick={() => void handleCatchAllTargetChange(catchAllUserId)}
+                          className="h-7 px-2.5 text-xs"
+                        >
+                          {isUpdatingCatchAll ? 'Retrying…' : 'Retry'}
+                        </Button>
+                      )}
+                    </div>
                   )}
                   <Select
                     value={catchAllUserId || "NONE"}

@@ -41,7 +41,7 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
       <footer className="w-full bg-card border-t border-border px-4 sm:px-8 lg:px-12 py-3.5 sm:py-4 flex items-center justify-center text-xs text-muted-foreground shrink-0">
         <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <a
-            href="https://revlet.me/security/whitepaper/"
+            href="https://revlet.me/security-whitepaper/"
             className="hover:text-foreground transition-colors"
           >
             Security Whitepaper

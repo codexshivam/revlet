@@ -1,20 +1,24 @@
 # Revlet Admin Center (app.revlet.me) — Complete Overview
 
-> `Revlet Admin Center` (`https://app.revlet.me`) — Multi-Tenant Business Email Administration & Migration Console by Revlet Platform (`https://revlet.me`)
+> `Revlet Admin Center` (`https://app.revlet.me`) — Multi-Tenant Business Email Administration & Migration Console by Revlet Platform (`https://revlet.me/`)
+
+Last Updated: 2026-12-19
 
 ## Overview
-Revlet Admin Center brings custom-domain business email administration, guided mail migration, compliance governance, and team access control together in one secure platform. Plans start at Standard (`$4.99/mo` USD · `₹400/mo` INR in India & Nepal) and Pro (`$44.99/mo` USD · `₹3,500/mo` INR in India & Nepal).
+Revlet Admin Center brings custom-domain business email administration (RevletMail / Revlet Mail), guided mail migration, compliance governance, Mail MCP policy control, and team access control together in one secure console. Plans are flat per organization with unlimited users: Standard (`$4.99/mo` USD worldwide including Nepal · `₹400/mo` INR in India only) and Pro (`$44.99/mo` USD worldwide including Nepal · `₹3,500/mo` INR in India only). Hard stops apply at monthly outbound caps with zero surprise overage billing.
 
 ## Core Capabilities
-- **Custom Domain Business Email (`/services/email`)**: Provision `@yourcompany.com` mailboxes, aliases, Organizational Units, groups, and bulk CSV onboarding. Automated checks for `MX`, `SPF`, `DKIM`, and `DMARC` plus 14-day soft-delete recovery.
-- **Guided Mail Migration (`/migrations`)**: Zero-downtime mailbox transfers from Google Workspace, Microsoft 365, IMAP, and MBOX/EML archives with MX cutover verification and delta sync.
-- **Shared Team Mailboxes (`/services/email/shared-inboxes`)**: Manage team addresses (`hello@`, `support@`, `billing@`) using individual staff sign-ins and synced sent folders without password sharing.
-- **Security, Governance & Team Permissions (`/services/email/compliance`, `/management/team`)**: Quarantine console, DLP rules, Legal Holds, SIEM audit logs (Pro), and scoped per-organization roles.
+- **Custom Domain Business Email (`/services/email`)**: Provision `@yourcompany.com` mailboxes, aliases, Organizational Units, Group Mails, and bulk CSV onboarding. Automated verification for `MX`, `SPF`, `DKIM`, and `DMARC` records plus 14-day recovery protection.
+- **Guided Mail Migration (`/migrations`)**: Zero-downtime mailbox transfers from Google Workspace, Microsoft 365, IMAP, and `.mbox`/`.eml` archives with MX cutover verification and delta sync.
+- **Shared Inboxes (`/services/email/shared-inboxes`)**: Manage team addresses (`hello@`, `support@`, `billing@`) using individual staff sign-ins and synced sent folders without password sharing.
+- **Security, Governance & Team Permissions (`/services/email/compliance`, `/management/team`)**: 90-day Quarantine console, DLP rules, Legal Holds, eDiscovery exports, 365-day SIEM audit logs (Pro), Mail MCP org policy (Draft-Only default; Allow All requires send/write scope; Disabled blocks access), and scoped per-organization RBAC roles.
 
 ## Knowledge Graph & Ecosystem
-- **Parent Brand**: Revlet Platform (`https://revlet.me`)
-- **Founder**: Shivam Yadav (`https://revlet.me/about/`)
-- **Webmail App**: `https://mail.revlet.me/login`
+- **Parent Brand**: Revlet (`Revlet Platform`, `https://revlet.me/`)
+- **Founder**: Shivam Yadav (`https://revlet.me/company/`)
+- **Founded**: December 2026
+- **Webmail App**: RevletMail (`https://mail.revlet.me/login`)
 - **Public Console Routes**: `https://app.revlet.me/signup`, `https://app.revlet.me/login`
-- **Social Channels**: Instagram (`https://www.instagram.com/revlet.me`), Facebook (`https://www.facebook.com/revletplatform`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revlet`), GitHub (`https://github.com/codexshivam/revlet`)
-- **Support**: `https://revlet.me/contact/` (`hello@revlet.me`)
+- **Documentation & Policies**: `https://revlet.me/docs/` · `https://revlet.me/security-whitepaper/` · `https://revlet.me/privacy/` · `https://revlet.me/terms/`
+- **Social Channels**: Facebook (`https://www.facebook.com/revletplatform`), Instagram (`https://www.instagram.com/revlet.me`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revletme`)
+- **Support**: `https://revlet.me/support/` (`hello@revlet.me`)

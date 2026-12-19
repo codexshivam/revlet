@@ -3012,7 +3012,7 @@ export default function EmailServiceAdminPage() {
                       </p>
                     </div>
                     <a
-                      href="https://revlet.me/docs/mailconfiguration"
+                      href="https://revlet.me/docs/imap-smtp-configuration/"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="text-xs font-medium text-foreground hover:text-foreground underline underline-offset-4"

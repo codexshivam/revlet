@@ -65,7 +65,7 @@ export default function ErrorBoundary({
         </div>
 
         <div className="pt-4 border-t border-border flex items-center justify-center gap-4 text-[11px] text-muted-foreground font-medium">
-          <a href="https://revlet.me/contact/" className="inline-flex items-center gap-1 hover:text-foreground transition-colors">
+          <a href="https://revlet.me/support/" className="inline-flex items-center gap-1 hover:text-foreground transition-colors">
             <HelpCircle className="w-3.5 h-3.5" />
             Contact Platform Support
           </a>

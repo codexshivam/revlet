@@ -105,7 +105,10 @@ export function MailApiTools({ orgId }: { orgId: string }) {
           </div>
         </div>
         <p className="text-muted-foreground">Sign in with OAuth or create a scoped token in RevletMail under Settings → API &amp; MCP. Copy the HTTP or local stdio configuration there.</p>
-        <Button asChild variant="outline"><a href="https://mail.revlet.me/mail/inbox?settings=mcp" target="_blank" rel="noopener noreferrer">Open API &amp; MCP <ExternalLink /></a></Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline"><a href="https://mail.revlet.me/mail/inbox?settings=mcp" target="_blank" rel="noopener noreferrer">Open API &amp; MCP <ExternalLink /></a></Button>
+          <Button asChild variant="ghost"><a href="https://revlet.me/docs/mail-mcp/" target="_blank" rel="noopener noreferrer">Read MCP setup guide <ExternalLink /></a></Button>
+        </div>
         <details className="border-t pt-4">
           <summary className="cursor-pointer font-medium">12 tools and required permissions</summary>
           <dl className="mt-3 space-y-3 text-xs">

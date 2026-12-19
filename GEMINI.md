@@ -14,24 +14,28 @@ Run these from `revlet/`:
 - Tests: `node --import tsx --test tests/*.test.ts`
 - Build: `npm run build` (`NODE_ENV=production next build`)
 - Security check: `npm run security:check` (`npm audit --audit-level=critical && tsc --noEmit && next lint`)
-- Secret scan: `gitleaks detect --source . --config .gitleaks.toml --no-git` (only `src/firebase/config.ts` is allowlisted in `.gitleaks.toml`)
+- Secret scan: `bash "../.agents/skills/revlet-security-audit/scripts/quick-audit.sh" .` (scoped `gitleaks --config .gitleaks.toml`, static danger checks, `npm audit`, typecheck, lint; only `src/firebase/config.ts` is allowlisted in `.gitleaks.toml`)
 
 ## Security & Architecture Invariants
 - **Server Actions (`"use server"`)**:
   - Never export internal helper functions from `"use server"` modules; move non-action helpers into a server-only module (`import 'server-only'`).
   - Every org-scoped Server Action must call `verifyUserOrgAccess` with explicit `requiredPermissions` and strict tenant and resource matching (fail closed when IDs are missing or mismatched).
 - **Firestore & Storage Rules**:
-  - Sensitive subcollections under `/organizations/{orgId}` (`secrets`, `privateSecrets`, `snsProcessedEvents`, and all `mail*` subcollections) must remain `allow read, write: if false;` (Admin SDK only).
+  - `/organizations/{orgId}` is `allow create, update, delete: if false;` (Admin SDK only); reads are strictly UID-bound (`ownerId`, `memberIds` with `email_verified == true`, or `admin == true`).
+  - All server-only subcollections (`secrets`, `privateSecrets`, `snsProcessedEvents`, `mail*`, `migrationBatches`, `migrationArchives`, `billingPrivate`, `billingProcessedEvents`, `dnsAuditLogs`, `teamAuditLogs`, `mcpTokens`, `mailSnoozes`, `system`, `system_zone_bindings`, `mailDomainBindings`, `privateMfa`, `mfaPasskeys`, `mfaChallenges`) must remain `allow read, write: if false;`.
   - Never allow client-side updates to `ownerId`, `domain`, `mailServiceActive`, or quota fields.
   - Never hardcode personal emails as SuperAdmin bypasses in `storage.rules` or `firestore.rules`; rely on custom claims (`request.auth.token.admin == true`).
-- **Cryptography & Webhooks**:
-  - Never fall back to hardcoded encryption keys or salts; fail fatally if required secret env vars are unset.
-  - Webhook endpoints (e.g., `/api/mail/v1/sns-bounce`) must validate `TopicArn` allowlists and deduplicate `MessageId`.
+- **Cryptography, Billing, Migrations & Webhooks**:
+  - Never fall back to hardcoded encryption keys or salts; fail fatally if required secret env vars are unset. Use constant-time comparison (`crypto.timingSafeEqual`) for internal secrets and HMAC signatures.
+  - Webhook and cron endpoints (`/api/mail/v1/sns-bounce`, `/api/mail/v1/mta-hook`, `/api/mail/v1/rspamd-webhook`, `/api/billing/revenuecat/webhook`, `/api/cron/schedule-run`) must verify auth/signatures, enforce `TopicArn` allowlists where applicable, and deduplicate event IDs in Firestore.
+  - Migration routes (`/api/migrations/archive-upload`, `/api/migrations/worker-callback`) must reject `.pst`, enforce the `50 MiB` cap, and verify HMAC callback signatures + org bindings.
+  - Billing `/api/billing/revenuecat/sync` derives plans/caps strictly from verified server state (INR copy is India-only; USD applies globally including Nepal).
+  - Mail domains use `/services/email/domains` (the standalone DNS zone manager was retired).
 - **Secrets**: Never open or log `.env.local` or `../firebase-adminsdk.json`. Use `.env.example` for schema reference.
 
 ## Workspace references
 
-Read `../AGENTS.md` when working inside Revlet Platform. For security reviews, consult `../.agents/skills/revlet-security-audit/SKILL.md`. For policy work, check `../docs/` and keep the copies in `../revlet-website/content/legal/` synchronized, including dates and versions. Verify compliance claims against current controls.
+Read `../AGENTS.md` when working inside Revlet Platform. Consult `../.agents/skills/revlet-security-audit/SKILL.md` (Edition 3.0) for security reviews and `../.agents/skills/revlet-brand-voice/SKILL.md` + `../branding-guidelines.pdf` (Edition 3.0, December 2026) for brand voice, `Plus Jakarta Sans` typography, WCAG 2.2 AA contrast, and closed-source entity facts (no project GitHub links). For policy work, check `../docs/` and keep the copies in `../revlet-website/content/legal/` synchronized, including dates and versions. Verify compliance claims against current controls.
 
 ## RevletMail (`mail.revlet.me`) Integration & Architecture
 - **Control Plane (`app.revlet.me` ↔ `mail.revlet.me`)**:

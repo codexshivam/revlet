@@ -265,7 +265,7 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
             </CardDescription>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Upgrade to the <strong>Pro plan ($44.99/mo · ₹3,500/mo IN/NP)</strong> in{" "}
+            Upgrade to the <strong>Pro plan ($44.99/mo · ₹3,500/mo in India)</strong> in{" "}
             <Link href="/services/email/billing" className="font-medium text-foreground underline underline-offset-4">
               Usage &amp; Subscription
             </Link>{" "}
@@ -292,7 +292,7 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
             </CardDescription>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Upgrade to the <strong>Pro plan ($44.99/mo · ₹3,500/mo IN/NP)</strong> in{" "}
+            Upgrade to the <strong>Pro plan ($44.99/mo · ₹3,500/mo in India)</strong> in{" "}
             <Link href="/services/email/billing" className="font-medium text-foreground underline underline-offset-4">
               Usage &amp; Subscription
             </Link>{" "}

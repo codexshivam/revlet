@@ -22,7 +22,7 @@ export const PAGE_SEO = {
     path: '/signup',
     title: 'Get Started — Revlet Admin Center | Business Email',
     description:
-      'Create your Revlet Admin Center account for custom-domain business email, guided migration, and team access starting at $4.99/mo (₹400/mo IN/NP).',
+      'Create your Revlet Admin Center account for custom-domain business email, guided migration, and team access starting at $4.99/mo (₹400/mo in India).',
     ogTitle: 'Get started with Revlet Admin Center',
     ogDescription: 'Custom-domain mailboxes, guided migration, and team access starting at $4.99/mo.',
     ogEyebrow: 'Get Started',
@@ -118,6 +118,8 @@ export function buildPageMetadata({
     },
     twitter: {
       card: 'summary_large_image',
+      site: '@revletme',
+      creator: '@revletme',
       title: resolvedOgTitle,
       description: resolvedOgDescription,
     },

@@ -756,7 +756,13 @@ export async function updateMailCatchAll(
     const orgUsers = orgRef.collection('mailUsers');
     const oldTarget = previousCatchAllUserId && previousCatchAllUserId !== resolvedUserId
       ? (await orgUsers.doc(previousCatchAllUserId).get()).data() : undefined;
+    if (previousCatchAllUserId && previousCatchAllUserId !== resolvedUserId && !oldTarget?.stalwartAccountId) {
+      throw new Error('Could not verify the previous catch-all mailbox. Check its mail server account before changing routing.');
+    }
     const routeMailbox = async (data: FirebaseFirestore.DocumentData, value: boolean) => {
+      if (typeof data.primaryEmail !== 'string' || !data.primaryEmail.trim().toLowerCase().endsWith('@' + domain.toLowerCase())) {
+        throw new Error('The catch-all mailbox must belong to the active domain.');
+      }
       if (!data.stalwartAccountId) throw new Error('The catch-all mailbox has no confirmed mail server account.');
       const accountId = await syncStalwartUserPrincipal({
         primaryEmail: data.primaryEmail,
@@ -765,6 +771,7 @@ export async function updateMailCatchAll(
         aliases: Array.isArray(data.aliases) ? data.aliases : [],
         domain,
         isCatchAllTarget: value,
+        requireExisting: true,
         expectedPrincipalId: data.stalwartAccountId,
       });
       if (!accountId || accountId !== data.stalwartAccountId) throw new Error('The mail server did not confirm the route.');

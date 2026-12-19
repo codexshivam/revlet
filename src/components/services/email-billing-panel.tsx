@@ -347,6 +347,22 @@ function OrganizationBilling({
     }
   };
 
+  if (canManage && !verified && (loading || syncing)) {
+    return (
+      <div role="status" aria-label="Loading email plan" className="space-y-6">
+        <div className="space-y-4 rounded-xl border bg-card p-5">
+          <Skeleton className="h-6 w-40" />
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-2 w-full" />
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <Skeleton className="h-64 rounded-xl" />
+          <Skeleton className="h-64 rounded-xl" />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* 1. Active Plan & Live Quota Summary */}
@@ -356,7 +372,7 @@ function OrganizationBilling({
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-headline text-base font-semibold text-foreground">
                 {activePlan?.name ??
-                  (verified?.legacy ? 'Legacy access' : verified ? 'No active plan' : 'Plan unverified')}
+                  (verified?.legacy ? 'Legacy access' : verified ? 'No active plan' : 'Plan details unavailable')}
               </h2>
               {activePlan && <span className={cn('inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold',days<=7?'border-amber-300 bg-amber-50 text-amber-900':'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300')}>{status}</span>}
             </div>

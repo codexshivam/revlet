@@ -4,13 +4,12 @@ import { FeatureErrorBoundary } from "@/components/ui/feature-error-boundary"
 import * as React from "react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
-import { LayoutDashboard, Globe, Mail, Users, WifiOff } from "lucide-react"
+import { WifiOff } from "lucide-react"
 import { guardOfflineAction, isClientOffline } from "@/lib/network-status"
 import { toast } from "@/hooks/use-toast"
 import { RecursiveSidebar } from "@/components/layout/recursive-sidebar"
 import { TopHeader } from "@/components/layout/top-header"
 import { BrandLoadingScreen } from "@/components/layout/brand-loading-screen"
-import { buildOrgRoute } from "@/lib/org-routes"
 import { cn } from "@/lib/utils"
 import { useUser } from "@/firebase"
 import { useActiveOrg } from "@/hooks/use-active-org"
@@ -339,59 +338,6 @@ function DashboardShellInner({
               </div>
             </div>
           </main>
-          {/* Compact mobile bottom navigation bar (44px+ touch targets) */}
-          <nav
-            aria-label="Mobile workspace navigation"
-            className="md:hidden shrink-0 border-t border-border bg-card grid grid-cols-4 px-1 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))]"
-          >
-            {[
-              {
-                label: "Home",
-                icon: LayoutDashboard,
-                href: buildOrgRoute("overview"),
-                active: pathname === "/account/home" || /^\/orgs\/[^/]+\/overview(?:\/|$)/.test(pathname || ""),
-              },
-              {
-                label: "Email",
-                icon: Mail,
-                href: buildOrgRoute("email", "users"),
-                active:
-                  pathname === "/services/email" ||
-                  (pathname || "").startsWith("/services/email/") ||
-                  /^\/orgs\/[^/]+\/email(?:\/|$)/.test(pathname || ""),
-              },
-              {
-                label: "Migrate",
-                icon: Globe,
-                href: "/migrations",
-                active:
-                  pathname === "/migrations" ||
-                  (pathname || "").startsWith("/migrations/"),
-              },
-              {
-                label: "Team",
-                icon: Users,
-                href: buildOrgRoute("team"),
-                active:
-                  pathname === "/management/team" ||
-                  (pathname || "").startsWith("/management/team/") ||
-                  /^\/orgs\/[^/]+\/team(?:\/|$)/.test(pathname || ""),
-              },
-            ].map((item) => (
-              <Link
-                key={item.label}
-                href={item.href}
-                aria-current={item.active ? "page" : undefined}
-                className={cn(
-                  "min-h-control-lg flex flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium transition-colors",
-                  item.active ? "text-foreground font-semibold" : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <item.icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{item.label}</span>
-              </Link>
-            ))}
-          </nav>
         </div>
       </div>
     </InsidePersistentShellContext.Provider>

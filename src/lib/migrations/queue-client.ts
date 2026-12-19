@@ -26,8 +26,12 @@ export function requireMigrationQueue(): Redis {
 
 export async function enqueueMigrationJobs(jobs: MigrationQueueJob[]) {
   const redis = requireMigrationQueue();
+  if (!jobs.length) return { transport: 'redis' as const, enqueued: 0 };
+  // Publish all chunks together so a failed later request cannot strand a partial batch.
+  const transaction = redis.multi();
   for (let i = 0; i < jobs.length; i += 100) {
-    await redis.rpush(REDIS_QUEUE_KEY, ...jobs.slice(i, i + 100).map(job => JSON.stringify(job)));
+    transaction.rpush(REDIS_QUEUE_KEY, ...jobs.slice(i, i + 100).map(job => JSON.stringify(job)));
   }
+  await transaction.exec();
   return { transport: 'redis' as const, enqueued: jobs.length };
 }

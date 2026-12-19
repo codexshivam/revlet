@@ -69,6 +69,7 @@ import {
   Inbox,
   CreditCard,
   Settings2,
+  Globe, MonitorSmartphone, Plug,
   ShieldCheck,
 } from "lucide-react"
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
@@ -194,6 +195,10 @@ export default function EmailServiceAdminPage() {
     setCredentialStepUp(null)
     setRequiredDnsRecords([])
     setCatchAllSyncStatus('active')
+    setIsUpdatingCatchAll(false)
+    setFailedCatchAllTarget(undefined)
+    setCatchAllUserId(null)
+    setCatchAllEmail(null)
   }, [selectedOrgId])
   const [isSyncingDns, setIsSyncingDns] = useState(false)
 
@@ -218,8 +223,6 @@ export default function EmailServiceAdminPage() {
       setDailyOutboundLimit(selectedOrg.mailDailyLimit ?? 100)
       setMonthlySentCount(selectedOrg.mailMonthlySent ?? 0)
       setDailySentCount(selectedOrg.mailDailySent ?? 0)
-      setCatchAllUserId(selectedOrg.mailCatchAllUserId ?? null)
-      setCatchAllEmail(selectedOrg.mailCatchAllEmail ?? null)
     }
   }, [selectedOrg])
 
@@ -480,6 +483,7 @@ export default function EmailServiceAdminPage() {
   const [deletingGroup, setDeletingGroup] = useState<MailGroupRecord | null>(null)
   const [isDeletingGroup, setIsDeletingGroup] = useState(false)
 
+  const [failedCatchAllTarget, setFailedCatchAllTarget] = useState<string | null | undefined>()
   const [isUpdatingCatchAll, setIsUpdatingCatchAll] = useState(false)
   const [catchAllSyncStatus, setCatchAllSyncStatus] = useState<'active' | 'pending' | 'failed'>('active')
   const [isDeactivateConfirmOpen, setIsDeactivateConfirmOpen] = useState(false)
@@ -1010,7 +1014,7 @@ export default function EmailServiceAdminPage() {
 
   // Catch-all handlers
   const handleCatchAllTargetChange = async (nextUserId: string | null) => {
-    if (!user || !selectedOrgId) return
+    if (!user || !selectedOrgId || isUpdatingCatchAll) return
     const targetOrgId = selectedOrgId
     setIsUpdatingCatchAll(true)
     try {
@@ -1019,6 +1023,7 @@ export default function EmailServiceAdminPage() {
       if (lifecycleOrgRef.current !== targetOrgId) return
       if (!res.success) throw new Error(res.error)
 
+      setFailedCatchAllTarget(undefined)
       setCatchAllUserId(res.data?.catchAllUserId ?? null)
       setCatchAllEmail(res.data?.catchAllEmail ?? null)
       setCatchAllSyncStatus("active")
@@ -1030,6 +1035,7 @@ export default function EmailServiceAdminPage() {
       })
     } catch (err: any) {
       if (lifecycleOrgRef.current !== targetOrgId) return
+      setFailedCatchAllTarget(nextUserId)
       setCatchAllSyncStatus('failed')
       toast({
         variant: "destructive",
@@ -1037,7 +1043,7 @@ export default function EmailServiceAdminPage() {
         description: err.message || "Could not update catch-all routing.",
       })
     } finally {
-      setIsUpdatingCatchAll(false)
+      if (lifecycleOrgRef.current === targetOrgId) setIsUpdatingCatchAll(false)
     }
   }
 
@@ -2946,10 +2952,15 @@ export default function EmailServiceAdminPage() {
           ===================================================================== */}
           <TabsContent value="settings" className="mt-0">
             <Tabs value={settingsPanel} onValueChange={value => setActiveTab("settings", value)} activationMode="manual" className="space-y-4">
-              <TabsList aria-label="Email settings" className="grid h-auto w-full grid-cols-2 gap-1 sm:w-fit sm:grid-cols-4">
-                {SETTINGS_PANELS.map(([value, label]) => (
-                  <TabsTrigger key={value} value={value} className="min-h-9 whitespace-normal px-2 sm:px-3">{label}</TabsTrigger>
-                ))}
+              <TabsList aria-label="Email settings" className="workspace-sections h-auto w-full justify-start rounded-none bg-transparent p-0 pb-2">
+                {SETTINGS_PANELS.map(([value, label]) => {
+                  const Icon = { domain: Globe, imap: MonitorSmartphone, mcp: Plug, advanced: Settings2 }[value]
+                  return (
+                    <TabsTrigger key={value} value={value} className="min-h-10 justify-start gap-2 whitespace-normal rounded-lg px-4 text-sm font-medium hover:bg-muted data-[state=active]:bg-secondary data-[state=active]:shadow-none">
+                      <Icon className="size-4 shrink-0" aria-hidden="true" />{label}
+                    </TabsTrigger>
+                  )
+                })}
               </TabsList>
               <TabsContent value="domain">
                 <section aria-labelledby="email-domain-heading" className="space-y-4 rounded-xl border border-border bg-card p-4 sm:p-6">
@@ -3218,7 +3229,7 @@ export default function EmailServiceAdminPage() {
               </TabsContent>
               <TabsContent value="advanced" className="divide-y divide-border rounded-xl border border-border bg-card">
                 <section className="space-y-3 p-4 sm:p-6">
-                  <h3 className="text-sm font-semibold text-foreground">Mail sent to unknown addresses</h3>
+                  <h3 className="text-sm font-semibold text-foreground">Catch-all routing</h3>
                   <p className="text-sm text-muted-foreground">
                     {catchAllEmail
                       ? `Messages to unknown @${selectedOrg.domain} addresses go to ${catchAllEmail}.`
@@ -3237,7 +3248,7 @@ export default function EmailServiceAdminPage() {
                           variant="outline"
                           size="xs"
                           disabled={isUpdatingCatchAll}
-                          onClick={() => void handleCatchAllTargetChange(catchAllUserId)}
+                          onClick={() => void handleCatchAllTargetChange(failedCatchAllTarget === undefined ? catchAllUserId : failedCatchAllTarget)}
                           className="h-7 px-2.5 text-xs"
                         >
                           {isUpdatingCatchAll ? 'Retrying…' : 'Retry'}
@@ -3247,7 +3258,7 @@ export default function EmailServiceAdminPage() {
                   )}
                   <Select
                     value={catchAllUserId || "NONE"}
-                    disabled={!canManageMailService || isUpdatingCatchAll || isLoadingDirectory || !hasLoadedDirectory}
+                    disabled={!canManageMailService || isUpdatingCatchAll || isLoadingQuota || isLoadingDirectory || !!directoryError || !hasLoadedDirectory}
                     onValueChange={(value) => handleCatchAllTargetChange(value === "NONE" ? null : value)}
                   >
                     <SelectTrigger aria-label="Where to send mail for unknown addresses" className="min-h-control-lg w-full max-w-md text-left">
@@ -3306,7 +3317,9 @@ export default function EmailServiceAdminPage() {
           )}
 
           <TabsContent value="billing" className="mt-0 focus-visible:outline-none">
-            {selectedOrgId && (
+            {selectedOrgId && (isLoadingQuota && lifecycleAccess?.orgId !== selectedOrgId ? (
+              <Skeleton role="status" aria-label="Loading plan details" className="h-48 w-full rounded-xl" />
+            ) : (
               <EmailBillingPanel
                 key={selectedOrgId}
                 orgId={selectedOrgId}
@@ -3323,7 +3336,7 @@ export default function EmailServiceAdminPage() {
                   setMonthlyOutboundLimit(monthlyLimit)
                 }}
               />
-            )}
+            ))}
           </TabsContent>
         </Tabs>
 

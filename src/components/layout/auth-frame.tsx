@@ -38,31 +38,15 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
       </main>
 
       {/* Bottom Footer */}
-      <footer className="w-full bg-card border-t border-border px-4 sm:px-8 lg:px-12 py-3.5 sm:py-4 flex items-center justify-center text-xs text-muted-foreground shrink-0">
-        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
-          <a
-            href="https://revlet.me/security-whitepaper/"
-            className="hover:text-foreground transition-colors"
-          >
-            Security Whitepaper
-          </a>
-          <span className="text-muted-foreground select-none">/</span>
-          <a
-            href="https://revlet.me/privacy/"
-            className="hover:text-foreground transition-colors"
-          >
-            Privacy Policy
-          </a>
-          <span className="text-muted-foreground select-none">/</span>
-          <a
-            href="https://revlet.me/terms/"
-            className="hover:text-foreground transition-colors"
-          >
-            Terms of Service
-          </a>
-          <span className="text-muted-foreground select-none">·</span>
-          <span>Powered by Revlet Platform</span>
-        </div>
+      <footer className="flex w-full shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-border bg-card px-4 py-4 text-xs text-muted-foreground sm:px-8 lg:px-12">
+        <nav aria-label="Legal" className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <a href="https://revlet.me/security-whitepaper/" className="hover:text-foreground">Security Whitepaper</a>
+          <span aria-hidden="true">|</span>
+          <a href="https://revlet.me/privacy/" className="hover:text-foreground">Privacy Policy</a>
+          <span aria-hidden="true">|</span>
+          <a href="https://revlet.me/terms/" className="hover:text-foreground">Terms of Service</a>
+        </nav>
+        <span>Powered by Revlet Platform</span>
       </footer>
     </div>
   )

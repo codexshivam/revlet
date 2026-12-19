@@ -820,6 +820,7 @@ export async function controlMigrationBatchAction(
       const taskUpdates: Array<{
         ref: FirebaseFirestore.DocumentReference;
         isDelta: boolean;
+        version: FirebaseFirestore.Timestamp;
         prevStatus: string;
         prevWorkerLeaseId: string | null;
         prevLastError: string | null;
@@ -832,6 +833,7 @@ export async function controlMigrationBatchAction(
         taskUpdates.push({
           ref: doc.ref,
           isDelta,
+          version: doc.updateTime,
           prevStatus: status,
           prevWorkerLeaseId: (doc.get('workerLeaseId') as string | null) ?? null,
           prevLastError: (doc.get('lastError') as string | null) ?? null,
@@ -849,6 +851,7 @@ export async function controlMigrationBatchAction(
         cutover: batchSnap.get('cutover'),
       };
 
+      let batchVersion = batchSnap.updateTime!;
       const rollbackState = async (committedCount: number) => {
         const rollbackTasks = taskUpdates.slice(0, committedCount);
         const firstChunk = rollbackTasks.slice(0, 399);
@@ -856,17 +859,16 @@ export async function controlMigrationBatchAction(
         rbFirst.update(batchRef, {
           status: prevBatchSnapshot.status,
           stats: prevBatchSnapshot.stats,
-          cutover: prevBatchSnapshot.cutover,
+          cutover: prevBatchSnapshot.cutover ?? FieldValue.delete(),
           updatedAt: new Date().toISOString(),
-        });
+        }, { lastUpdateTime: batchVersion });
         for (const u of firstChunk) {
           rbFirst.update(u.ref, {
             status: u.prevStatus,
             workerLeaseId: u.prevWorkerLeaseId,
             lastError: u.prevLastError,
-          });
+          }, { lastUpdateTime: u.version });
         }
-        await rbFirst.commit().catch(() => {});
         for (let i = 399; i < rollbackTasks.length; i += 400) {
           const rbChunk = adminDb.batch();
           for (const u of rollbackTasks.slice(i, i + 400)) {
@@ -874,10 +876,12 @@ export async function controlMigrationBatchAction(
               status: u.prevStatus,
               workerLeaseId: u.prevWorkerLeaseId,
               lastError: u.prevLastError,
-            });
+            }, { lastUpdateTime: u.version });
           }
-          await rbChunk.commit().catch(() => {});
+          await rbChunk.commit();
         }
+        // Restore the batch status only after all remaining tasks are back.
+        await rbFirst.commit();
       };
 
       // Commit batch + task transitions in <= 400-op chunks before Redis enqueue so workers always see runnable state
@@ -892,18 +896,21 @@ export async function controlMigrationBatchAction(
           ...(action === 'retry_failed' || delta ? { 'stats.failedMailboxes': 0 } : {}),
         }, { lastUpdateTime: batchSnap.updateTime! });
         for (const u of firstChunk) {
-          firstBatch.update(u.ref, { status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null });
+          firstBatch.update(u.ref, { status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null }, { lastUpdateTime: u.version });
         }
-        await firstBatch.commit();
+        const [batchWrite, ...taskWrites] = await firstBatch.commit();
+        batchVersion = batchWrite.writeTime;
+        firstChunk.forEach((task, index) => { task.version = taskWrites[index].writeTime; });
         committedTasks = firstChunk.length;
 
         for (let i = 399; i < taskUpdates.length; i += 400) {
           const chunk = taskUpdates.slice(i, i + 400);
           const nextBatch = adminDb.batch();
           for (const u of chunk) {
-            nextBatch.update(u.ref, { status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null });
+            nextBatch.update(u.ref, { status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null }, { lastUpdateTime: u.version });
           }
-          await nextBatch.commit();
+          const writes = await nextBatch.commit();
+          chunk.forEach((task, index) => { task.version = writes[index].writeTime; });
           committedTasks += chunk.length;
         }
       } catch (commitErr) {

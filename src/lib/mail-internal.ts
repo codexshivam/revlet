@@ -359,7 +359,10 @@ export async function syncStalwartUserPrincipal(params: {
     existingAcc = allList.find(matchesTarget) || null;
   }
 
-  if (params.requireExisting && !existingAcc) throw new Error('Existing mailbox could not be verified.');
+  if (params.requireExisting && (!matchesTarget(existingAcc) ||
+      (params.expectedPrincipalId && existingAcc.id !== params.expectedPrincipalId))) {
+    throw new Error('Existing mailbox could not be verified.');
+  }
   // Never create a brand-new Stalwart mailbox when suspending or deleting an account
   // that no longer exists on the mail server.
   if (!existingAcc && params.disabled) {

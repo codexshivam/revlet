@@ -261,9 +261,7 @@ export default function SupportPage() {
               Open a support ticket
             </CardTitle>
             <CardDescription className="text-muted-foreground">
-              {isProTier
-                ? "Priority queue enabled. Our engineering team responds within 4 business hours."
-                : "Describe your issue in detail. Our team typically responds within 24–48 business hours."}
+              Our team typically replies in under 8 hours.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-6 space-y-6">

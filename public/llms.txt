@@ -1,23 +1,29 @@
 # Revlet Admin Center (app.revlet.me)
 
-> Custom-domain business email administration (RevletMail), zero-downtime mail migration, shared team mailboxes, and organization permissions — powered by Revlet Platform.
+> Custom-domain business email administration (RevletMail), zero-downtime mail migration, shared team mailboxes, compliance governance, and organization permissions — powered by Revlet (`https://revlet.me/`).
 
-Revlet Admin Center helps businesses, schools, and teams administer custom-domain `@yourcompany.com` email, migrate from Google Workspace, Microsoft 365, IMAP, or archives, collaborate on shared team inboxes, and enforce compliance from one secure console.
+Revlet Admin Center helps businesses, schools, and teams administer custom-domain `@yourcompany.com` email (RevletMail / Revlet Mail), migrate from Google Workspace, Microsoft 365, IMAP, or `.mbox`/`.eml` archives, collaborate on Shared Inboxes and Group Mails, govern Mail MCP policies, and enforce compliance from one secure console.
+
+## Flat Workspace Pricing
+- **Standard ($4.99/mo · $49.90/yr USD worldwide including Nepal; ₹400/mo · ₹4,000/yr INR in India only)**: Unlimited users, unlimited Shared Inboxes & Group Mails, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients per rolling 24h, up to 25 aliases per user, Draft-Only Mail MCP, Implicit-TLS IMAP/POP3/SMTP (`mx.revlet.me`), and 14-day recovery protection.
+- **Pro ($44.99/mo · $449.90/yr USD worldwide including Nepal; ₹3,500/mo · ₹35,000/yr INR in India only)**: Everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients per rolling 24h, unlimited aliases, Legal Holds, eDiscovery exports, outbound DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
 
 ## What You Can Do in Revlet Admin Center
-- **Business Email (Standard $4.99/mo · ₹400/mo IN/NP & Pro $44.99/mo · ₹3,500/mo IN/NP)**: Unlimited users per organization, up to 25 aliases per user (unlimited on Pro), unlimited incoming mail, 1,000 (Standard) or 25,000 (Pro) monthly outbound sends, and 14-day recovery protection.
+- **Domain Verification**: Verify MX, SPF, 2048-bit DKIM, and DMARC records published with your DNS provider.
 - **Guided Mail Migration**: Transfer mail from Google Workspace, Microsoft 365, IMAP servers, or MBOX/EML archives with live progress, MX cutover verification, and delta sync.
-- **Shared Team Mailboxes**: Set up `hello@`, `support@`, and `billing@` with role-based access (`Full Access`, `Send-As`, `Read-Only`) and no shared passwords.
-- **Team & Multi-Organization Access**: Manage multiple companies or domains from one login with passkey-backed security.
+- **Shared Inboxes & Group Mails**: Set up `hello@`, `support@`, and `billing@` with role-based access and zero shared passwords.
+- **Team & Multi-Organization Access**: Manage multiple companies or domains from one login with passkey-backed security and least-privilege RBAC.
 
 ## Ecosystem & Official Links
-- **Marketing & Pricing**: https://revlet.me/ & https://revlet.me/pricing/
+- **Marketing & Pricing**: https://revlet.me/ · https://revlet.me/pricing/
 - **Admin Center Login**: https://app.revlet.me/login
 - **Get Started**: https://app.revlet.me/signup
-- **Webmail Login**: https://mail.revlet.me/login
-- **Help & Contact**: https://revlet.me/contact/ (`hello@revlet.me`)
+- **Webmail Login (RevletMail)**: https://mail.revlet.me/login
+- **Documentation**: https://revlet.me/docs/
+- **Company & Founder (Shivam Yadav)**: https://revlet.me/company/
+- **Help & Support**: https://revlet.me/support/ (`hello@revlet.me`)
 - **Official Social Channels**:
-  - Instagram: https://www.instagram.com/revlet.me
   - Facebook: https://www.facebook.com/revletplatform
+  - Instagram: https://www.instagram.com/revlet.me
   - X: https://x.com/revletme
-  - LinkedIn: https://www.linkedin.com/company/revlet
+  - LinkedIn: https://www.linkedin.com/company/revletme

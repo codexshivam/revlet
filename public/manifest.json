@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Revlet Platform",
-  "short_name": "Revlet",
-  "description": "Enterprise cloud infrastructure console for custom-domain business email, 1-second global DNS management, and secure team access.",
+  "name": "Revlet Admin Center",
+  "short_name": "Revlet Admin",
+  "description": "Multi-tenant business email administration console for RevletMail custom-domain email, zero-downtime migration, Shared Inboxes, and compliance.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

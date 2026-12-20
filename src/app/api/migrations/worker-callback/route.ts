@@ -1,3 +1,4 @@
+import { archiveCheckpoint, exhaustedDelivery } from '@/lib/migrations/delivery';
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getStorage } from 'firebase-admin/storage';
@@ -81,6 +82,8 @@ function sanitizeWatermark(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const src = raw as Record<string, unknown>;
   const out: Record<string, unknown> = {};
+  const archive = archiveCheckpoint(src.archive);
+  if (archive) out.archive = archive;
   if (typeof src.gmailHistoryId === 'string' && src.gmailHistoryId.length <= 128) {
     out.gmailHistoryId = src.gmailHistoryId;
   }
@@ -172,6 +175,19 @@ export async function POST(req: NextRequest) {
     const taskRef = batchRef.collection('mailboxes').doc(taskId);
     const denied = () => NextResponse.json({ ok: false, error: 'Inactive lease' }, { status: 409 });
     const skip = () => NextResponse.json({ ok: true, skip: true });
+    if (action === 'exhausted') {
+      if (!Number.isFinite(Date.parse(body.enqueuedAt))) return denied();
+      return await adminDb.runTransaction(async tx => {
+        const [batch, task] = await tx.getAll(batchRef, taskRef);
+        if (!batch.exists || !task.exists) return skip();
+        const result = exhaustedDelivery(batch.data()!, task.data()!, body.enqueuedAt, Date.now());
+        if (result === 'skip') return skip();
+        if (result === 'busy') return denied();
+        tx.update(taskRef, result.task);
+        tx.update(batchRef, result.batch);
+        return NextResponse.json({ ok: true });
+      });
+    }
     if (action === 'lease') {
       await prepareCryptoSecrets();
       const initial = await taskRef.get();
@@ -187,6 +203,8 @@ export async function POST(req: NextRequest) {
         if (!batch.exists || !task.exists || !secret.exists ||
             !['queued', 'running', 'delta_running'].includes(batch.get('status')) ||
             !['queued', 'syncing', 'delta_syncing'].includes(task.get('status'))) return skip();
+        // Older workers omit the timestamp until the rolling upgrade completes.
+        if (body.enqueuedAt && task.get('enqueuedAt') && task.get('enqueuedAt') !== body.enqueuedAt) return skip();
         // The Redis delivery becomes visible after 180 seconds without renewal.
         if (task.get('workerLeaseId') && Date.parse(task.get('workerHeartbeatAt')) > Date.now() - 120_000) {
           return denied();

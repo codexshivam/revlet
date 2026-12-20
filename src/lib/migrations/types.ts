@@ -187,6 +187,7 @@ export interface MigrationMailboxTask {
     percent: number;
   };
   watermark: {
+    archive?: { offset: number; migratedMessages: number; skippedDuplicates: number; migratedBytes: number };
     gmailHistoryId?: string;
     graphDeltaLinks?: Record<string, string>;
     imapFolderUids?: Record<string, { uidValidity: number; lastUid: number }>;
@@ -195,6 +196,7 @@ export interface MigrationMailboxTask {
   lastError?: string | null;
   archiveStoragePath?: string | null;
   archiveExt?: 'mbox' | 'eml' | null;
+  enqueuedAt?: string | null;
   workerLeaseId?: string | null;
   workerHeartbeatAt?: string | null;
   startedAt: string | null;

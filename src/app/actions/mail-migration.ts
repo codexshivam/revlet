@@ -695,6 +695,7 @@ export async function createAndLaunchMigrationBatchAction(
               percent: 0,
             },
             watermark: {},
+            enqueuedAt: nowIso,
             lastError: null,
             workerLeaseId: null,
             workerHeartbeatAt: null,
@@ -821,6 +822,7 @@ export async function controlMigrationBatchAction(
         ref: FirebaseFirestore.DocumentReference;
         isDelta: boolean;
         version: FirebaseFirestore.Timestamp;
+        prevEnqueuedAt: string | null;
         prevStatus: string;
         prevWorkerLeaseId: string | null;
         prevLastError: string | null;
@@ -834,6 +836,7 @@ export async function controlMigrationBatchAction(
           ref: doc.ref,
           isDelta,
           version: doc.updateTime,
+          prevEnqueuedAt: doc.get('enqueuedAt') ?? null,
           prevStatus: status,
           prevWorkerLeaseId: (doc.get('workerLeaseId') as string | null) ?? null,
           prevLastError: (doc.get('lastError') as string | null) ?? null,
@@ -864,7 +867,7 @@ export async function controlMigrationBatchAction(
         }, { lastUpdateTime: batchVersion });
         for (const u of firstChunk) {
           rbFirst.update(u.ref, {
-            status: u.prevStatus,
+            enqueuedAt: u.prevEnqueuedAt, status: u.prevStatus,
             workerLeaseId: u.prevWorkerLeaseId,
             lastError: u.prevLastError,
           }, { lastUpdateTime: u.version });
@@ -873,7 +876,7 @@ export async function controlMigrationBatchAction(
           const rbChunk = adminDb.batch();
           for (const u of rollbackTasks.slice(i, i + 400)) {
             rbChunk.update(u.ref, {
-              status: u.prevStatus,
+              enqueuedAt: u.prevEnqueuedAt, status: u.prevStatus,
               workerLeaseId: u.prevWorkerLeaseId,
               lastError: u.prevLastError,
             }, { lastUpdateTime: u.version });
@@ -896,7 +899,7 @@ export async function controlMigrationBatchAction(
           ...(action === 'retry_failed' || delta ? { 'stats.failedMailboxes': 0 } : {}),
         }, { lastUpdateTime: batchSnap.updateTime! });
         for (const u of firstChunk) {
-          firstBatch.update(u.ref, { status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null }, { lastUpdateTime: u.version });
+          firstBatch.update(u.ref, { enqueuedAt: nowIso, status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null }, { lastUpdateTime: u.version });
         }
         const [batchWrite, ...taskWrites] = await firstBatch.commit();
         batchVersion = batchWrite.writeTime;
@@ -907,7 +910,7 @@ export async function controlMigrationBatchAction(
           const chunk = taskUpdates.slice(i, i + 400);
           const nextBatch = adminDb.batch();
           for (const u of chunk) {
-            nextBatch.update(u.ref, { status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null }, { lastUpdateTime: u.version });
+            nextBatch.update(u.ref, { enqueuedAt: nowIso, status: u.isDelta ? 'delta_syncing' : 'queued', workerLeaseId: null, lastError: null }, { lastUpdateTime: u.version });
           }
           const writes = await nextBatch.commit();
           chunk.forEach((task, index) => { task.version = writes[index].writeTime; });
@@ -1021,6 +1024,7 @@ export async function controlMigrationMailboxAction(
       }
 
       const snapshot = {
+        enqueuedAt: task.get('enqueuedAt') ?? null,
         taskStatus: status,
         pausedByOperator: Boolean(task.get('pausedByOperator')),
         workerLeaseId: (task.get('workerLeaseId') as string | null) ?? null,
@@ -1030,6 +1034,7 @@ export async function controlMigrationMailboxAction(
 
       tx.update(taskRef, {
         status: action === 'pause' ? 'paused' : action === 'delta_sync' ? 'delta_syncing' : 'queued',
+        enqueuedAt: action === 'pause' ? null : nowIso,
         pausedByOperator: action === 'pause',
         workerLeaseId: null,
         lastError: null,
@@ -1059,6 +1064,7 @@ export async function controlMigrationMailboxAction(
       } catch {
         const rb = adminDb.batch();
         rb.update(taskRef, {
+          enqueuedAt: prevState.enqueuedAt,
           status: prevState.taskStatus,
           pausedByOperator: prevState.pausedByOperator,
           workerLeaseId: prevState.workerLeaseId,

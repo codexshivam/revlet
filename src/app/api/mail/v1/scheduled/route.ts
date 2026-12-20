@@ -1,3 +1,4 @@
+import { matchesScheduledRetry } from '@/lib/email/scheduled-retry';
 import { canDispatchMcp } from '@/lib/mail-mcp';
 import { handleApiError } from '@/lib/security/api-error';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
@@ -175,7 +176,7 @@ export async function POST(req: NextRequest) {
       const existing = await tx.get(ref);
       if (existing.exists) {
         const prev = existing.data();
-        if (prev?.payloadHash && prev.payloadHash !== payloadHash) {
+        if (!matchesScheduledRetry(prev, record, payloadHash)) {
           return { conflict: true as const };
         }
         return { conflict: false as const, saved: prev };
@@ -186,7 +187,7 @@ export async function POST(req: NextRequest) {
     });
     if (txOutcome.conflict) {
       return NextResponse.json(
-        { ok: false, error: 'Scheduled message ID already exists with different content. Please retry.' },
+        { ok: false, error: 'This request was already used. Check Scheduled and Sent before sending again.' },
         { status: 409 }
       );
     }

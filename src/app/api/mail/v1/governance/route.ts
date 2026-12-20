@@ -144,7 +144,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (type === 'quarantine') {
-      const id = await persistQuarantine(body);
+      const id = await persistQuarantine({...body,original:undefined});
       return NextResponse.json({ ok: true, id });
     }
 

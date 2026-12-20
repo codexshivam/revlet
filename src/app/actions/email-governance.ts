@@ -1,5 +1,6 @@
 'use server';
 
+import { prepareRelease } from '@/lib/quarantine-release';
 import { log } from '@/lib/observability/logger';
 import { actionFailure } from '@/lib/security/api-error';
 import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
@@ -129,6 +130,7 @@ export interface QuarantineItemRecord {
   reason: 'SPAM' | 'DLP' | 'PHISHING' | 'ATTACHMENT_POLICY';
   matchedRule: string;
   score: number;
+  canRelease: boolean;
   status: 'quarantined' | 'release_pending' | 'release_failed' | 'released' | 'deleted';
   receivedAt: string;
 }
@@ -298,7 +300,8 @@ export async function getGovernanceOverview(idToken: string, orgId: string) {
       return {
         id: d.id,
         sender: String(v.sender || ''),
-        recipients: Array.isArray(v.recipients) ? v.recipients : [],
+        canRelease: !!v.vault && !v.releaseBlocked && !v.rspamd && !v.bodyTruncated && !(v.expireAt?.toMillis?.() <= Date.now()),
+        recipients: v.rspamd ? [] : [...(v.to||[]),...(v.cc||[])],
         subject: String(v.subject || ''),
         snippet: String(v.snippet || ''),
         reason: v.reason || 'DLP',
@@ -557,7 +560,10 @@ export async function exportEDiscoveryBundle(
       .map((d) => ({ id: d.id, ...d.data() }))
       .filter((o) => filterMatch(o, 'createdAt'));
     const quarantinedEvidence = quarSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
+      .map((d) => {
+        const {vault,bcc,...row}=d.data();
+        return {id:d.id,...row,recipients:row.rspamd?[]:[...(row.to||[]),...(row.cc||[])],preserved:!!vault};
+      })
       .filter((o) => filterMatch(o, 'receivedAt'));
 
     const exportedAt = new Date().toISOString();
@@ -855,7 +861,7 @@ export async function resolveQuarantineItem(
       .collection('mailQuarantine')
       .doc(safeItemId);
 
-    let auditSubject = '';
+
 
     if (decision === 'released') {
       const boundDomain = await assertActiveMailDomainBinding(orgId, auth.orgData);
@@ -882,47 +888,8 @@ export async function resolveQuarantineItem(
             error: `Sender "${senderEmail}" does not belong to this organization's verified domain (@${boundDomain}).`,
           };
         }
-        const recipients: string[] = Array.isArray(fd.recipients)
-          ? fd.recipients
-              .map((r: unknown) => String(r || '').toLowerCase().trim())
-              .filter((r: string) => r.includes('@'))
-          : [];
-        if (!senderEmail || recipients.length === 0) {
-          return {
-            outcome: 'missing_fields' as const,
-            error: 'Quarantined message is missing sender or recipient details and cannot be released.',
-          };
-        }
-
-        if (!Array.isArray(fd.to) || fd.to.length === 0) {
-          return {
-            outcome: 'incomplete' as const,
-            error: 'Original To/Cc/Bcc recipient roles were not recorded for this quarantined item; automated release is blocked to prevent exposing Bcc recipients.',
-          };
-        }
-        if (fd.bodyTruncated === true) {
-          return {
-            outcome: 'incomplete' as const,
-            error: 'This quarantined message body was truncated at capture and cannot be safely released automatically.',
-          };
-        }
-        if (Array.isArray(fd.attachments) && fd.attachments.length > 0) {
-          return {
-            outcome: 'incomplete' as const,
-            error: 'This quarantined message had attachments that are not preserved in quarantine storage and cannot be released intact.',
-          };
-        }
-
-        const toList: string[] = fd.to
-          .map((r: unknown) => String(r || '').toLowerCase().trim())
-          .filter((r: string) => r.includes('@'));
-        const ccList: string[] = Array.isArray(fd.cc)
-          ? fd.cc.map((r: unknown) => String(r || '').toLowerCase().trim()).filter((r: string) => r.includes('@'))
-          : [];
-        const bccList: string[] = Array.isArray(fd.bcc)
-          ? fd.bcc.map((r: unknown) => String(r || '').toLowerCase().trim()).filter((r: string) => r.includes('@'))
-          : [];
-
+        if (!fd.vault || fd.vault.id !== safeItemId || fd.releaseBlocked || fd.bodyTruncated) return {outcome:'incomplete' as const,
+          error:'Only complete preserved moderation items can be released.'};
         tx.update(itemRef, {
           status: 'release_pending',
           releaseAttemptedBy: auth.email || auth.uid,
@@ -932,13 +899,7 @@ export async function resolveQuarantineItem(
         return {
           outcome: 'claimed' as const,
           senderEmail,
-          recipients,
-          toList,
-          ccList,
-          bccList,
-          subject: String(fd.subject || '(Released Message)'),
-          bodyText: String(fd.bodyText || fd.snippet || ''),
-          bodyHtml: typeof fd.bodyHtml === 'string' && fd.bodyHtml.trim() ? fd.bodyHtml : '',
+          vault:fd.vault,
         };
       });
 
@@ -952,14 +913,12 @@ export async function resolveQuarantineItem(
       }
       if (
         claimResult.outcome === 'wrong_domain' ||
-        claimResult.outcome === 'missing_fields' ||
         claimResult.outcome === 'incomplete'
       ) {
         return { success: false, error: claimResult.error };
       }
 
-      const { senderEmail, toList, ccList, bccList, subject, bodyText, bodyHtml } = claimResult;
-      auditSubject = subject;
+      const { senderEmail,vault } = claimResult;
 
       let deliveryError: string | null = null;
       let uncertain=false;
@@ -978,9 +937,11 @@ export async function resolveQuarantineItem(
             mbList.find((m) => (m.role || '').toLowerCase() === 'sent') ||
             mbList.find((m) => (m.role || '').toLowerCase() === 'inbox') ||
             mbList[0];
-          const sentMailboxId = sentMb?.id || 'e';
-          const identityId = idList[0]?.id || 'b';
-          const envelopeRcpts = Array.from(new Set([...toList, ...ccList, ...bccList]));
+          const sentMailboxId=sentMb?.id;
+          const identityId=idList.find(row=>row.email?.toLowerCase()===senderEmail)?.id;
+          if(!sentMailboxId||!identityId)throw Error('Sender identity unavailable');
+          const release=await prepareRelease(orgId,senderEmail,acc.id,vault);
+          const {to:toList,cc:ccList,addresses:envelopeRcpts,saved:{subject,bodyText,bodyHtml}}=release;
           uncertain=true;
           const jmapRes = await callStalwartJmap([
             [
@@ -989,6 +950,8 @@ export async function resolveQuarantineItem(
                 accountId: acc.id,
                 create: {
                   relMsg: {
+                    'header:X-Revlet-Submission':release.marker,
+                    ...(release.files.length?{attachments:release.files}:{}),
                     mailboxIds: { [sentMailboxId]: true },
                     keywords: { $seen: true },
                     from: [{ name: senderEmail.split('@')[0], email: senderEmail }],
@@ -1031,11 +994,14 @@ export async function resolveQuarantineItem(
           if (!emailSetResp?.created?.relMsg?.id || !subSetResp?.created?.relSub?.id) {
             uncertain=!(emailSetResp?.notCreated?.relMsg || subSetResp?.notCreated?.relSub);
             deliveryError = 'Mail server did not confirm the release.';
+            if(!uncertain) await release.finalize();
+          } else {
+            await release.finalize(subSetResp.created.relSub.id);
           }
         }
-      } catch (releaseErr: any) {
-        deliveryError = 'Mail server delivery failed. Try again.';
-        log('error', 'Quarantine release delivery failed', { action: 'email-governance.release', orgId, error: releaseErr });
+      } catch {
+        deliveryError = 'Could not verify the archive, sender, quota, scan or submission. Check before retrying.';
+        log('error', 'Quarantine release delivery failed', { action: 'email-governance.release', orgId });
       }
 
       if (deliveryError) {
@@ -1049,7 +1015,7 @@ export async function resolveQuarantineItem(
           actorUid: auth.uid,
           actorEmail: auth.email,
           action: uncertain ? 'QUARANTINE_RELEASE_UNCONFIRMED' : 'QUARANTINE_RELEASE_FAILED',
-          target: auditSubject ? `${safeItemId} (${auditSubject})` : safeItemId,
+          target: safeItemId,
           metadata: { error: deliveryError },
         });
         if (uncertain) return {success:false,error:'Delivery is unconfirmed. Review provider history before retrying.'};
@@ -1085,7 +1051,7 @@ export async function resolveQuarantineItem(
       if (deleteOutcome.outcome === 'in_progress') {
         return { success: false, error: 'Cannot delete while a release attempt is in progress.' };
       }
-      auditSubject = deleteOutcome.subject;
+
     }
 
     await logMailAuditEvent({
@@ -1093,7 +1059,7 @@ export async function resolveQuarantineItem(
       actorUid: auth.uid,
       actorEmail: auth.email,
       action: decision === 'released' ? 'QUARANTINE_RELEASED' : 'QUARANTINE_DELETED',
-      target: auditSubject ? `${safeItemId} (${auditSubject})` : safeItemId,
+      target: safeItemId,
     });
 
     return { success: true };

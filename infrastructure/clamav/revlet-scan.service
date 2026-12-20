@@ -1,0 +1,29 @@
+[Unit]
+Description=Revlet authenticated mail scanner
+After=network-online.target docker.service clamav-daemon.service
+Wants=docker.service clamav-daemon.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+SupplementaryGroups=clamav
+LoadCredential=scan:/etc/revlet-scan/credential
+ExecStart=/usr/bin/python3 -I -B /opt/revlet-scan/scan.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=172.18.0.0/16
+MemoryMax=180M
+TasksMax=10
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

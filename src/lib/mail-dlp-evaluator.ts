@@ -1,3 +1,4 @@
+import {inspectionRequired,inspectMessage,type HeldFile,type InspectedMessage} from '@/lib/mail-inspection';
 import { dangerousAttachment } from '@/lib/attachment-safety';
 import { adminDb } from '@/firebase/admin';
 import { logMailAuditEvent as emitSiemAuditEvent } from '@/lib/mail-internal';
@@ -71,7 +72,8 @@ export async function evaluateOutboundGovernance(input: {
   bodyText: string;
   bodyHtml: string;
   inspectionText?: string;
-  attachments?: Array<{ name: string; type?: string; filenameVerified?: boolean }>;
+  rawMime?:string;
+  attachments?: Array<HeldFile & {filenameVerified?:boolean}>;
 }): Promise<{
   allowed: boolean;
   quarantined?: boolean;
@@ -88,6 +90,19 @@ export async function evaluateOutboundGovernance(input: {
       action: 'ATTACHMENT_BLOCKED', target: input.senderEmail });
     return { allowed: false, blockReason: 'Executable or misleading attachment blocked.',
       bodyText: input.bodyText, bodyHtml: input.bodyHtml };
+  }
+  let original:InspectedMessage|undefined;
+  if (inspectionRequired()) {
+    try {
+      const inspected=await inspectMessage(input);
+      if (!inspected.clean) {
+        await emitSiemAuditEvent({orgId:input.orgId,actorUid:input.actorUid,action:'MALWARE_BLOCKED',target:input.senderEmail});
+        return {allowed:false,blockReason:'Blocked by malware protection.',bodyText:input.bodyText,bodyHtml:input.bodyHtml};
+      }
+      original=inspected.saved;
+    } catch {
+      return {allowed:false,policyUnavailable:true,blockReason:'Content scanning unavailable. Try again later.',bodyText:input.bodyText,bodyHtml:input.bodyHtml};
+    }
   }
   const isPaidPlan = resolveOrgPlanTier(orgSnap.data()) === 'pro';
   const [rules, transport] = await Promise.all([
@@ -139,7 +154,7 @@ export async function evaluateOutboundGovernance(input: {
           snippet: input.bodyText.slice(0, 140),
           bodyText: input.bodyText,
           bodyHtml: input.bodyHtml,
-          attachments: input.attachments,
+          attachments: input.attachments?.map(({name,type})=>({name,type})), original,
           reason: 'ATTACHMENT_POLICY',
           matchedRule: `${tr.name} (${hit.name})`,
           score: 100,
@@ -176,7 +191,7 @@ export async function evaluateOutboundGovernance(input: {
           snippet: input.bodyText.slice(0, 140),
           bodyText: input.bodyText,
           bodyHtml: input.bodyHtml,
-          attachments: input.attachments,
+          attachments: input.attachments?.map(({name,type})=>({name,type})), original,
           reason: 'DLP',
           matchedRule: `${tr.name} (External Moderation)`,
           score: 90,
@@ -229,9 +244,9 @@ export async function evaluateOutboundGovernance(input: {
           snippet: input.bodyText.slice(0, 140),
           bodyText: input.bodyText,
           bodyHtml: input.bodyHtml,
-          attachments: input.attachments,
+          attachments: input.attachments?.map(({name,type})=>({name,type})), original,
           reason: 'DLP',
-          matchedRule: dlp.name,
+          releaseBlocked:dlp.action==='block',matchedRule: dlp.name,
           score: 98,
         }).then(() => true, () => false);
         if (!stored) return quarantineUnavailable;
@@ -249,7 +264,7 @@ export async function evaluateOutboundGovernance(input: {
         actorEmail: input.senderEmail,
         action: 'DLP_WARNING_TRIGGERED',
         target: dlp.name,
-        metadata: { recipients: input.recipients, subject: input.subject },
+        metadata: { recipientCount: input.recipients.length },
       });
     }
   }

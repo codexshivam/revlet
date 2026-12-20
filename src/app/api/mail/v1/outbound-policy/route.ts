@@ -10,7 +10,8 @@ const payload = z.object({
   orgId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/), actorUid: z.string().min(1).max(320),
   senderEmail: z.string().email(), recipients: addresses.min(1), to: addresses.optional(),
   cc: addresses.optional(), bcc: addresses.optional(), subject: z.string(), bodyText: z.string(), bodyHtml: z.string(),
-  attachments: z.array(z.object({ name: z.string(), type: z.string().optional(), filenameVerified: z.boolean().optional() })).optional(),
+  attachments: z.array(z.object({ name: z.string(), blobId:z.string().optional(),size:z.number().optional(),
+    cid:z.string().optional(),disposition:z.enum(['inline','attachment']).optional(),type: z.string().optional(), filenameVerified: z.boolean().optional() })).optional(),
 });
 
 export async function POST(req: Request) {

@@ -44,11 +44,11 @@ export function QuarantineSection({ quarantineItems, busy, onResolve }: Quaranti
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={busy}
+                    disabled={busy || !item.canRelease}
                     onClick={() => onResolve(item.id, "released")}
                   >
                     <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600 dark:text-emerald-400" />
-                    {item.status === "release_failed" ? "Retry release" : "Release"}
+                    {!item.canRelease ? "Release unavailable" : item.status === "release_failed" ? "Retry release" : "Release"}
                   </Button>
                   <Button
                     size="sm"

@@ -1,3 +1,4 @@
+import {protect} from './quarantine-vault';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import { logMailAuditEvent } from '@/lib/mail-internal';
@@ -22,19 +23,22 @@ export async function persistQuarantine(body: Record<string, any>) {
   const holdsSnap = await orgRef.collection('mailLegalHolds').where('status', '==', 'active').limit(1).get();
   const underLegalHold = !holdsSnap.empty;
 
+  if(body.original && (body.original.orgId!==orgId || body.original.senderEmail!==senderEmail)) throw Error('Invalid original');
+  const vault=body.original ? await protect(body.original) : null;
+  const visible=new Set([...(body.to || []),...(body.cc || [])]);
   const data: Record<string, any> = {
     sender: senderEmail,
     orgDomain: orgDomain || null,
-    recipients: Array.isArray(body.recipients) ? body.recipients : [],
+    recipients: Array.isArray(body.recipients) ? body.recipients.filter((r:string)=>visible.has(r)) : [],
     to: Array.isArray(body.to) ? body.to : null,
     cc: Array.isArray(body.cc) ? body.cc : null,
-    bcc: Array.isArray(body.bcc) ? body.bcc : null,
+    vault, releaseBlocked:!!body.releaseBlocked || body.reason==='ATTACHMENT_POLICY' || !vault,
     subject: body.subject || '(No Subject)',
-    snippet: body.snippet || '',
-    bodyText: rawBodyText.slice(0, maxChars),
-    bodyHtml: rawBodyHtml.slice(0, maxChars),
-    bodyTruncated,
-    attachments: Array.isArray(body.attachments) ? body.attachments.slice(0, 50) : [],
+    snippet: '',
+    bodyText: '',
+    bodyHtml: '',
+    bodyTruncated:vault?false:bodyTruncated,
+    attachments: Array.isArray(body.attachments) ? body.attachments.slice(0,50).map((a:any)=>({name:String(a.name||''),type:String(a.type||'')})) : [],
     reason: body.reason || 'DLP',
     matchedRule: body.matchedRule || 'Policy Match',
     score: typeof body.score === 'number' ? body.score : 95,
@@ -50,11 +54,12 @@ export async function persistQuarantine(body: Record<string, any>) {
     data.expireAt = Timestamp.fromMillis(Date.now() + days * 24 * 60 * 60 * 1000);
   }
 
-  const ref = await adminDb
+  const collection = adminDb
     .collection('organizations')
     .doc(orgId)
-    .collection('mailQuarantine')
-    .add(data);
+    .collection('mailQuarantine');
+  const ref = vault ? collection.doc(vault.id) : await collection.add(data);
+  if (vault) await ref.create(data);
 
   await logMailAuditEvent({
     orgId,
@@ -62,7 +67,7 @@ export async function persistQuarantine(body: Record<string, any>) {
     actorEmail: body.sender,
     action: 'MESSAGE_QUARANTINED',
     target: ref.id,
-    metadata: { reason: body.reason, matchedRule: body.matchedRule, subject: body.subject },
+    metadata: { reason: body.reason, matchedRule: body.matchedRule },
   });
 
   return ref.id;

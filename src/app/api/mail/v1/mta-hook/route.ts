@@ -95,7 +95,9 @@ export async function POST(req: Request) {
     const submissionId = 'smtp_' + createHash('sha256').update(JSON.stringify([org.id, primary, parsed.messageId || null, [...recipients].sort(), raw])).digest('hex');
     const gov = await evaluateOutboundGovernance({ orgId: org.id, actorUid: user.id, senderEmail: sender,
       recipients, subject: parsed.subject || '', bodyText: text, bodyHtml: html,
-      inspectionText: inspection.nested.join('\n'), attachments: inspection.attachments,
+      rawMime:raw,inspectionText: inspection.nested.join('\n'), attachments: [
+        ...inspection.attachments, ...parsed.attachments.map(a=>({name:a.filename||'attachment',type:a.contentType,
+          cid:a.cid,disposition:a.contentDisposition==='inline'?'inline' as const:'attachment' as const,content:a.content}))],
       to: addresses(parsed.to), cc: addresses(parsed.cc), bcc: recipients.filter((v: string) => !visible.includes(v.toLowerCase())) });
     if (!gov.allowed) await recordEvent(org.id, {
       channel: 'SMTP', traceId: submissionId, eventId: gov.policyUnavailable ? 'unavailable' : 'policy',

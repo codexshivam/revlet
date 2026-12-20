@@ -37,7 +37,17 @@ Restores are additive into the same account and origin. Reconcile partial import
 
 With JDK 25, Firebase CLI, Node 24 and installed dependencies, start the disposable test project from revlet.
 
-    FIREBASE_SERVICE_ACCOUNT_KEY=emulator-only firebase emulators:exec --only firestore --project demo-revlet-release 'node --import tsx tests/delivery-emulator.integration.ts'
+    FIREBASE_SERVICE_ACCOUNT_KEY=emulator-only firebase emulators:exec --only firestore,storage --project demo-revlet-release 'node --import tsx tests/delivery-emulator.integration.ts'
     node --import tsx --test tests/*.test.ts
 
 The fixture seeds alpha.test and beta.test only in the emulator. It tests tenant attribution, duplicate callbacks, client denial, incorrect bindings, replayed reports and sign-in changes. For full staging add an isolated Stalwart 1.1.1 host, independent mailbox and storage credentials, a non-delivering SMTP sink and two synthetic users in each tenant. Do not reuse production credentials, DNS, billing, Redis, Firebase or delivery tokens. Run the phase acceptance cases in the workspace backlog before marking the release complete.
+
+## Outbound inspection and quarantine
+
+Run infrastructure/clamav/scan.py under revlet-scan.service on the mail host. Provision the systemd scan credential and Admin Center REVLET_SCAN_SECRET from the same protected value. Expose only POST /internal/mail-scan through the MX reverse proxy. Keep 8892 private and verify the proxy container address after any network recreation. Require 403 on invalid authentication and a clean result with matching digest for a harmless fixture. Check the service, proxy firewall and shared credential if submissions defer. Never bypass a failed scan. The gateway accepts up to 24 MiB per request. Large composed messages are inspected as body and individual files. Encrypted archives and scanner engine limits require separate controls.
+
+The Admin Center stores protected moderation originals under mail-quarantine in private Firebase Storage. Preserve token encryption keys throughout retention. Only the original active primary sender can be used for release. Recheck the envelope, scan and reserve quota before submission. Sender aliases, incomplete or expired records, blocked attachments and hard policy blocks cannot be released. The release reconstructs the message and keeps blind addresses envelope-only. It does not provide byte-identical transport replay. Reconcile release_pending against provider history before taking any further action. The metadata expiry removes access to wrapped keys. Object cleanup requires a separate reconciler that respects holds. Do not set unconditional bucket expiry on this prefix.
+
+## Staging profile checklist
+
+Create a separate Firebase project with email sign-in, Firestore and private Storage. Apply the repository rules and indexes there. Use separate Admin Center and webmail branches with the staging project identifiers, staging Stalwart URL, new internal and event secrets, token encryption key and test-only storage. Provision an isolated scanner and set REVLET_SCAN_ORIGIN to the staging HTTPS origin before use. Restrict all delivery to an SMTP sink and deny Internet mail egress. Use synthetic messages with distinct To, Cc and Bcc recipients, an attachment and a content ID. Compare the received contents and audience after release. Disconnect only the staging scanner and confirm temporary refusal. Restore to a disposable system and measure both the recovery time and latest recovered timestamp. Record results without passwords, message bodies or signed URLs.

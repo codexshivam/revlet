@@ -5,7 +5,7 @@ import { actionFailure } from '@/lib/security/api-error';
 import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
 import crypto from 'crypto';
 import dns from 'dns/promises';
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldPath, FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import { assertStepUpMfa, hasOrgPermission, verifyUserOrgAccess } from '@/app/actions/auth-helper';
 import { invalidateOrgCache } from '@/lib/cache/upstash';
@@ -114,7 +114,8 @@ const PUBLIC_DNS_CACHE_TTL_MS = 60_000;
 async function resolvePublicDnsRecords(
   domain: string,
   dkimConfig: OrgDkimConfig,
-  bypassCache = false
+  bypassCache = false,
+  onUnavailable?: () => void
 ): Promise<Array<{ type: string; name: string; content: string; priority?: number }>> {
   const normalizedDomain = domain.toLowerCase().trim().replace(/\.$/, '');
   if (!normalizedDomain) return [];
@@ -142,8 +143,11 @@ async function resolvePublicDnsRecords(
   const withTimeout = <T>(promise: Promise<T>, ms = 2500): Promise<T | null> =>
     Promise.race([
       promise,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
-    ]).catch(() => null);
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('DNS timeout')), ms)),
+    ]).catch(error => {
+      if (!['ENODATA', 'ENOTFOUND'].includes(error?.code)) onUnavailable?.();
+      return null;
+    });
 
   if (dkimConfig.mode === 'byodkim') {
     const dkimName = `${dkimConfig.selector}._domainkey.${normalizedDomain}`;
@@ -430,6 +434,43 @@ async function claimMailDomain(orgId: string, domain: string) {
   });
 }
 
+// Rotate a bounded batch independently of the retention and billing work.
+export async function monitorMailDomains() {
+  const checkpoint = adminDb.collection('system').doc('mailDomainMonitor');
+  const cursor = (await checkpoint.get()).get('cursor');
+  const active = adminDb.collection('organizations').where('mailServiceActive', '==', true)
+    .orderBy(FieldPath.documentId()).limit(10);
+  const batch = await (cursor ? active.startAfter(cursor) : active).get();
+  const checks = await Promise.allSettled(batch.docs.map(async org => {
+    const domain = String(org.get('domain') || '').trim().toLowerCase();
+    const config = readOrgDkimConfig(org.data());
+    if (!domain || !config) return 'unconfigured';
+    let unavailable = false;
+    const live = await resolvePublicDnsRecords(domain, config, true, () => { unavailable = true; });
+    const records = buildRequiredDnsRecords(domain, config, live);
+    const missing = unavailable ? [] : records.filter(r => !r.verified).map(r => r.id);
+    const status = unavailable ? 'unknown' : missing.length ? 'attention' : 'healthy';
+    const checkedAt = new Date().toISOString();
+    const previous = org.get('mailDnsHealth');
+    const lastHealthy = status === 'healthy' ? checkedAt :
+      previous?.domain === domain ? previous.lastHealthy || null : null;
+    await adminDb.runTransaction(async tx => {
+      const current = await tx.get(org.ref);
+      if (current.get('domain') !== org.get('domain') || !current.get('mailServiceActive') ||
+          JSON.stringify(readOrgDkimConfig(current.data()!)) !== JSON.stringify(config)) return;
+      tx.update(org.ref, { mailDnsHealth: { domain, checkedAt, status, missing, lastHealthy } });
+    });
+    if (previous?.status !== status || JSON.stringify(previous?.missing) !== JSON.stringify(missing)) {
+      await logMailAuditEvent({ orgId: org.id, actorUid: 'domain-monitor',
+        action: 'MAIL_DNS_HEALTH_CHANGED', target: domain, metadata: { status, missing } });
+    }
+    return status;
+  }));
+  await checkpoint.set({ cursor: batch.size === 10 ? batch.docs[9].id : null });
+  return { checked: checks.length, failed: checks.filter(c => c.status === 'rejected').length,
+    attention: checks.filter(c => c.status === 'fulfilled' && c.value !== 'healthy').length };
+}
+
 export async function getMailServiceState(idToken: string, orgId: string) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
   try {
@@ -453,6 +494,11 @@ export async function getMailServiceState(idToken: string, orgId: string) {
         mailImapPopDefaults: orgData.mailImapPopDefaults || null,
         mailServiceActive: Boolean(orgData.mailServiceActive),
         dnsServiceActive,
+        dnsHealth: orgData.mailDnsHealth?.domain === domain ? {
+          checkedAt: String(orgData.mailDnsHealth.checkedAt),
+          lastHealthy: String(orgData.mailDnsHealth.lastHealthy || ''),
+          status: String(orgData.mailDnsHealth.status),
+        } : null,
         canManageMailService: hasOrgPermission(permissions, "Email: Admin"),
         canCreateMailAccounts: hasOrgPermission(permissions, ["Email: Add", "Email: Admin"]),
         canDeactivateMailService: isOwner,

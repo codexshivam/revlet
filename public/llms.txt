@@ -5,8 +5,8 @@
 Revlet Admin Center helps businesses, schools, and teams administer custom-domain `@yourcompany.com` email (RevletMail / Revlet Mail), migrate from Google Workspace, Microsoft 365, IMAP, or `.mbox`/`.eml` archives, collaborate on Shared Inboxes and Group Mails, govern Mail MCP policies, and enforce compliance from one secure console.
 
 ## Flat Workspace Pricing
-- **Standard ($4.99/mo · $49.90/yr USD worldwide including Nepal; ₹400/mo · ₹4,000/yr INR in India only)**: Unlimited users, unlimited Shared Inboxes & Group Mails, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients per rolling 24h, up to 25 aliases per user, Draft-Only Mail MCP, Implicit-TLS IMAP/POP3/SMTP (`mx.revlet.me`), and 14-day recovery protection.
-- **Pro ($44.99/mo · $449.90/yr USD worldwide including Nepal; ₹3,500/mo · ₹35,000/yr INR in India only)**: Everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients per rolling 24h, unlimited aliases, Legal Holds, eDiscovery exports, outbound DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
+- **Standard ($4.99/mo · $49.90/yr USD globally; ₹400/mo · ₹4,000/yr INR in India only)**: Unlimited users, unlimited Shared Inboxes & Group Mails, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients per rolling 24h, up to 25 aliases per user, Draft-Only Mail MCP, Implicit-TLS IMAP/POP3/SMTP (`mx.revlet.me`), and 14-day recovery protection.
+- **Pro ($44.99/mo · $449.90/yr USD globally; ₹3,500/mo · ₹35,000/yr INR in India only)**: Everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients per rolling 24h, unlimited aliases, Legal Holds, eDiscovery exports, outbound DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
 
 ## What You Can Do in Revlet Admin Center
 - **Domain Verification**: Verify MX, SPF, 2048-bit DKIM, and DMARC records published with your DNS provider.
@@ -27,3 +27,8 @@ Revlet Admin Center helps businesses, schools, and teams administer custom-domai
   - Instagram: https://www.instagram.com/revlet.me
   - X: https://x.com/revletme
   - LinkedIn: https://www.linkedin.com/company/revletme
+
+## Regional rates per organization
+- Standard costs USD 4.99 monthly or 49.90 annually, INR 400 monthly or 4,000 annually in India, and NPR 400 monthly or 4,000 annually in Nepal.
+- Pro costs USD 44.99 monthly or 449.90 annually, INR 3,500 monthly or 35,000 annually in India, and NPR 3,500 monthly or 35,000 annually in Nepal.
+- Enterprise costs USD 149.99 monthly or 1,499.90 annually, INR 12,500 monthly or 125,000 annually in India, and NPR 12,500 monthly or 125,000 annually in Nepal. Contact sales at hello@revlet.me.

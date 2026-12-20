@@ -1,6 +1,8 @@
 "use client"
 
 
+import { previewOffboarding, finishOffboarding } from "@/app/actions/offboarding"
+import { MailLogs } from "@/components/services/mail-logs"
 import { DashboardShell } from "@/components/layout/dashboard-shell"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -146,6 +148,7 @@ const EMAIL_SECTIONS = [
   { value: "groups", label: "Groups", icon: Users },
   { value: "shared", label: "Shared Inboxes", icon: Inbox },
   { value: "suspended", label: "Paused & Deleted", icon: Ban },
+  { value: "logs", label: "Email logs", icon: Search },
   { value: "governance", label: "Security & Compliance", icon: ShieldCheck },
   { value: "billing", label: "Usage & Subscription", icon: CreditCard },
   { value: "settings", label: "Email Settings", icon: Settings2 },
@@ -161,6 +164,7 @@ export default function EmailServiceAdminPage() {
   const [hasLoadedDirectory, setHasLoadedDirectory] = useState(false)
   const [directoryError, setDirectoryError] = useState<string | null>(null)
   const [groupLoadError, setGroupLoadError] = useState<string | null>(null)
+  const [departure, setDeparture] = useState<{ org: string; uid: string; confirmation: string } | null>(null)
   const [credentialStepUp, setCredentialStepUp] = useState<{
     type: "password" | "mfa"
     orgId: string
@@ -214,6 +218,7 @@ export default function EmailServiceAdminPage() {
   const [dailySentCount, setDailySentCount] = useState<number>(() => selectedOrg?.mailDailySent ?? 0)
   const [catchAllUserId, setCatchAllUserId] = useState<string | null>(() => selectedOrg?.mailCatchAllUserId ?? null)
   const [catchAllEmail, setCatchAllEmail] = useState<string | null>(() => selectedOrg?.mailCatchAllEmail ?? null)
+  const [dnsHealth, setDnsHealth] = useState<{ org: string; checkedAt: string; lastHealthy: string; status: string } | null>(null)
   const [requiredDnsRecords, setRequiredDnsRecords] = useState<MailRequiredDnsRecord[]>([])
 
   useEffect(() => {
@@ -687,6 +692,7 @@ export default function EmailServiceAdminPage() {
               setCatchAllEmail(stateRes.data.catchAllEmail)
               setCatchAllSyncStatus(stateRes.data.catchAllSyncStatus)
               setMailPurgeScheduledAt(stateRes.data.mailPurgeScheduledAt || null)
+              setDnsHealth(stateRes.data.dnsHealth ? { org: selectedOrgId, ...stateRes.data.dnsHealth } : null)
               setRequiredDnsRecords(stateRes.data.requiredDnsRecords)
             } else {
               setLifecycleAccess(null)
@@ -1317,6 +1323,24 @@ export default function EmailServiceAdminPage() {
       })
     } finally {
       setIsMutatingAlias(false)
+    }
+  }
+
+  async function reviewDeparture(target: MailUserRecord) {
+    if (!user || !selectedOrgId) return
+    try {
+      const info = await previewOffboarding(await user.getIdToken(), selectedOrgId, target.id)
+      if (lifecycleOrgRef.current !== selectedOrgId) return
+      const message = [
+        "Remove employee access for " + info.email + "?",
+        "Revoke all sessions, MCP access and " + info.devices + " device passwords.",
+        "Remove from groups: " + (info.groups.join(", ") || "None"),
+        "Remove shared access: " + (info.shared.join(", ") || "None"),
+        "Prevent pending sends. Mail stays suspended. Review administrator roles and arrange any handover separately.",
+      ].join("\n")
+      if (window.confirm(message)) setDeparture({ org: selectedOrgId, uid: target.id, confirmation: JSON.stringify(info) })
+    } catch {
+      toast({ title: "Could not review mailbox access", variant: "destructive" })
     }
   }
 
@@ -2740,6 +2764,9 @@ export default function EmailServiceAdminPage() {
                               align="end"
                               className="w-48 bg-card border border-border shadow-md rounded-xl p-1"
                             >
+                              <DropdownMenuItem onSelect={() => void reviewDeparture(u)}>
+                                Offboard employee
+                              </DropdownMenuItem>
                               <DropdownMenuItem
                                 onSelect={() => handleSuspendOrReactivateUser(u, false)}
                                 className="group gap-2 py-2 text-xs cursor-pointer rounded-md focus:bg-primary focus:text-primary-foreground data-[highlighted]:bg-primary data-[highlighted]:text-primary-foreground [&>svg]:text-muted-foreground [&>svg]:focus:text-primary-foreground [&>svg]:data-[highlighted]:text-primary-foreground"
@@ -3009,7 +3036,15 @@ export default function EmailServiceAdminPage() {
                       </div>
                     </div>
                   ) : (
+                    <>
+                    {dnsHealth && dnsHealth.org === selectedOrgId && (
+                      <p className="text-sm text-muted-foreground">
+                        Last scheduled DNS check · {new Date(dnsHealth.checkedAt).toLocaleString()} · {dnsHealth.status === "healthy" ? "All records verified" : dnsHealth.status === "unknown" ? "Resolver unavailable" : "Review records"}
+                        {dnsHealth.lastHealthy && dnsHealth.status !== "healthy" && " · Last verified " + new Date(dnsHealth.lastHealthy).toLocaleString()}
+                      </p>
+                    )}
                     <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} />
+                    </>
                   )}
                 </section>
               </TabsContent>
@@ -3302,6 +3337,10 @@ export default function EmailServiceAdminPage() {
             </Tabs>
           </TabsContent>
 
+          <TabsContent value="logs">
+            {selectedOrgId && <MailLogs key={selectedOrgId} orgId={selectedOrgId} pro={monthlyOutboundLimit >= 25000} />}
+          </TabsContent>
+
           <TabsContent value="shared" className="mt-0">
             {selectedOrgId && (
               <EmailGovernancePanel key={selectedOrgId} orgId={selectedOrgId} domain={selectedOrg?.domain || ""} mode="shared" />
@@ -3340,6 +3379,20 @@ export default function EmailServiceAdminPage() {
           </TabsContent>
         </Tabs>
 
+        <StepUpMfaDialog open={!!departure && departure.org === selectedOrgId}
+          actionLabel="Remove employee mailbox access"
+          onOpenChange={open => { if (!open) setDeparture(null) }}
+          onVerified={async token => {
+            setDeparture(null)
+            if (!departure || !user || departure.org !== lifecycleOrgRef.current) return
+            try {
+              await finishOffboarding(await user.getIdToken(), departure.org, departure.uid, departure.confirmation, token)
+              toast({ title: "Mailbox access removed", description: "The mailbox remains suspended." })
+              if (lifecycleOrgRef.current === departure.org) await loadAllMailData(true)
+            } catch {
+              toast({ title: "Offboarding incomplete", description: "Review access again to resume.", variant: "destructive" })
+            }
+          }} />
         <StepUpMfaDialog open={!!externalChallenge && externalChallenge.orgId === selectedOrgId}
           onOpenChange={open => { if (!open) setExternalChallenge(null) }} actionLabel="Change external mail client access"
           onVerified={async token => {

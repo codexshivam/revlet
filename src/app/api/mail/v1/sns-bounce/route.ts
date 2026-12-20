@@ -1,3 +1,4 @@
+import { recordEvent } from '@/lib/mail-event-store';
 import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { log } from '@/lib/observability/logger';
 import { readSesSubmissionMarker } from '@/lib/ses-submission';
@@ -339,6 +340,19 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      if (submissionRef && submission && relevantRecipients.length && Array.isArray(submission.visibleRecipients)) {
+        const visible = noticeRecipients.filter(address => submission.visibleRecipients.includes(address));
+        if (visible.length) {
+          const received = Date.parse(body.Timestamp);
+          const history = Array.isArray(submission.deliveryEvents) ? submission.deliveryEvents : [];
+          // Keep only recipient indexes and bound growth on repeated delays.
+          tx.update(submissionRef, { deliveryEvents: [...history.slice(-99), {
+            at: new Date(Number.isFinite(received) ? received : Date.now()).toISOString(),
+            kind: notificationType,
+            indexes: visible.map(address => submission.visibleRecipients.indexOf(address)),
+          }] });
+        }
+      }
       if (submissionRef && submission && relevantRecipients.length && Array.isArray(submission.recipients) && !isComplaint) {
         const eventRecipients = new Set(relevantRecipients);
         const old = new Map<string, any>(
@@ -389,6 +403,10 @@ export async function POST(req: NextRequest) {
 
       return {
         duplicate: false as const,
+        trace: submission && submissionRef ? { traceId: submissionRef.id,
+          channel: submission.channel || 'Mail API', sender: submission.fromEmail,
+          ...(submission.messageId ? {messageId: submission.messageId} : {}),
+          recipients: noticeRecipients.filter(address => submission.visibleRecipients?.includes(address)) } : null,
         domain,
         bounces,
         complaints,
@@ -405,6 +423,15 @@ export async function POST(req: NextRequest) {
     if (result.skipped) return NextResponse.json({ ok: true, skipped: 'Submission or organization no longer exists' });
     if (result.duplicate) {
       return NextResponse.json({ ok: true, deduplicated: true });
+    }
+
+    if (result.trace?.recipients.length) {
+      const statuses = { Delivery: 'Accepted by remote server', Send: 'Accepted for sending', Bounce: 'Bounced',
+        Complaint: 'Complaint', Reject: 'Rejected', DeliveryDelay: 'Deferred' } as const;
+      const smtp = String(sesEvent.delivery?.smtpResponse || '').match(/^[245]\d\d(?: [245]\.\d{1,3}\.\d{1,3})?/)?.[0];
+      await recordEvent(orgRef.id, { ...result.trace, eventId: providerRef?.id || envelopeRef.id,
+        at: body.Timestamp || new Date().toISOString(), status: statuses[notificationType as keyof typeof statuses],
+        ...(providerId ? { providerId } : {}), ...(smtp ? { smtp } : {}) });
     }
 
     if (

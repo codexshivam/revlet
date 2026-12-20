@@ -21,7 +21,7 @@ const MAX_ALIASES_PER_USER = 25;
 
 const MAX_MEMBERS_PER_GROUP = 500;
 
-async function syncStalwartGroupPrincipal(params: {
+export async function syncStalwartGroupPrincipal(params: {
   groupEmail: string;
   name: string;
   memberEmails: string[];

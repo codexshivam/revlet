@@ -196,6 +196,11 @@ function OrganizationBilling({
   const status = days <= 0 ? 'Expired' : days <= 7 ? 'Expiring in '+days+(days===1?' day':' days') : 'Active';
   const monthlyPct = Math.min(100, Math.round((monthlySent / Math.max(1, monthlyLimit)) * 100));
   const dailyPct = Math.min(100, Math.round((dailySent / Math.max(1, dailyLimit)) * 100));
+  const isNepalLocale = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return ['Asia/Kathmandu', 'Asia/Katmandu'].includes(Intl.DateTimeFormat().resolvedOptions().timeZone)
+      || navigator.language.toLowerCase().endsWith('-np');
+  }, []);
   const isIndiaLocale = useMemo(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -228,10 +233,10 @@ function OrganizationBilling({
     const liveFormatted = pkg?.webBillingProduct?.currentPrice?.formattedPrice;
     if (liveFormatted) return liveFormatted;
     const spec = REVLET_MAIL_PLANS[tier];
-    if (isIndiaLocale) {
+    if (isNepalLocale || isIndiaLocale) {
       return interval === 'annual'
-        ? `₹${spec.annualPriceInr.toLocaleString('en-IN')}`
-        : `₹${spec.monthlyPriceInr.toLocaleString('en-IN')}`;
+        ? `${isNepalLocale ? "NPR " : "₹"}${spec.annualPriceInr.toLocaleString('en-IN')}`
+        : `${isNepalLocale ? "NPR " : "₹"}${spec.monthlyPriceInr.toLocaleString('en-IN')}`;
     }
     return interval === 'annual'
       ? `$${spec.annualPriceUsd.toFixed(2)}`
@@ -256,9 +261,9 @@ function OrganizationBilling({
       }
     }
     const spec = REVLET_MAIL_PLANS[tier];
-    if (isIndiaLocale) {
+    if (isNepalLocale || isIndiaLocale) {
       const monthlyEquivInr = Math.round(spec.annualPriceInr / 12).toLocaleString('en-IN');
-      return `₹${monthlyEquivInr}/mo equivalent · 2 months free`;
+      return `${isNepalLocale ? "NPR " : "₹"}${monthlyEquivInr}/mo equivalent · 2 months free`;
     }
     return `$${spec.annualMonthlyEquivalentUsd.toFixed(2)}/mo equivalent · 2 months free`;
   };
@@ -523,6 +528,16 @@ function OrganizationBilling({
           </div>
         </div>
 
+        <aside className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
+          <div><strong>Enterprise</strong>
+            <p className="text-sm text-muted-foreground">
+              {isNepalLocale ? (interval === 'annual' ? 'NPR 125,000' : 'NPR 12,500')
+                : isIndiaLocale ? (interval === 'annual' ? '₹125,000' : '₹12,500')
+                : interval === 'annual' ? '$1,499.90' : '$149.99'} per organization per {interval === 'annual' ? 'year' : 'month'}
+            </p>
+          </div>
+          <a className="text-sm font-semibold underline" href="mailto:hello@revlet.me?subject=RevletMail%20Enterprise">Contact sales</a>
+        </aside>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {(['standard', 'pro'] as const).map((tierKey) => {
             const plan = REVLET_MAIL_PLANS[tierKey];

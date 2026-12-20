@@ -1,3 +1,4 @@
+import { recordEvent } from '@/lib/mail-event-store';
 import { log } from '@/lib/observability/logger';
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp } from 'firebase-admin/firestore';
@@ -216,6 +217,12 @@ export async function POST(req: NextRequest) {
         }
         return true;
       });
+      // The webhook's envelope may include blind copies. Do not index recipient lists.
+      await recordEvent(org.id, { traceId: id, eventId: action.replace(' ', '-'), at: receivedAt,
+        sender: sanitizeHeader(payload.from).toLowerCase() || '<>', recipients: [], channel: 'MX',
+        status: action === 'reject' ? 'Rejected' : 'Quarantined',
+        ...(/^[A-Za-z0-9_.@+:-]{1,254}$/.test(message_id.replace(/^<|>$/g, ''))
+          ? { messageId: message_id.replace(/^<|>$/g, '') } : {}) });
       return { id, created };
     }));
     return NextResponse.json({

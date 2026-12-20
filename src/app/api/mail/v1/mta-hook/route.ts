@@ -1,3 +1,4 @@
+import { recordEvent } from '@/lib/mail-event-store';
 import { log } from '@/lib/observability/logger';
 import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { createSesSubmissionMarker, MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
@@ -23,7 +24,7 @@ function addresses(field?: AddressObject | AddressObject[]) {
 }
 
 async function inspectParts(mail: ParsedMail, depth = 0, budget = { count: 0, bytes: 0 }) {
-  const attachments: Array<{ name: string; filenameVerified: boolean }> = [];
+  const attachments: Array<{ name: string; type: string; filenameVerified: boolean }> = [];
   const nested: string[] = [];
   let preserveMime = false;
   for (const part of mail.attachments) {
@@ -31,7 +32,7 @@ async function inspectParts(mail: ParsedMail, depth = 0, budget = { count: 0, by
     budget.bytes += part.size;
     if (budget.count > 256 || budget.bytes > smtpMessageLimit * 8 || depth > 6) throw new Error('MIME nesting limit');
     const unnamedInline = !part.filename && part.contentType.startsWith('image/') && (part.contentDisposition === 'inline' || !!part.cid);
-    if (!unnamedInline) attachments.push({ name: part.filename || '', filenameVerified: !!part.filename });
+    if (!unnamedInline) attachments.push({ name: part.filename || '', type: part.contentType, filenameVerified: !!part.filename });
     if (/^(text\/calendar|application\/(?:x-)?(?:pkcs7|pgp))/.test(part.contentType)) preserveMime = true;
     if (part.contentType === 'message/rfc822') {
       const child = await simpleParser(part.content, { skipImageLinks: true });
@@ -91,10 +92,17 @@ export async function POST(req: Request) {
     const text = parsed.text || '', html = parsed.html || '';
     const inspection = await inspectParts(parsed);
     const visible = [...addresses(parsed.to), ...addresses(parsed.cc)].map(v => v.toLowerCase());
+    const submissionId = 'smtp_' + createHash('sha256').update(JSON.stringify([org.id, primary, parsed.messageId || null, [...recipients].sort(), raw])).digest('hex');
     const gov = await evaluateOutboundGovernance({ orgId: org.id, actorUid: user.id, senderEmail: sender,
       recipients, subject: parsed.subject || '', bodyText: text, bodyHtml: html,
       inspectionText: inspection.nested.join('\n'), attachments: inspection.attachments,
       to: addresses(parsed.to), cc: addresses(parsed.cc), bcc: recipients.filter((v: string) => !visible.includes(v.toLowerCase())) });
+    if (!gov.allowed) await recordEvent(org.id, {
+      channel: 'SMTP', traceId: submissionId, eventId: gov.policyUnavailable ? 'unavailable' : 'policy',
+      sender, recipients: recipients.filter((address: string) => visible.includes(address.toLowerCase())),
+      status: gov.policyUnavailable ? 'Policy unavailable' : gov.quarantined ? 'Quarantined' : 'Rejected',
+      at: new Date().toISOString(),
+    });
     if (!gov.allowed) return gov.policyUnavailable ? unavailable() : reject(550, '5.7.1', 'Message blocked by organization policy');
     const modifications: Array<Record<string, unknown>> = [];
     const preserveMime = inspection.preserveMime || /^Content-Type:\s*(?:multipart\/(?:signed|encrypted)|text\/calendar|application\/(?:x-)?(?:pkcs7|pgp))/im.test(raw);
@@ -116,10 +124,9 @@ export async function POST(req: Request) {
     if (Buffer.byteLength(JSON.stringify(modifications)) > smtpHookLimit - 1024) return reject(552,'5.3.4','Modified message exceeds hook size limit');
     const secret = (await loadRuntimeSecret('REVLET_MAIL_INTERNAL_SECRET')).current;
     if (!secret || !context.queue?.id) return unavailable();
-    const submissionId = 'smtp_' + createHash('sha256').update(JSON.stringify([org.id, primary, parsed.messageId || null, [...recipients].sort(), raw])).digest('hex');
     const quota = await reserveQuota(new NextRequest('https://localhost/api/mail/v1/quota', { method: 'POST',
       headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orgId: org.id, fromEmail: sender, ownerEmail: primary, smtpQueueId: context.queue.id, actorUid: user.id, submissionId, recipients, recipientCount: recipients.length }) }));
+      body: JSON.stringify({ orgId: org.id, fromEmail: sender, ownerEmail: primary, smtpQueueId: context.queue.id, actorUid: user.id, submissionId, recipients, visibleRecipients: visible, messageId: parsed.messageId, recipientCount: recipients.length }) }));
     if (!quota.ok) return quota.status === 429 ? reject(451, '4.7.1', 'Outbound quota unavailable') : unavailable();
     const reservation = await quota.json();
     if (reservation.idempotentReplay && reservation.submissionRecord?.smtpQueueId !== context.queue.id) {

@@ -18,6 +18,10 @@ const SECTION_SEO: Record<string, { title: string; description: string }> = {
     title: 'Paused & Deleted | Revlet Admin Center',
     description: 'Review paused, suspended, and soft-deleted email accounts within the 14-day recovery window.',
   },
+  logs: {
+    title: 'Email logs | Revlet Admin Center',
+    description: 'Investigate recipient delivery status and review mail events.',
+  },
   governance: {
     title: 'Security & Compliance | Revlet Admin Center',
     description: 'Configure Quarantine Console, outbound DLP rules, Transport rules, Legal Holds, and SIEM audit logs.',

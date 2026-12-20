@@ -111,6 +111,8 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
+      match /mailDeliveryEvents/{id} { allow read, write: if false; }
+
       match /mailQuotaSubmissions/{submissionId} {
         allow read, write: if false;
       }

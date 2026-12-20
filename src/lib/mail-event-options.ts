@@ -1,0 +1,3 @@
+export const channels = ['Webmail','Mobile','SMTP','MCP','Scheduled','Mail API','MX','Internal'] as const;
+export const outcomes = ['Reserved','Submitted','Deferred','Rejected','Quarantined','Accepted by remote server',
+  'Accepted for sending','Delivered locally','Bounced','Complaint','Failed','Policy unavailable','Scan passed'] as const;

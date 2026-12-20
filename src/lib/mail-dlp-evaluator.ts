@@ -1,3 +1,4 @@
+import { dangerousAttachment } from '@/lib/attachment-safety';
 import { adminDb } from '@/firebase/admin';
 import { logMailAuditEvent as emitSiemAuditEvent } from '@/lib/mail-internal';
 import { resolveOrgPlanTier } from '@/lib/revenuecat-plans';
@@ -70,7 +71,7 @@ export async function evaluateOutboundGovernance(input: {
   bodyText: string;
   bodyHtml: string;
   inspectionText?: string;
-  attachments?: Array<{ name: string; filenameVerified?: boolean }>;
+  attachments?: Array<{ name: string; type?: string; filenameVerified?: boolean }>;
 }): Promise<{
   allowed: boolean;
   quarantined?: boolean;
@@ -82,6 +83,12 @@ export async function evaluateOutboundGovernance(input: {
   const org = adminDb.collection('organizations').doc(input.orgId);
   const orgSnap = await org.get();
   if (!orgSnap.exists) throw new Error('Organization unavailable');
+  if (input.attachments?.some(dangerousAttachment)) {
+    await emitSiemAuditEvent({ orgId: input.orgId, actorUid: input.actorUid,
+      action: 'ATTACHMENT_BLOCKED', target: input.senderEmail });
+    return { allowed: false, blockReason: 'Executable or misleading attachment blocked.',
+      bodyText: input.bodyText, bodyHtml: input.bodyHtml };
+  }
   const isPaidPlan = resolveOrgPlanTier(orgSnap.data()) === 'pro';
   const [rules, transport] = await Promise.all([
     isPaidPlan ? org.collection('mailDlpRules').where('enabled', '==', true).get() : Promise.resolve(null),

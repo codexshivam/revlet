@@ -424,6 +424,9 @@ export async function toggleMailUserSuspend(
     if (userData.status === 'deleted') {
       return { success: false, error: 'Deleted email accounts cannot be suspended or unsuspended. Use account recovery instead.' };
     }
+    if (!suspend && userData.offboardingPending) {
+      return { success: false, error: 'Finish removing employee access before reactivation.' };
+    }
     const nextStatus = suspend ? 'suspended' : 'active';
     const nowMs = Date.now();
     const updatedAt = new Date(nowMs).toISOString();

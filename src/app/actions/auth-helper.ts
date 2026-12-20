@@ -40,7 +40,7 @@ export async function verifyUserOrgAccess(
   orgId: string,
   expectedZoneId?: string,
   requiredPermissions?: string | string[],
-  options?: { allowPendingDeletion?: boolean }
+  options?: { allowPendingDeletion?: boolean; fresh?: boolean }
 ): Promise<VerifiedUserOrg> {
   if (!idToken || !orgId) {
     throw new AppError("ACCESS_DENIED", 403, "Unauthorized: Missing credentials.");
@@ -64,7 +64,7 @@ export async function verifyUserOrgAccess(
   const orgRef = adminDb.collection('organizations').doc(orgId);
   let orgData: FirebaseFirestore.DocumentData | null | undefined;
   try {
-    orgData = await getCached(
+    orgData = options?.fresh ? (await orgRef.get()).data() : await getCached(
       `org:doc:${orgId}`,
       async () => {
         const snap = await orgRef.get();

@@ -1,3 +1,4 @@
+import { monitorMailDomains } from '@/lib/email/domains';
 import { reconcileUsage } from '@/lib/mail-usage';
 import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import crypto from 'crypto';
@@ -44,6 +45,7 @@ async function executeScheduledRun(request: NextRequest) {
   const startedAt = new Date().toISOString();
   const results: Record<string, unknown> = {};
   let hasFailure = false;
+  const domainChecks = monitorMailDomains().catch(() => ({ failed: 1 }));
 
   // 1. Purge expired organization mail data & 14-day Spam/Trash retention
   try {
@@ -151,6 +153,9 @@ async function executeScheduledRun(request: NextRequest) {
     };
   }
 
+  const domains = await domainChecks;
+  results.domains = domains;
+  if (domains.failed) hasFailure = true;
   return NextResponse.json(
     {
       success: !hasFailure,

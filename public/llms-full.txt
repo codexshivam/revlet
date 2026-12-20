@@ -5,7 +5,7 @@
 Last Updated: 2026-12-19
 
 ## Overview
-Revlet Admin Center brings custom-domain business email administration (RevletMail / Revlet Mail), guided mail migration, compliance governance, Mail MCP policy control, and team access control together in one secure console. Plans are flat per organization with unlimited users: Standard (`$4.99/mo` USD worldwide including Nepal · `₹400/mo` INR in India only) and Pro (`$44.99/mo` USD worldwide including Nepal · `₹3,500/mo` INR in India only). Hard stops apply at monthly outbound caps with zero surprise overage billing.
+Revlet Admin Center brings custom-domain business email administration (RevletMail / Revlet Mail), guided mail migration, compliance governance, Mail MCP policy control, and team access control together in one secure console. Plans are flat per organization with unlimited users: Standard (`$4.99/mo` USD globally · `₹400/mo` INR in India only) and Pro (`$44.99/mo` USD globally · `₹3,500/mo` INR in India only). Hard stops apply at monthly outbound caps with zero surprise overage billing.
 
 ## Core Capabilities
 - **Custom Domain Business Email (`/services/email`)**: Provision `@yourcompany.com` mailboxes, aliases, Organizational Units, Group Mails, and bulk CSV onboarding. Automated verification for `MX`, `SPF`, `DKIM`, and `DMARC` records plus 14-day recovery protection.
@@ -22,3 +22,8 @@ Revlet Admin Center brings custom-domain business email administration (RevletMa
 - **Documentation & Policies**: `https://revlet.me/docs/` · `https://revlet.me/security-whitepaper/` · `https://revlet.me/privacy/` · `https://revlet.me/terms/`
 - **Social Channels**: Facebook (`https://www.facebook.com/revletplatform`), Instagram (`https://www.instagram.com/revlet.me`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revletme`)
 - **Support**: `https://revlet.me/support/` (`hello@revlet.me`)
+
+## Regional rates per organization
+- Standard costs USD 4.99 monthly or 49.90 annually, INR 400 monthly or 4,000 annually in India, and NPR 400 monthly or 4,000 annually in Nepal.
+- Pro costs USD 44.99 monthly or 449.90 annually, INR 3,500 monthly or 35,000 annually in India, and NPR 3,500 monthly or 35,000 annually in Nepal.
+- Enterprise costs USD 149.99 monthly or 1,499.90 annually, INR 12,500 monthly or 125,000 annually in India, and NPR 12,500 monthly or 125,000 annually in Nepal. Contact sales at hello@revlet.me.

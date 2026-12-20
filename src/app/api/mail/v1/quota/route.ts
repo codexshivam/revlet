@@ -1,3 +1,4 @@
+import { recordEvent } from '@/lib/mail-event-store';
 import { handleApiError } from '@/lib/security/api-error';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { MAX_SES_RECIPIENTS } from '@/lib/ses-submission';
@@ -55,6 +56,9 @@ export async function POST(req: NextRequest) {
     const submissionId = typeof body.submissionId === 'string' ? body.submissionId.trim().slice(0, 128) : '';
     const actorUid = typeof body.actorUid === 'string' ? body.actorUid.trim().slice(0, 128) : '';
     const ownerEmail = typeof body.ownerEmail === 'string' ? body.ownerEmail.toLowerCase().trim() : '';
+    const rawId = typeof body.messageId === 'string' ? body.messageId.trim().replace(/^<|>$/g, '') : '';
+    const identifier = /^[A-Za-z0-9_.@+:-]{1,254}$/.test(rawId) ? { messageId: rawId } : {};
+    const channel = body.smtpQueueId ? 'SMTP' : ['Webmail','Mobile','MCP','Scheduled'].includes(body.channel) ? body.channel : 'Mail API';
     const recipients = Array.isArray(body.recipients)
       ? Array.from(new Set<string>(body.recipients
           .filter((value: unknown) => typeof value === 'string' && value.length <= 320)
@@ -293,6 +297,8 @@ export async function POST(req: NextRequest) {
           actorUid,
           ownerEmail,
           recipients,
+          channel, ...identifier,
+          visibleRecipients: recipients.filter(email => Array.isArray(body.visibleRecipients) && body.visibleRecipients.includes(email)),
           groupRecipients,
           recipientCount,
           ...(typeof body.smtpQueueId === 'string' ? { smtpQueueId: body.smtpQueueId } : {}),
@@ -342,6 +348,12 @@ export async function POST(req: NextRequest) {
       };
     });
 
+    if (submissionId && !('idempotentReplay' in txResult) && (txResult.allowed || txResult.smtpCode === 451)) {
+      await recordEvent(orgId, { channel, ...identifier, sender: fromEmail, traceId: submissionId,
+        recipients: recipients.filter(address => Array.isArray(body.visibleRecipients) && body.visibleRecipients.includes(address)),
+        at: new Date().toISOString(), eventId: txResult.allowed ? 'reserved' : 'deferred',
+        status: txResult.allowed ? 'Reserved' : 'Deferred' });
+    }
     return NextResponse.json(
       { ok: txResult.allowed, ...txResult },
       { status: txResult.allowed ? 200 : 429 }
@@ -437,7 +449,7 @@ export async function PATCH(req: NextRequest) {
       });
       return NextResponse.json({ ok: allowed }, { status: allowed ? 200 : 409 });
     }
-    await adminDb.runTransaction(async (tx) => {
+    const recorded = await adminDb.runTransaction(async (tx) => {
       const record = await tx.get(docRef);
       if (!record.exists) throw new Error('Submission reservation is missing.');
       const hasProviderEvents = Boolean(record.data()?.providerDeliveryUpdatedAt);
@@ -462,7 +474,7 @@ export async function PATCH(req: NextRequest) {
         tx.update(orgRef,{mailHourlyBuckets:rolling.buckets,mailDailyBuckets:daily,mailDailySent:rolling.count,
           mailQuotaSentToday:rolling.count,mailMonthlySent:monthly,mailDailyOverageSent:0});
         tx.update(docRef, { refunded: true, submissionStatus: 'failed', updatedAt: new Date(nowMs).toISOString() });
-        return;
+        return record.data();
       }
       tx.set(docRef,
       {
@@ -480,8 +492,13 @@ export async function PATCH(req: NextRequest) {
       },
       { merge: true }
     );
+      return record.data();
     });
-
+    if (recorded && submissionStatus) {
+      await recordEvent(orgId, { channel: recorded.channel || 'Mail API', traceId: submissionId,
+        eventId: submissionStatus, at: new Date(nowMs).toISOString(), sender: recorded.fromEmail,
+        recipients: recorded.visibleRecipients || [], status: submissionStatus === 'failed' ? 'Failed' : 'Submitted' });
+    }
     return NextResponse.json({ ok: true });
   } catch (err: any) {
     return handleApiError(err, { action: 'mail/v1/quota', fallbackMessage: 'Failed to record submission outcome.', fallbackStatus: 500 });

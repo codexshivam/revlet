@@ -77,3 +77,24 @@ restore in isolation by opening a message and downloading its attachment.
 - Apply recursive attachment archive inspection at the trusted Stalwart scanning
   boundary. The app preserves original filenames and formats for its transport
   rules, and uses a conservative size estimate for the encoded message.
+
+## Snapshot host commands
+
+Run these on the snapshot host with Node 24 from the Admin Center checkout. Use a dedicated, high-entropy 32-byte key provided as base64 by the host secret manager through `BACKUP_ARCHIVE_KEY_BASE64`. Keep a separate protected copy for recovery and track which key version protects each archive. The backup host needs a private working directory. Only the upload process needs `BACKUP_WORKER_ORIGIN` and `BACKUP_UPLOAD_SECRET`.
+
+After the database, blob and configuration snapshot has finished, invoke the following from the snapshot job. Supply absolute paths and a unique archive name matching the worker contract.
+
+```sh
+node scripts/mail-backup.mjs encrypt "$SNAPSHOT_TAR_GZ" "$ENCRYPTED_ARCHIVE" &&
+node scripts/mail-backup.mjs upload "$ENCRYPTED_ARCHIVE"
+```
+
+Record the returned name, size and checksum. Alert on any nonzero exit. The encrypted file stays on disk for retry. The single-file format requires a nonempty snapshot smaller than 64 GiB minus 32 bytes. Observe the worker host's potentially much smaller request size limit before scheduling. Do not count a failed or partial upload as a recovery point.
+
+On an isolated recovery host obtain the encrypted object using read-only storage access. Match the object checksum to the receipt and choose a new destination in private storage.
+
+```sh
+node scripts/mail-backup.mjs restore "$ENCRYPTED_ARCHIVE" "$RESTORED_TAR_GZ"
+```
+
+This authenticates and decrypts the archive without overwriting files. It does not extract, import mail or issue a restore attestation. Complete the isolated Stalwart restore and content checks above before recording a successful drill.

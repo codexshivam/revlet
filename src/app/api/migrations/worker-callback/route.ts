@@ -248,7 +248,7 @@ export async function POST(req: NextRequest) {
         const now = new Date().toISOString();
         tx.update(taskRef, {
           status: data.status === 'delta_syncing' ? 'delta_syncing' : 'syncing',
-          workerLeaseId, workerHeartbeatAt: now, startedAt: data.startedAt || now,
+          leasedAccountId: account.id, workerLeaseId, workerHeartbeatAt: now, startedAt: data.startedAt || now,
         });
         if (batch.get('status') === 'queued') tx.update(batchRef, { status: 'running', updatedAt: now });
         return NextResponse.json({
@@ -267,6 +267,15 @@ export async function POST(req: NextRequest) {
           !['syncing', 'delta_syncing'].includes(task.get('status'))) return denied();
       const nowIso = new Date().toISOString();
       if (action === 'heartbeat') {
+        // A valid lease cannot outlive a suspended or reassigned destination.
+        const uid = task.get('targetUserId');
+        if (!validDocumentId(uid)) return denied();
+        const [org, user] = await tx.getAll(orgRef, orgRef.collection('mailUsers').doc(uid));
+        const account = task.get('leasedAccountId');
+        if (org.get('mailServiceActive') !== true || String(org.get('status')).toLowerCase() === 'suspended' ||
+            user.get('status') !== 'active' || user.get('primaryEmail') !== task.get('targetEmail') ||
+            (account && user.get('stalwartAccountId') && user.get('stalwartAccountId') !== account) ||
+            (body.targetAccountId && body.targetAccountId !== account)) return denied();
         tx.update(taskRef, { workerHeartbeatAt: nowIso });
         return NextResponse.json({ ok: true });
       }

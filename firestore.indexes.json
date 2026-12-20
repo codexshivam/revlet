@@ -1,6 +1,14 @@
 {
   "indexes": [
     {
+      "collectionGroup": "mailDeliveryEvents",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "terms", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "at", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "mailAuditLogs",
       "queryScope": "COLLECTION",
       "fields": [
@@ -60,6 +68,7 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "mailDeliveryEvents", "fieldPath": "expireAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "mcpTokens", "fieldPath": "expireAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "mailDispatchCancels", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },
     { "collectionGroup": "mailSettingsCommits", "fieldPath": "expiresAt", "ttl": true, "indexes": [] },

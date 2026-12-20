@@ -1,3 +1,4 @@
+import { canRunScheduled } from '@/lib/email/offboarding';
 import { matchesScheduledRetry } from '@/lib/email/scheduled-retry';
 import { canDispatchMcp } from '@/lib/mail-mcp';
 import { handleApiError } from '@/lib/security/api-error';
@@ -37,6 +38,13 @@ export async function GET(req: NextRequest) {
         const fresh = await tx.get(ref);
         const d = fresh.data();
         if (!d || !['scheduled', 'dispatching'].includes(d.status) || d.sendAt > nowIso) return null;
+        const tenant = ref.parent.parent;
+        const actor = tenant?.id === d.orgId && tenant && SAFE_DOC_ID_RE.test(d.actorUid)
+          ? await tx.get(tenant.collection('mailUsers').doc(d.actorUid)) : null;
+        if (!canRunScheduled(actor?.data(), d)) {
+          tx.update(ref, { status: 'failed', error: 'Mailbox access revoked.', updatedAt: nowIso });
+          return null;
+        }
         if (d.mcpTokenHash && !await canDispatchMcp(tx, d)) {
           tx.update(ref, { status: 'failed', error: 'MCP send access revoked or expired.', updatedAt: nowIso });
           return null;

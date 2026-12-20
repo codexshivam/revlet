@@ -1,8 +1,9 @@
 "use client"
 
+import {MailProtection} from './mail-protection'
 import { useState } from "react"
 import { useUser } from "@/firebase"
-import { searchMailTrace } from "@/app/actions/mail-trace"
+import { reviewIncident, searchMailTrace } from "@/app/actions/mail-trace"
 import { outcomes, channels } from "@/lib/mail-event-options"
 import type { Source } from "@/lib/mail-trace"
 import { Button } from "@/components/ui/button"
@@ -40,6 +41,15 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
     }
   }
 
+  async function review(id:string,status:"Resolved"|"Dismissed") {
+    if(!user||busy) return
+    setBusy(true)
+    try {
+      await reviewIncident(await user.getIdToken(),orgId,id,status)
+      setPage(prev=>prev && {...prev,rows:prev.rows.map(row=>row.id===id?{...row,status}:row)})
+    } catch { setError(true) } finally { setBusy(false) }
+  }
+
   function showTrace(id: string) {
     setDays(7); setChannel(""); setStatus(""); setStart(""); setEnd(""); setTerm(id)
     void search(undefined, id, true)
@@ -49,11 +59,13 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
     <p className="text-sm text-muted-foreground">
       {source === "events" ? "Search by sender, visible recipient, message ID, trace ID, channel or status. Events appear newest first. Remote acceptance does not confirm inbox placement."
         : source === "outbound" ? "Search outgoing submissions. Remote acceptance does not confirm inbox placement. Blind recipients and older recipient lists are hidden."
-        : source === "audit" ? "Review administrative activity by actor or action." : "Review filter decisions without opening messages."}
+        : source === "security" ? "Search sign-ins, DNS changes and reported messages. Search Open for incidents awaiting review." : source === "audit" ? "Review administrative activity by actor or action." : "Review filter decisions without opening messages."}
     </p>
+    {source==="security" && <MailProtection key={orgId} orgId={orgId}/>}
     <form onSubmit={event => { event.preventDefault(); void search() }}>
       <fieldset disabled={busy} className="flex flex-wrap gap-2" onChange={() => { setPage(undefined); setError(false) }}>
         <select aria-label="Log type" className="rounded-md border bg-background p-2 text-sm" value={source} onChange={e => setSource(e.target.value as Source)}>
+          <option value="security">Security incidents and sign-ins</option>
           <option value="events">Delivery events</option>
           <option value="outbound">Outbound submissions</option>
           {pro && <option value="quarantine">Quarantine</option>}
@@ -92,6 +104,10 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
           {r.address} · {r.status}
           {r.events.map((event, i) => <p key={i} className="text-muted-foreground">{new Date(event.at).toLocaleString()} · {event.label}</p>)}
         </div>)}
+        {source==="security" && row.status==="Open" && <div className="flex gap-2">
+          <Button disabled={busy} size="sm" onClick={()=>review(row.id,"Resolved")}>Resolve incident</Button>
+          <Button disabled={busy} size="sm" variant="outline" onClick={()=>review(row.id,"Dismissed")}>Dismiss</Button>
+        </div>}
         {row.eventKey && <Button className="mt-3" variant="outline" size="sm" disabled={busy}
           onClick={() => { showTrace(row.id) }}>Show trace</Button>}
       </details>)}

@@ -1,3 +1,4 @@
+import { acceptSecurityEvent } from '@/lib/mail-incidents';
 import { handleApiError } from '@/lib/security/api-error';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import crypto from 'crypto';
@@ -121,11 +122,15 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const orgId = typeof body.orgId === 'string' ? body.orgId.trim() : '';
-    const type = body.type as 'audit' | 'quarantine';
+    const type = body.type as 'audit' | 'quarantine' | 'security';
     if (!orgId || !/^[a-zA-Z0-9_-]{1,128}$/.test(orgId) || !type) {
       return NextResponse.json({ ok: false, error: 'Valid orgId and type are required.' }, { status: 400 });
     }
 
+    if (type === 'security') {
+      const result = await acceptSecurityEvent(body);
+      return result ? NextResponse.json({ok:true,...result}) : NextResponse.json({ok:false},{status:403});
+    }
     if (type === 'audit') {
       await logMailAuditEvent({
         orgId,

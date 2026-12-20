@@ -1,4 +1,5 @@
 export interface Env {
+  MAIL_RECOVERY?: Fetcher;
   CRON_SECRET: string;
   APP_URL: string;
   WEBMAIL_URL: string;
@@ -197,6 +198,13 @@ export default {
 
     try {
       if (cron === '* * * * *') {
+        if (env.MAIL_RECOVERY) {
+          ctx.waitUntil(env.MAIL_RECOVERY.fetch('https://recovery.internal/tick', {method:'POST'})
+            .then(async response => {
+              if (!response.ok) throw Error('Recovery segment failed');
+              await response.text();
+            }).catch(() => { console.error('[ALERT] Blob recovery segment failed'); }));
+        }
         const res = await fetch(`${env.WEBMAIL_URL}/api/cron/dispatch-scheduled`, {
           method: 'POST',
           headers: authHeader,

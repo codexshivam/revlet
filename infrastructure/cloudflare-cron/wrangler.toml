@@ -25,3 +25,12 @@ STALWART_URL = "https://mx.revlet.me"
 #   CRON_SECRET
 #   STALWART_ADMIN_USER
 #   STALWART_ADMIN_TOKEN
+
+[[services]]
+binding = "MAIL_RECOVERY"
+service = "revlet-mail-recovery"
+
+# Preserve the existing binding for rollback. The retired transfer route returns 410.
+[[r2_buckets]]
+binding = "UPLOAD_TICKETS"
+bucket_name = "revlet-mail-upload-tickets"

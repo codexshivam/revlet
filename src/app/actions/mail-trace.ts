@@ -21,13 +21,13 @@ export async function searchMailTrace(token: string, orgId: string, source: Sour
   const roles = ['Security: Admin', 'Compliance: Admin'];
   if (source === 'outbound' || source === 'events') roles.push('HelpDesk: Admin', 'Email: Admin');
   const auth = await verifyUserOrgAccess(token, orgId, undefined, roles, { fresh: true });
-  if (allowedDomains(auth.domainScope) || (source !== 'outbound' && source !== 'events' && resolveOrgPlanTier(auth.orgData) !== 'pro')) {
+  if (allowedDomains(auth.domainScope) || (source !== 'outbound' && source !== 'events' && source !== 'security' && resolveOrgPlanTier(auth.orgData) !== 'pro')) {
     throw Error('Access denied');
   }
   const limit = await enforceRateLimit({ key: auth.uid, limit: 30, windowSec: 60, bucket: 'mailTrace' });
   if (!limit.allowed) throw Error('Too many requests');
   const org = adminDb.collection('organizations').doc(orgId);
-  const collection = { events: 'mailDeliveryEvents', outbound: 'mailQuotaSubmissions', quarantine: 'mailQuarantine', audit: 'mailAuditLogs' }[source];
+  const collection = { security:'mailSecurityEvents', events: 'mailDeliveryEvents', outbound: 'mailQuotaSubmissions', quarantine: 'mailQuarantine', audit: 'mailAuditLogs' }[source];
   const time = source === 'events' ? 'at' : source === 'quarantine' ? 'receivedAt' : 'createdAt';
   const now = Date.now();
   const needle = term.trim().replace(/^<|>$/g, '').toLowerCase();
@@ -43,7 +43,7 @@ export async function searchMailTrace(token: string, orgId: string, source: Sour
   }
   const query = base
     .orderBy(time, 'desc').orderBy(FieldPath.documentId(), 'desc')
-    .select(time, 'traceId', 'messageId', 'providerId', 'channel', 'smtp', 'spf', 'dkim', 'dmarc', 'tls', 'scan',
+    .select(time, 'category', 'traceId', 'messageId', 'providerId', 'channel', 'smtp', 'spf', 'dkim', 'dmarc', 'tls', 'scan',
       'attempt', 'ruleId', 'server', 'fromEmail', 'visibleRecipients', 'recipients', 'recipientStatus', 'deliveryEvents',
       'deliveryState', 'submissionStatus', 'smtpQueueId', 'actorEmail', 'actorUid', 'action',
       'sender', 'rspamd.action', 'status', 'expireAt');
@@ -60,7 +60,7 @@ export async function searchMailTrace(token: string, orgId: string, source: Sour
       const row = projectTrace(source, doc.id, data);
       if (source === 'events' && filters && ((filters.channel && filters.channel !== row.channel) ||
           (filters.status && filters.status !== row.status))) continue;
-      if (source === 'events' || !needle || [row.sender, row.status, row.id, row.channel,
+      if (source === 'events' || !needle || [row.sender, row.status, row.id, row.channel, ...(source === 'security' ? [data.messageId] : []),
         ...row.recipients.flatMap(r => [r.address, r.status])].some(v => v?.toLowerCase() === needle)) rows.push(row);
     }
     if (!more || rows.length) break;
@@ -71,4 +71,20 @@ export async function searchMailTrace(token: string, orgId: string, source: Sour
       timestamp: Timestamp.now(), ...(isRetentionEnabled('mailAuditLogs') ? { expireAt: Timestamp.fromMillis(now + getRetentionDays('mailAuditLogs') * 86400000) } : {}) });
   }
   return { rows, cursor: more ? next : undefined };
+}
+
+export async function reviewIncident(token:string, orgId:string, id:string, status:'Resolved'|'Dismissed') {
+  if (!validDocumentId(orgId) || !/^[a-f0-9]{64}$/.test(id) || !['Resolved','Dismissed'].includes(status)) throw Error('Invalid review');
+  const auth = await verifyUserOrgAccess(token,orgId,undefined,['Security: Admin'],{fresh:true});
+  if (allowedDomains(auth.domainScope)) throw Error('Access denied');
+  const org = adminDb.collection('organizations').doc(orgId);
+  const ref = org.collection('mailSecurityEvents').doc(id);
+  await adminDb.runTransaction(async tx=>{
+    const event = await tx.get(ref);
+    if (!event.exists || event.get('expireAt').toMillis()<=Date.now() || event.get('status')!=='Open') throw Error('Review unavailable');
+    const now = Timestamp.now();
+    tx.update(ref,{status,reviewedAt:now,reviewedBy:auth.uid});
+    tx.create(org.collection('mailAuditLogs').doc(),{action:'MAIL_INCIDENT_'+status.toUpperCase(),target:id,
+      actorUid:auth.uid,createdAt:now.toDate().toISOString(),timestamp:now,expireAt:event.get('expireAt')});
+  });
 }

@@ -1,0 +1,60 @@
+import { matchesBearer } from '@/lib/mail-app-passwords';
+import { adminDb } from '@/firebase/admin';
+import { callStalwartJmap } from '@/lib/mail-internal';
+import { ingestReference, localEvidence, matchesDocument } from '@/lib/stalwart-ingest';
+import { storeEvent } from '@/lib/mail-event-store';
+import { validDocumentId } from '@/lib/migrations/access';
+
+export const maxDuration=60;
+async function project(input:unknown) {
+  const ref=ingestReference(input);
+  if (!ref) return false;
+  const {accountId,at}=ref;
+  const accounts=await callStalwartJmap([['x:Account/get',{accountId:'b',ids:[accountId],properties:['id','emailAddress']},'a']]);
+  if (accounts[0]?.[0]!=='x:Account/get') throw Error('Directory unavailable');
+  const entry=accounts[0][1].list?.find((a:any)=>a.id===accountId);
+  const address=entry?.emailAddress?.toLowerCase();
+  if (!address || !/^[^@/\s]+@[a-z0-9.-]+$/.test(address)) return false;
+  const domain=address.split('@')[1];
+  const binding=await adminDb.collection('mailDomainBindings').doc(domain).get();
+  const orgId=binding.get('orgId');
+  if (!validDocumentId(orgId) || binding.get('createdAt')?.toMillis?.()>Date.parse(at)) return false;
+  const org=adminDb.collection('organizations').doc(orgId);
+  const [tenant,users]=await Promise.all([org.get(),org.collection('mailUsers').where('primaryEmail','==',address).limit(2).get()]);
+  if (users.size!==1 || users.docs[0].get('status')!=='active' ||
+    users.docs[0].get('stalwartAccountId')!==accountId || tenant.get('domain')!==domain ||
+    !tenant.get('mailServiceActive') || tenant.get('status')==='suspended') return false;
+  const filter={after:new Date(Date.parse(at)-300000).toISOString(),before:new Date(Date.parse(at)+300000).toISOString()};
+  const query=await callStalwartJmap([['Email/query',{accountId,filter,limit:100},'q']]);
+  if (query[0]?.[0]!=='Email/query' || query[0][1].accountId!==accountId) throw Error('Query unavailable');
+  const id=query[0][1].ids.find((s:string)=>matchesDocument(s,ref.document));
+  if (!id) return false;
+  const fields=['id','to','cc','from','messageId','receivedAt'];
+  const get=await callStalwartJmap([['Email/get',{accountId,ids:[id],properties:fields},'m']]);
+  if (get[0]?.[0]!=='Email/get' || get[0][1].accountId!==accountId) throw Error('Metadata unavailable');
+  const message=get[0][1].list?.[0];
+  if (message?.id!==id) return false;
+  const data=localEvidence(ref,address,message);
+  if (!data) return false;
+  await storeEvent(orgId,data);
+  return true;
+}
+
+export async function POST(req:Request) {
+  if (!matchesBearer(req.headers.get('authorization'),process.env.REVLET_STALWART_EVENTS_SECRET))
+    return new Response(null,{status:401});
+  const raw=await req.text();
+  if (Buffer.byteLength(raw)>1048576) return new Response(null,{status:413});
+  let events;
+  try {events=JSON.parse(raw).events;} catch {return new Response(null,{status:400});}
+  if (!Array.isArray(events) || events.length>250) return new Response(null,{status:400});
+  try {
+    let recorded=0;
+    for(let i=0;i<events.length;i+=4) {
+      const results=await Promise.all(events.slice(i,i+4).map(project));
+      recorded+=results.filter(Boolean).length;
+    }
+    if (recorded<events.length) console.warn('Unattributed mailbox events',{count:events.length-recorded});
+    return new Response(null,{status:204});
+  } catch {return new Response(null,{status:503});}
+}

@@ -4,7 +4,7 @@ import { log } from '@/lib/observability/logger';
 import { readSesSubmissionMarker } from '@/lib/ses-submission';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { FieldValue } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import {
   resolveOrganizationOwnerEmail,
@@ -331,11 +331,15 @@ export async function POST(req: NextRequest) {
       const complaintRate = Number(((complaints / sentBaseline) * 100).toFixed(2));
       const shouldAutoPause = hasStats && ((bounces >= 5 && bounceRate > 5.0) || (complaints >= 2 && complaintRate > 0.1));
       const wasAlreadyPaused = Boolean(d.mailOutboundPaused);
+      if (shouldAutoPause && !wasAlreadyPaused) {
+        tx.create(orgRef.collection('mailSecurityEvents').doc(),{category:'Outbound mail paused',status:'Open',
+          actorEmail:d.domain||'Mail system',createdAt:new Date().toISOString(),expireAt:Timestamp.fromMillis(Date.now()+30*86400000)});
+      }
       if (hasStats) {
         tx.update(orgRef, {
           mailBounceCount: bounces, mailComplaintCount: complaints, mailBounceBucket: currentMonthKey,
           mailBounceRate: bounceRate, mailComplaintRate: complaintRate,
-          ...(shouldAutoPause ? { mailOutboundPaused: true } : {}),
+          ...(shouldAutoPause ? { mailOutboundPaused: true,mailProtectionRevision:Number(d.mailProtectionRevision||0)+1 } : {}),
           updatedAt: FieldValue.serverTimestamp(),
         });
       }

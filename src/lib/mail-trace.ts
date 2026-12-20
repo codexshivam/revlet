@@ -1,4 +1,4 @@
-export const sources = ['events', 'outbound', 'quarantine', 'audit'] as const;
+export const sources = ['security', 'events', 'outbound', 'quarantine', 'audit'] as const;
 export type Source = typeof sources[number];
 export type TraceRow = {
   id: string;
@@ -36,6 +36,10 @@ export function projectTrace(source: Source, id: string, data: Record<string, an
       recipients: data.recipients.map((address: string) => ({ address, status: data.status, events: [] })) };
   }
   const at = source === 'quarantine' ? data.receivedAt : data.createdAt;
+  if (source === 'security') return {
+    id, at, sender: data.actorEmail, channel: data.category, status:data.status, recipients:[],
+    evidence: data.messageId ? [['Mailbox message ID',data.messageId]] : [],
+  };
   if (source === 'audit') return {
     id, at, sender: data.actorEmail || data.actorUid || 'System', channel: 'Audit',
     status: /^[A-Z0-9_]{1,80}$/.test(data.action) ? data.action : 'Activity', recipients: [],

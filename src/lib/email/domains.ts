@@ -1,3 +1,4 @@
+import { dnsAlert } from '@/lib/mail-incidents';
 import { quotaReleases } from '@/lib/mail-usage';
 import { hasMailAccess, resolveOrgPlanTier, sendingLimits } from '@/lib/revenuecat-plans';
 import { log } from '@/lib/observability/logger';
@@ -454,13 +455,17 @@ export async function monitorMailDomains() {
     const previous = org.get('mailDnsHealth');
     const lastHealthy = status === 'healthy' ? checkedAt :
       previous?.domain === domain ? previous.lastHealthy || null : null;
-    await adminDb.runTransaction(async tx => {
+    const changed = await adminDb.runTransaction(async tx => {
       const current = await tx.get(org.ref);
       if (current.get('domain') !== org.get('domain') || !current.get('mailServiceActive') ||
           JSON.stringify(readOrgDkimConfig(current.data()!)) !== JSON.stringify(config)) return;
+      const before = current.get('mailDnsHealth');
+      if (before?.checkedAt >= checkedAt) return false;
       tx.update(org.ref, { mailDnsHealth: { domain, checkedAt, status, missing, lastHealthy } });
+      return before?.status !== status || JSON.stringify(before?.missing) !== JSON.stringify(missing);
     });
-    if (previous?.status !== status || JSON.stringify(previous?.missing) !== JSON.stringify(missing)) {
+    if (changed) {
+      if (previous || status !== 'healthy') await dnsAlert(org.id,domain,status,checkedAt);
       await logMailAuditEvent({ orgId: org.id, actorUid: 'domain-monitor',
         action: 'MAIL_DNS_HEALTH_CHANGED', target: domain, metadata: { status, missing } });
     }

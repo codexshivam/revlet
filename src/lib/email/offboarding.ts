@@ -14,3 +14,16 @@ export function canRunScheduled(actor: Record<string, unknown> | undefined, job:
   if (!actor || actor.status !== 'active' || actor.primaryEmail !== job.ownerEmail) return false;
   return !actor.offboardedAt || Date.parse(String(job.createdAt)) > Date.parse(String(actor.offboardedAt));
 }
+
+export function detachOrganization(data: Record<string,any>, orgId:string) {
+  const ids:string[]=Array.isArray(data.organizationIds)?data.organizationIds:[data.organizationId];
+  if(!ids.includes(orgId)) throw Error('Membership changed');
+  const organizationIds=ids.filter(id=>id!==orgId);
+  if(!organizationIds.length) return null;
+  const orgPermissions={...data.orgPermissions};
+  delete orgPermissions[orgId];
+  if (organizationIds.some(id=>!Array.isArray(orgPermissions[id]))) throw Error('Review legacy membership separately');
+  const permissions=Array.from(new Set(organizationIds.flatMap(id=>orgPermissions[id])));
+  return {organizationIds,organizationId:organizationIds[0],orgPermissions,permissions,
+    accessMode:permissions.includes('Org: Admin')?'admin':'services'};
+}

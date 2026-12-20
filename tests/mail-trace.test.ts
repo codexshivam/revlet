@@ -43,3 +43,15 @@ test('reactivation cannot resurrect a scheduled send from before offboarding', (
   assert.ok(!canRunScheduled(actor, {...job, createdAt:'2026-01-01'}));
   assert.ok(!canRunScheduled({...actor, status:'suspended'}, job));
 });
+
+import { detachOrganization } from '../src/lib/email/offboarding';
+test('offboarding removes only the selected organization and preserves independent roles',()=>{
+  const data={organizationIds:['a','b'],orgPermissions:{a:['Org: Admin'],b:['HelpDesk: Admin']}};
+  const patch=detachOrganization(data,'a')!;
+  assert.deepEqual(patch.organizationIds,['b']);
+  assert.deepEqual(patch.permissions,['HelpDesk: Admin']);
+  assert.equal(patch.accessMode,'services');
+  assert.equal(detachOrganization(patch,'b'),null);
+  assert.throws(()=>detachOrganization(data,'c'));
+  assert.throws(()=>detachOrganization({organizationIds:['a','b']},'a'));
+});

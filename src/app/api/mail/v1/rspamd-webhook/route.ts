@@ -1,3 +1,4 @@
+import { inboundProtection } from '@/lib/inbound-protection';
 import { recordEvent } from '@/lib/mail-event-store';
 import { log } from '@/lib/observability/logger';
 import { NextRequest, NextResponse } from 'next/server';
@@ -122,7 +123,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: false, error: 'Invalid Stalwart DATA hook payload.' }, { status: 400 });
       }
       if (!action) {
-        // This route accepts the native hook. Stalwart continues running its configured SMTP filters.
+        if (await inboundProtection(payload)) return NextResponse.json({action:'reject',response:{
+          status:550,enhanced_status:'5.7.1',message:'Sender is blocked by recipient policy'}});
+        // Stalwart continues running the configured scanner and authentication policies.
         return NextResponse.json({ action: 'accept' });
       }
     }
@@ -133,8 +136,9 @@ export async function POST(req: NextRequest) {
         typeof payload.from !== 'string' || !payload.to) {
       return NextResponse.json({ ok: false, error: 'Missing or invalid webhook fields.' }, { status: 400 });
     }
+    if (action === 'soft reject') return NextResponse.json({action:'reject',response:{status:451,enhanced_status:'4.7.1',message:'Temporary filter rejection'}});
     if (action === 'no action' || action === 'add header' || action === 'rewrite subject') {
-      return NextResponse.json({ ok: true, action: action === 'no action' ? 'delivered' : 'delivered_with_header' });
+      return NextResponse.json({ ok: true, action: action === 'no action' ? 'accepted_for_filtering' : 'filter_header_requested' });
     }
 
     const addresses = (input: unknown) => (Array.isArray(input) ? input : [input])
@@ -164,7 +168,7 @@ export async function POST(req: NextRequest) {
         if (matches.size > 1) return NextResponse.json({ ok: false, error: 'Ambiguous recipient domain.' }, { status: 409 });
         org = matches.docs[0];
       }
-      if (!org?.exists || org.get('mailServiceActive') !== true || String(org.get('status')).toLowerCase() === 'suspended') continue;
+      if (!org?.exists || org.get('domain') !== domain || org.get('mailServiceActive') !== true || String(org.get('status')).toLowerCase() === 'suspended') continue;
       const previous = byOrg.get(org.id)?.recipients || [];
       byOrg.set(org.id, { org, recipients: [...previous, ...(byDomain.get(domain) || [])] });
     }
@@ -212,7 +216,7 @@ export async function POST(req: NextRequest) {
         if (auditRef) {
           transaction.create(auditRef, {
             actorUid: 'rspamd-engine', actorEmail: sanitizeHeader(payload.from), action: 'MESSAGE_QUARANTINED_RSPAMD',
-            target: subject, metadata: { reason, score: scoreNum, action }, createdAt: receivedAt, timestamp: Timestamp.fromMillis(now),
+            target: id, metadata: { reason, score: scoreNum, action }, createdAt: receivedAt, timestamp: Timestamp.fromMillis(now),
           });
         }
         return true;

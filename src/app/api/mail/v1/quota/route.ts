@@ -1,3 +1,4 @@
+import { burstState } from '@/lib/mail-protection';
 import { recordEvent } from '@/lib/mail-event-store';
 import { handleApiError } from '@/lib/security/api-error';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
@@ -188,8 +189,10 @@ export async function POST(req: NextRequest) {
         submissionRef ? tx.get(submissionRef) : Promise.resolve(null),
       ]);
       const d = freshOrgDoc.data() || {};
+      let lastBurst;
       if (actorUid) {
         const actor = await tx.get(orgRef.collection('mailUsers').doc(actorUid));
+        if (d.mailActorBurstLimit) lastBurst=actor.get('mailBurst');
         if (!actor.exists || actor.get('status') !== 'active'
           || (ownerEmail && String(actor.get('primaryEmail') || '').trim().toLowerCase() !== ownerEmail)) {
           return { allowed: false, smtpCode: 553, smtpMessage: 'Sender mailbox is inactive or unavailable.' };
@@ -267,6 +270,13 @@ export async function POST(req: NextRequest) {
         };
       }
 
+      const burst=burstState(lastBurst,nowMs,recipientCount,d.mailActorBurstLimit);
+      if (actorUid && burst.exceeded) {
+        const alert=orgRef.collection('mailSecurityEvents').doc(crypto.createHash('sha256').update(actorUid+':'+burst.minute).digest('hex'));
+        if (!(await tx.get(alert)).exists) tx.create(alert,{actorUid,actorEmail:ownerEmail||fromEmail,
+          category:'Mailbox send burst',status:'Open',createdAt:instant,expireAt:Timestamp.fromMillis(nowMs+30*86400000)});
+        return {allowed:false,smtpCode:451,smtpMessage:'Mailbox recipient limit reached. Try again next minute.'};
+      }
       const newMonthlyOverage = isNewMonth ? 0 : Number(d.mailMonthlyOverageSent || 0);
       const newDailyOverage = 0;
 
@@ -286,6 +296,9 @@ export async function POST(req: NextRequest) {
               const email = member.trim().toLowerCase();
               return email.length <= 320 && /^[^\s@]+@[^\s@]+$/.test(email) && email.split('@')[1] !== domain ? [email] : [];
             }))];
+            if (external.some(email=>!Array.isArray(d.mailApprovedForwardingAddresses) || !d.mailApprovedForwardingAddresses.includes(email))) {
+              return {allowed:false,smtpCode:553,smtpMessage:'Group has an unapproved external destination.'};
+            }
             if (external.length) groupRecipients[groupEmail] = external;
           }
         }
@@ -310,6 +323,7 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      if (actorUid && d.mailActorBurstLimit) tx.update(orgRef.collection('mailUsers').doc(actorUid),{mailBurst:burst});
       // 3. Keep 30-day daily buckets for analytics/auditing
       const existingDaily: Record<string, number> = d.mailDailyBuckets || {};
       const activeDaily: Record<string, number> = {};
@@ -348,11 +362,11 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    if (submissionId && !('idempotentReplay' in txResult) && (txResult.allowed || txResult.smtpCode === 451)) {
+    if (submissionId && !('idempotentReplay' in txResult) ) {
       await recordEvent(orgId, { channel, ...identifier, sender: fromEmail, traceId: submissionId,
         recipients: recipients.filter(address => Array.isArray(body.visibleRecipients) && body.visibleRecipients.includes(address)),
-        at: new Date().toISOString(), eventId: txResult.allowed ? 'reserved' : 'deferred',
-        status: txResult.allowed ? 'Reserved' : 'Deferred' });
+        at: new Date().toISOString(), eventId: txResult.allowed ? 'reserved' : txResult.smtpCode===553 ? 'rejected' : 'deferred',
+        status: txResult.allowed ? 'Reserved' : txResult.smtpCode===553 ? 'Rejected' : 'Deferred' });
     }
     return NextResponse.json(
       { ok: txResult.allowed, ...txResult },

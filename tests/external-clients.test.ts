@@ -179,6 +179,9 @@ test('submission policy binds the authenticated sender, evaluates decoded MIME a
   assert.equal((await send(owner,'restricted')).response.status,550);
   assert.equal(quarantine,2);
   assert.equal(submissions.size,0);
+  assert.equal((await send()).response.status,553);
+  assert.equal(submissions.size,0);
+  org.mailApprovedForwardingAddresses=['external@other.test'];
   const clean = await send();
   assert.equal(clean.action,'accept');
   assert.deepEqual([...submissions.values()][0]?.groupRecipients, {

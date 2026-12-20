@@ -127,7 +127,12 @@ export async function POST(req: Request) {
     const quota = await reserveQuota(new NextRequest('https://localhost/api/mail/v1/quota', { method: 'POST',
       headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
       body: JSON.stringify({ orgId: org.id, fromEmail: sender, ownerEmail: primary, smtpQueueId: context.queue.id, actorUid: user.id, submissionId, recipients, visibleRecipients: visible, messageId: parsed.messageId, recipientCount: recipients.length }) }));
-    if (!quota.ok) return quota.status === 429 ? reject(451, '4.7.1', 'Outbound quota unavailable') : unavailable();
+    if (!quota.ok) {
+      if (quota.status!==429) return unavailable();
+      const denial=await quota.json();
+      return denial.smtpCode===553 ? reject(553,'5.7.1','Sender or destination unavailable') :
+        reject(451,'4.7.1','Outbound quota unavailable');
+    }
     const reservation = await quota.json();
     if (reservation.idempotentReplay && reservation.submissionRecord?.smtpQueueId !== context.queue.id) {
       if (reservation.submissionRecord?.providerConfirmed) return Response.json({ action: 'discard' });

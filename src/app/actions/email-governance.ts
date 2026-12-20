@@ -5,6 +5,7 @@ import { actionFailure } from '@/lib/security/api-error';
 import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
+import {allowedDomains} from '@/lib/migrations/access';
 import { verifyUserOrgAccess, assertStepUpMfa, hasOrgPermission } from './auth-helper';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import {
@@ -840,7 +841,8 @@ export async function resolveQuarantineItem(
     const auth = await verifyUserOrgAccess(idToken, orgId, undefined, [
       SECURITY_ADMIN_PERMISSION,
       'Email: Admin',
-    ]);
+    ],{fresh:true});
+    if (allowedDomains(auth.domainScope)) throw Error('Organization-wide access required');
     assertStepUpMfa(auth.uid, stepUpToken);
 
     if (decision !== 'released' && decision !== 'deleted') {
@@ -870,6 +872,8 @@ export async function resolveQuarantineItem(
         if (fd.status === 'release_pending') return { outcome: 'in_progress' as const };
         if (fd.status === 'deleted') return { outcome: 'deleted' as const };
 
+        if (fd.rspamd || fd.expireAt?.toMillis?.()<=Date.now()) return {outcome:'incomplete' as const,
+          error:'External inbound and expired items cannot be resubmitted as a local sender.'};
         const senderEmail = String(fd.sender || '').toLowerCase().trim();
         const senderDomain = (senderEmail.split('@')[1] || '').toLowerCase().trim();
         if (!senderDomain || senderDomain !== boundDomain) {
@@ -958,6 +962,7 @@ export async function resolveQuarantineItem(
       auditSubject = subject;
 
       let deliveryError: string | null = null;
+      let uncertain=false;
       try {
         const acc = await findStalwartAccountByEmail(senderEmail);
         if (!acc?.id) {
@@ -976,6 +981,7 @@ export async function resolveQuarantineItem(
           const sentMailboxId = sentMb?.id || 'e';
           const identityId = idList[0]?.id || 'b';
           const envelopeRcpts = Array.from(new Set([...toList, ...ccList, ...bccList]));
+          uncertain=true;
           const jmapRes = await callStalwartJmap([
             [
               'Email/set',
@@ -1022,10 +1028,9 @@ export async function resolveQuarantineItem(
 
           const emailSetResp = jmapRes.find((r) => r[0] === 'Email/set' && r[2] === 'cRel')?.[1];
           const subSetResp = jmapRes.find((r) => r[0] === 'EmailSubmission/set' && r[2] === 'sRel')?.[1];
-          if (!emailSetResp?.created?.relMsg) {
-            deliveryError = 'Mail server did not accept the release. Try again.';
-          } else if (!subSetResp?.created?.relSub) {
-            deliveryError = 'Mail server did not accept the release. Try again.';
+          if (!emailSetResp?.created?.relMsg?.id || !subSetResp?.created?.relSub?.id) {
+            uncertain=!(emailSetResp?.notCreated?.relMsg || subSetResp?.notCreated?.relSub);
+            deliveryError = 'Mail server did not confirm the release.';
           }
         }
       } catch (releaseErr: any) {
@@ -1035,18 +1040,19 @@ export async function resolveQuarantineItem(
 
       if (deliveryError) {
         await itemRef.update({
-          status: 'release_failed',
-          releaseError: deliveryError,
+          status: uncertain ? 'release_pending' : 'release_failed',
+          releaseError: uncertain ? 'Check provider submission history before any further action.' : deliveryError,
           releaseFailedAt: new Date().toISOString(),
         });
         await logMailAuditEvent({
           orgId,
           actorUid: auth.uid,
           actorEmail: auth.email,
-          action: 'QUARANTINE_RELEASE_FAILED',
+          action: uncertain ? 'QUARANTINE_RELEASE_UNCONFIRMED' : 'QUARANTINE_RELEASE_FAILED',
           target: auditSubject ? `${safeItemId} (${auditSubject})` : safeItemId,
           metadata: { error: deliveryError },
         });
+        if (uncertain) return {success:false,error:'Delivery is unconfirmed. Review provider history before retrying.'};
         return { success: false, error: `Failed to release quarantined message: ${deliveryError}` };
       }
 

@@ -1336,7 +1336,9 @@ export default function EmailServiceAdminPage() {
         "Revoke all sessions, MCP access and " + info.devices + " device passwords.",
         "Remove from groups: " + (info.groups.join(", ") || "None"),
         "Remove shared access: " + (info.shared.join(", ") || "None"),
-        "Prevent pending sends. Mail stays suspended. Review administrator roles and arrange any handover separately.",
+        "Remove " + info.accessIds.length + " linked Admin Center memberships and associated invitations for this organization.",
+        info.holdReview ? "Active legal holds exist. Preserve this mailbox for custody review." : "Mail stays suspended. Arrange handover separately.",
+        "Prevent pending sends.",
       ].join("\n")
       if (window.confirm(message)) setDeparture({ org: selectedOrgId, uid: target.id, confirmation: JSON.stringify(info) })
     } catch {

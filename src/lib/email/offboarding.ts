@@ -27,3 +27,13 @@ export function detachOrganization(data: Record<string,any>, orgId:string) {
   return {organizationIds,organizationId:organizationIds[0],orgPermissions,permissions,
     accessMode:permissions.includes('Org: Admin')?'admin':'services'};
 }
+
+// A partially offboarded mailbox must be resumable without reopening access.
+export function mailboxLifecyclePolicy(offboardingPending: unknown) {
+  const pending = Boolean(offboardingPending);
+  return {
+    canReactivate: !pending,
+    canDelete: !pending,
+    recoveryStatus: pending ? 'suspended' as const : 'active' as const,
+  };
+}

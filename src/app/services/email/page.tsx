@@ -1433,7 +1433,7 @@ export default function EmailServiceAdminPage() {
           u.id === targetUser.id
             ? {
                 ...u,
-                status: "active",
+                status: res.data!.status,
                 deletedAt: null,
                 recoverableUntil: null,
                 updatedAt: res.data!.updatedAt,
@@ -1444,7 +1444,9 @@ export default function EmailServiceAdminPage() {
 
       toast({
         title: "Email account recovered",
-        description: `${targetUser.primaryEmail} has been restored to active status.`,
+        description: res.data.status === "suspended"
+          ? `${targetUser.primaryEmail} remains suspended. Finish removing employee access before reactivation.`
+          : `${targetUser.primaryEmail} has been restored to active status.`,
       })
     } catch (err: any) {
       toast({
@@ -2908,7 +2910,7 @@ export default function EmailServiceAdminPage() {
                             {u.primaryEmail}
                           </TableCell>
                           <TableCell className="py-3.5 text-xs font-mono text-muted-foreground tabular-nums">
-                            {daysLeft} {daysLeft === 1 ? "Day" : "Days"} Remaining
+                            {u.offboardingPending ? "Retained for offboarding" : `${daysLeft} ${daysLeft === 1 ? "Day" : "Days"} Remaining`}
                           </TableCell>
                           <TableCell className="text-right pr-6 py-3.5">
                             <Button
@@ -2947,7 +2949,7 @@ export default function EmailServiceAdminPage() {
                               </div>
                             </div>
                             <span className="text-[11px] font-mono text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-2 py-0.5 rounded shrink-0 tabular-nums">
-                              {daysLeft}d left
+                              {u.offboardingPending ? "Retained for offboarding" : `${daysLeft}d left`}
                             </span>
                           </div>
                           <Button

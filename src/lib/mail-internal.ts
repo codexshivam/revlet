@@ -927,6 +927,9 @@ export async function purgeExpiredMailData(): Promise<{
           for (const uDoc of deletedSnap.docs) {
             const uData = (await uDoc.ref.get()).data();
             if (uData?.status !== 'deleted' || !uData.recoverableUntil) continue;
+            // Legacy records deleted mid-offboarding must stay recoverable to
+            // suspended status until the operator can resume access removal.
+            if (uData.offboardingPending) continue;
             const expiryMs = new Date(uData.recoverableUntil).getTime();
             if (Number.isNaN(expiryMs) || expiryMs > nowMs) continue;
 

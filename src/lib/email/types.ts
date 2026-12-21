@@ -25,4 +25,5 @@ export interface MailUserRecord {
   updatedAt: string;
   deletedAt: string | null;
   recoverableUntil: string | null;
+  offboardingPending?: boolean;
 }

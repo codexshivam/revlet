@@ -8,6 +8,7 @@ import { validateAndSanitizeInput, stripScripts } from '@/lib/security/sanitize'
 import { hashMailPasswordAsync } from '@/lib/security/mail-crypto';
 import { assertActiveMailDomainBinding, isEmailAddressTakenInOrg, reserveMailRoutingChange, logMailAuditEvent, syncStalwartUserPrincipal } from '@/lib/mail-internal';
 import { type MailUserRecord } from './types';
+import { mailboxLifecyclePolicy } from './offboarding';
 import { FOURTEEN_DAYS_MS, toIsoSafe, validateEmailLocalPart, validateMailPassword } from './shared';
 
 const MAX_MAILBOXES_PER_ORG = 1000;
@@ -26,7 +27,7 @@ export async function listMailUsers(idToken: string, orgId: string) {
     // a directory read. Permanent deletion is handled exclusively by the legal-hold-aware purge worker.
     for (const doc of snap.docs) {
       const d = doc.data();
-      if (d.status === 'deleted' && d.recoverableUntil) {
+      if (d.status === 'deleted' && d.recoverableUntil && !d.offboardingPending) {
         const expiryMs = new Date(d.recoverableUntil).getTime();
         if (!Number.isNaN(expiryMs) && expiryMs <= nowMs) {
           continue;
@@ -46,6 +47,7 @@ export async function listMailUsers(idToken: string, orgId: string) {
         updatedAt: toIsoSafe(d.updatedAt),
         deletedAt: d.deletedAt ? toIsoSafe(d.deletedAt) : null,
         recoverableUntil: d.recoverableUntil ? toIsoSafe(d.recoverableUntil) : null,
+        offboardingPending: Boolean(d.offboardingPending),
       });
     }
 
@@ -424,7 +426,7 @@ export async function toggleMailUserSuspend(
     if (userData.status === 'deleted') {
       return { success: false, error: 'Deleted email accounts cannot be suspended or unsuspended. Use account recovery instead.' };
     }
-    if (!suspend && userData.offboardingPending) {
+    if (!suspend && !mailboxLifecyclePolicy(userData.offboardingPending).canReactivate) {
       return { success: false, error: 'Finish removing employee access before reactivation.' };
     }
     const nextStatus = suspend ? 'suspended' : 'active';
@@ -513,6 +515,10 @@ export async function deleteMailUserAccount(idToken: string, orgId: string, user
       } };
     }
 
+    if (!mailboxLifecyclePolicy(userData.offboardingPending).canDelete) {
+      return { success: false, error: 'Finish removing employee access before scheduling deletion.' };
+    }
+
     await syncStalwartUserPrincipal({
       primaryEmail: userData.primaryEmail,
       displayName: userData.displayName || userData.firstName,
@@ -589,8 +595,9 @@ export async function recoverMailUserAccount(idToken: string, orgId: string, use
 
     const data = userDoc.data()!;
     if (data.status !== 'deleted') return { success: false, error: 'Only deleted mailboxes can be recovered.' };
+    const { recoveryStatus } = mailboxLifecyclePolicy(data.offboardingPending);
     const expiresAt = Date.parse(data.recoverableUntil);
-    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    if (recoveryStatus === 'active' && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) {
       // Do not delete directly here; permanent deletion is handled by the retention
       // worker after verifying no active legal hold protects this mailbox.
       return {
@@ -607,14 +614,15 @@ export async function recoverMailUserAccount(idToken: string, orgId: string, use
       aliases: Array.isArray(data.aliases) ? data.aliases : [],
       domain,
       isCatchAllTarget: false,
-      disabled: false,
+      disabled: recoveryStatus === 'suspended',
+      requireExisting: recoveryStatus === 'suspended',
       expectedPrincipalId: data.stalwartAccountId || null,
     });
 
     const updatedAt = new Date().toISOString();
     const lifecycleBatch = adminDb.batch();
     lifecycleBatch.update(userRef, {
-      status: 'active',
+      status: recoveryStatus,
       deletedAt: null,
       recoverableUntil: null,
       updatedAt,
@@ -636,7 +644,7 @@ export async function recoverMailUserAccount(idToken: string, orgId: string, use
     return {
       success: true,
       data: {
-        status: 'active' as const,
+        status: recoveryStatus,
         deletedAt: null,
         recoverableUntil: null,
         updatedAt,

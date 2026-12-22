@@ -1,4 +1,5 @@
 import { Redis } from '@upstash/redis';
+import { ensureMigrationWorkerRunning } from './ecs-trigger';
 
 export interface MigrationQueueJob {
   type: 'SYNC_MAILBOX' | 'DELTA_SYNC_MAILBOX' | 'CONTROL_SIGNAL';
@@ -33,5 +34,9 @@ export async function enqueueMigrationJobs(jobs: MigrationQueueJob[]) {
     transaction.rpush(REDIS_QUEUE_KEY, ...jobs.slice(i, i + 100).map(job => JSON.stringify(job)));
   }
   await transaction.exec();
+  // Ensure the on-demand ECS migration worker is spun up if it was idle (desiredCount=0).
+  ensureMigrationWorkerRunning().catch((err) => {
+    console.warn('[revlet-migrator] On-demand ECS trigger notice:', err);
+  });
   return { transport: 'redis' as const, enqueued: jobs.length };
 }

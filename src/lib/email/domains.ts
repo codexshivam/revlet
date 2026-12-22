@@ -622,7 +622,7 @@ export async function activateMailService(idToken: string, orgId: string) {
         return { success: false, error: 'Domain signing configuration needs repair. Contact support before activating.' };
       }
       if (!(await provisionAwsSesByoDkim(orgId, domain, dkimConfig.selector, dkimPrivateKey, orgData.mailSesIdentityProvisioned === true))) {
-        return { success: false, error: 'The sending provider has not verified this domain. Check again shortly. If verification remains pending, contact support.' };
+        return { success: false, error: 'Wait for a minute or two and try refreshing your page' };
       }
     }
 
@@ -631,7 +631,7 @@ export async function activateMailService(idToken: string, orgId: string) {
       if (!verified.ok || verified.data?.VerifiedForSendingStatus !== true ||
           verified.data?.DkimAttributes?.SigningEnabled !== true || verified.data?.DkimAttributes?.Status !== 'SUCCESS' ||
           verified.data?.ConfigurationSetName !== SES_CONFIGURATION_SET) {
-        return { success: false, error: 'SES has not verified DKIM and event publishing for this domain.' };
+        return { success: false, error: 'Wait for a minute or two and try refreshing your page' };
       }
     }
 

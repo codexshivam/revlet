@@ -605,7 +605,7 @@ export async function activateMailService(idToken: string, orgId: string) {
       return { success: false, error: 'Another mail provider is still published in DNS. Review your MX records before activating.' };
     }
     if (!required.every((record) => record.verified)) {
-      return { success: false, error: 'Public DNS has not verified the required MX and DKIM records yet. Publish them and check again.' };
+      return { success: false, error: 'Wait for a minute or two and try refreshing your page' };
     }
 
     if (!(await verifySesEventDestination())) {

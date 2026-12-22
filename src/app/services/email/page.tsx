@@ -82,7 +82,6 @@ import { useActiveOrg } from "@/hooks/use-active-org"
 import { emailSlugToTab, emailTabToSlug, resolveEmailSection, SETTINGS_PANELS } from "@/lib/org-routes"
 import { cn } from "@/lib/utils"
 import dynamic from "next/dynamic"
-import { BillingAttribution } from "@/components/services/billing-attribution"
 import { PageHeader } from "@/components/layout/page-header"
 import { EmptyOrgState } from "@/components/services/empty-org-state"
 import { EmailDomainRecords } from "@/components/services/email-domain-records"
@@ -1885,12 +1884,7 @@ export default function EmailServiceAdminPage() {
         {showEmailPageHeader ? (
           <PageHeader
             title={activeSectionTitle}
-            actions={resolvedActiveTab === "billing" ? <BillingAttribution /> : undefined}
           />
-        ) : resolvedActiveTab === "billing" ? (
-          <div className="flex justify-end pb-2">
-            <BillingAttribution />
-          </div>
         ) : null}
 
         {activeTab !== "settings" && (missingDnsRecords.length > 0 || setupError) && !isLoadingQuota && (

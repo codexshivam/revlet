@@ -148,7 +148,7 @@ const EMAIL_SECTIONS = [
   { value: "groups", label: "Groups", icon: Users },
   { value: "shared", label: "Shared Inboxes", icon: Inbox },
   { value: "suspended", label: "Paused & Deleted", icon: Ban },
-  { value: "logs", label: "Email logs", icon: Search },
+  { value: "logs", label: "Email Logs", icon: Search },
   { value: "governance", label: "Security & Compliance", icon: ShieldCheck },
   { value: "billing", label: "Usage & Subscription", icon: CreditCard },
   { value: "settings", label: "Email Settings", icon: Settings2 },
@@ -1723,7 +1723,6 @@ export default function EmailServiceAdminPage() {
     return (
       <DashboardShell>
         <div className="space-y-5" aria-busy="true">
-          <PageHeader title="Email Setup" description={<span role="status">Loading your workspace…</span>} />
           <Skeleton className="h-28 w-full rounded-xl" />
           <Skeleton className="h-52 w-full rounded-xl" />
         </div>
@@ -1780,8 +1779,6 @@ export default function EmailServiceAdminPage() {
     return (
       <DashboardShell>
         <div className="space-y-5">
-          <PageHeader title="Email Setup" />
-
           {purgeDateLabel && (
             <div role="status" className="flex gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm text-amber-950 dark:text-amber-300">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -1878,13 +1875,21 @@ export default function EmailServiceAdminPage() {
     )
   }
 
+  const showEmailPageHeader = ["billing", "governance", "settings"].includes(resolvedActiveTab)
+
   return (
     <DashboardShell>
       <div className="min-w-0 w-full space-y-6">
-        <PageHeader
-          title={activeSectionTitle}
-          actions={resolvedActiveTab === "billing" ? <BillingAttribution /> : undefined}
-        />
+        {showEmailPageHeader ? (
+          <PageHeader
+            title={activeSectionTitle}
+            actions={resolvedActiveTab === "billing" ? <BillingAttribution /> : undefined}
+          />
+        ) : resolvedActiveTab === "billing" ? (
+          <div className="flex justify-end pb-2">
+            <BillingAttribution />
+          </div>
+        ) : null}
 
         {activeTab !== "settings" && (missingDnsRecords.length > 0 || setupError) && !isLoadingQuota && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-sm text-amber-950 dark:text-amber-300">

@@ -19,7 +19,7 @@ const SECTION_SEO: Record<string, { title: string; description: string }> = {
     description: 'Review paused, suspended, and soft-deleted email accounts within the 14-day recovery window.',
   },
   logs: {
-    title: 'Email logs | Revlet Admin Center',
+    title: 'Email Logs | Revlet Admin Center',
     description: 'Investigate recipient delivery status and review mail events.',
   },
   governance: {

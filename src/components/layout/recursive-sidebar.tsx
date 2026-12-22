@@ -121,7 +121,7 @@ export function RecursiveSidebar({
             sectionKey: "suspended",
           },
           {
-            title: "Email logs",
+            title: "Email Logs",
             icon: ShieldCheck,
             href: "/services/email/logs",
             matchPrefixes: ["/services/email/logs"],

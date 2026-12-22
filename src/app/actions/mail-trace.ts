@@ -14,14 +14,19 @@ export async function searchMailTrace(token: string, orgId: string, source: Sour
   days: number, cursor?: { at: string; id: string },
   filters?: { channel: string; status: string; start: string; end: string }) {
   if (!validDocumentId(orgId) || !sources.includes(source) || typeof term !== 'string' ||
-      term.length > 320 || ![1, 3, 7].includes(days) ||
+      term.length > 320 || typeof days !== 'number' || !Number.isInteger(days) || days <= 0 || days > 30 ||
       (cursor && (!validDocumentId(cursor.id) || typeof cursor.at !== 'string' || !Number.isFinite(Date.parse(cursor.at))))) {
     throw Error('Invalid search');
   }
   const roles = ['Security: Admin', 'Compliance: Admin'];
   if (source === 'outbound' || source === 'events') roles.push('HelpDesk: Admin', 'Email: Admin');
   const auth = await verifyUserOrgAccess(token, orgId, undefined, roles, { fresh: true });
-  if (allowedDomains(auth.domainScope) || (source !== 'outbound' && source !== 'events' && source !== 'security' && resolveOrgPlanTier(auth.orgData) !== 'pro')) {
+  const planTier = resolveOrgPlanTier(auth.orgData);
+  const allowedDays = planTier === 'pro' ? [1, 3, 7, 14, 30] : [1, 3, 7];
+  if (!allowedDays.includes(days)) {
+    throw Error(`Search window exceeds your plan retention limit (${planTier === 'pro' ? '30' : '7'} days).`);
+  }
+  if (allowedDomains(auth.domainScope) || (source !== 'outbound' && source !== 'events' && source !== 'security' && planTier !== 'pro')) {
     throw Error('Access denied');
   }
   const limit = await enforceRateLimit({ key: auth.uid, limit: 30, windowSec: 60, bucket: 'mailTrace' });

@@ -509,14 +509,18 @@ function MigrationView() {
 
   return (
     <DashboardShell>
-      <div className="flex items-center justify-end pb-2">
-        <Button asChild variant="outline" size="sm">
-          <Link href="/migrations">
-            <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
-            All Migrations
-          </Link>
-        </Button>
-      </div>
+      <PageHeader
+        title="Guided Mail Migration"
+        description="Import mailboxes from your previous provider into RevletMail with zero downtime."
+        actions={
+          <Button asChild variant="outline" size="sm">
+            <Link href="/migrations">
+              <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
+              All Migrations
+            </Link>
+          </Button>
+        }
+      />
 
       {!orgLoading && !activeOrg ? (
         <EmptyOrgState
@@ -587,28 +591,24 @@ function MigrationView() {
                       title: "Google Workspace / Gmail",
                       desc: "Passwordless Domain-Wide Delegation for teams, or BYO Service Account JSON. Supports delta sync.",
                       icon: Mail,
-                      badge: "Enterprise Ready",
                     },
                     {
                       id: "microsoft_365" as const,
                       title: "Microsoft 365 / Exchange",
                       desc: "App-Only Microsoft Graph API via Entra ID admin consent. Preserves folders & delta links.",
                       icon: Globe,
-                      badge: "Enterprise Ready",
                     },
                     {
                       id: "imap" as const,
                       title: "IMAP Mail Server",
                       desc: "Zoho, Fastmail, cPanel, Dovecot, Rackspace, Yahoo, iCloud, or any custom IMAP host.",
                       icon: Server,
-                      badge: "Universal",
                     },
                     {
                       id: "archive" as const,
                       title: "Archive Files (.mbox / .eml)",
                       desc: "Import Google Takeout, Thunderbird, or legacy email exports directly.",
                       icon: FolderArchive,
-                      badge: "MBOX / EML",
                     },
                   ].map((opt) => {
                     const selected = sourceType === opt.id
@@ -633,9 +633,6 @@ function MigrationView() {
                       >
                         <div className="flex items-center justify-between">
                           <opt.icon className="w-5 h-5 text-foreground" />
-                          <Badge variant="outline" className="text-[10px]">
-                            {opt.badge}
-                          </Badge>
                         </div>
                         <div className="text-sm font-semibold">{opt.title}</div>
                         <p className="text-xs text-muted-foreground leading-relaxed">{opt.desc}</p>
@@ -1029,7 +1026,7 @@ function MigrationView() {
                         onClick={() => setMappingMode("csv")}
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5 mr-1.5" />
-                        Bulk CSV (Enterprise)
+                        Bulk CSV
                       </Button>
                     </div>
                     {mappingMode === "csv" && (
@@ -1263,14 +1260,14 @@ function MigrationView() {
                   </div>
                 </div>
 
-                {/* Collapsible Enterprise Options */}
+                {/* Collapsible Advanced Options */}
                 <div className="border border-border rounded-lg">
                   <button
                     type="button"
                     onClick={() => setShowAdvanced(!showAdvanced)}
                     className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
                   >
-                    <span>Enterprise &amp; Performance Options</span>
+                    <span>Advanced &amp; Performance Options</span>
                     {showAdvanced ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                   </button>
                   {showAdvanced && (

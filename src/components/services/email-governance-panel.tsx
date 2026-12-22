@@ -198,10 +198,10 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
   }
 
   const securitySections = [
-    { id: "quarantine", label: "Held messages", available: capabilities?.canEmailAdmin || capabilities?.canSecurityAdmin },
-    { id: "dlp", label: "Mail protection rules", available: capabilities?.canEmailAdmin || capabilities?.canSecurityAdmin || capabilities?.canComplianceAdmin },
-    { id: "ediscovery", label: "Legal holds & discovery", available: capabilities?.canComplianceAdmin },
-    { id: "audit", label: "Activity log", available: capabilities?.canSecurityAdmin || capabilities?.canComplianceAdmin },
+    { id: "quarantine", label: "Held Messages", available: capabilities?.canEmailAdmin || capabilities?.canSecurityAdmin },
+    { id: "dlp", label: "Mail Protection Rules", available: capabilities?.canEmailAdmin || capabilities?.canSecurityAdmin || capabilities?.canComplianceAdmin },
+    { id: "ediscovery", label: "Legal Holds & Discovery", available: capabilities?.canComplianceAdmin },
+    { id: "audit", label: "Activity Log", available: capabilities?.canSecurityAdmin || capabilities?.canComplianceAdmin },
   ] as const
   const visibleSections = securitySections.filter((section) => section.available)
   const activeSection = mode === "shared"
@@ -228,7 +228,7 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
       )}
 
       {mode === "shared" && (
-        <FeatureErrorBoundary label="Shared inboxes">
+        <FeatureErrorBoundary label="Shared Inboxes">
           <SharedMailboxSection visible user={user} orgId={orgId} domain={domain} sharedMailboxes={sharedMailboxes}
             domainUsers={domainUsers} busy={busy} runWithStepUp={runWithStepUp} />
         </FeatureErrorBoundary>
@@ -247,7 +247,7 @@ function EmailGovernanceContent({ orgId, domain, mode }: EmailGovernancePanelPro
       )}
 
       {mode !== "shared" && (
-        <FeatureErrorBoundary label="Mail protection rules">
+        <FeatureErrorBoundary label="Mail Protection Rules">
           <MailProtectionSection visible={activeSection === "dlp"} user={user} orgId={orgId}
             canSecurityAdmin={Boolean(capabilities?.canSecurityAdmin)} planTier={planTier} dlpRules={dlpRules}
             transportRules={transportRules} busy={busy} runWithStepUp={runWithStepUp} />

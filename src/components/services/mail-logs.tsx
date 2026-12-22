@@ -10,6 +10,13 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
   Search,
   RotateCcw,
   AlertCircle,
@@ -53,7 +60,7 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
         orgId,
         source,
         query,
-        reset ? 7 : days,
+        reset ? (pro ? 30 : 7) : days,
         cursor,
         !reset && source === "events"
           ? {
@@ -89,7 +96,7 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
   }
 
   function showTrace(id: string) {
-    setDays(7)
+    setDays(pro ? 30 : 7)
     setChannel("")
     setStatus("")
     setStart("")
@@ -98,6 +105,8 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
     void search(undefined, id, true)
   }
 
+  const minAllowedDate = new Date(Date.now() - (pro ? 30 : 7) * 86400000).toISOString().slice(0, 16)
+
   return (
     <div className="w-full max-w-7xl mx-auto space-y-6">
       {/* Top Banner / Card Container */}
@@ -105,8 +114,7 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
         <div className="p-4 sm:p-5 border-b border-border/80 bg-card">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-1">
-              <h2 className="text-base font-semibold text-foreground tracking-tight flex items-center gap-2">
-                <Search className="size-4 text-primary" aria-hidden="true" />
+              <h2 className="text-base font-semibold text-foreground tracking-tight">
                 Email Log Search &amp; Audit Trail
               </h2>
               <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed max-w-3xl">
@@ -130,7 +138,7 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
                 className="h-control-sm text-xs font-medium border-border hover:bg-muted self-start sm:self-auto shrink-0"
               >
                 <RotateCcw className="size-3.5 mr-1.5 text-muted-foreground" aria-hidden="true" />
-                Reset (7-Day View)
+                Reset Filters
               </Button>
             )}
           </div>
@@ -163,18 +171,25 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
               {/* Log Type Selector */}
               <div className="sm:col-span-1 lg:col-span-3 space-y-1.5">
                 <Label className="text-xs font-medium text-foreground">Log Type</Label>
-                <select
-                  aria-label="Log type"
-                  className="w-full h-control rounded-lg border border-border bg-card px-3 text-xs sm:text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 transition-colors cursor-pointer"
+                <Select
                   value={source}
-                  onChange={(e) => setSource(e.target.value as Source)}
+                  onValueChange={(val) => {
+                    setSource(val as Source)
+                    setPage(undefined)
+                    setError(false)
+                  }}
                 >
-                  <option value="events">Delivery events</option>
-                  <option value="outbound">Outbound submissions</option>
-                  <option value="security">Security incidents &amp; sign-ins</option>
-                  {pro && <option value="quarantine">Quarantine &amp; DLP holds</option>}
-                  {pro && <option value="audit">Administrative audit log</option>}
-                </select>
+                  <SelectTrigger aria-label="Log type" className="w-full h-control rounded-lg border border-border bg-card px-3 text-xs sm:text-sm text-foreground">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="events">Delivery events</SelectItem>
+                    <SelectItem value="outbound">Outbound submissions</SelectItem>
+                    <SelectItem value="security">Security incidents &amp; sign-ins</SelectItem>
+                    {pro && <SelectItem value="quarantine">Quarantine &amp; DLP holds</SelectItem>}
+                    {pro && <SelectItem value="audit">Administrative audit log</SelectItem>}
+                  </SelectContent>
+                </Select>
               </div>
 
               {/* Search Query Input */}
@@ -199,16 +214,25 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
               {/* Time Range Selector */}
               <div className="sm:col-span-1 lg:col-span-3 space-y-1.5">
                 <Label className="text-xs font-medium text-foreground">Time Horizon</Label>
-                <select
-                  aria-label="Time range"
-                  className="w-full h-control rounded-lg border border-border bg-card px-3 text-xs sm:text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 transition-colors cursor-pointer"
-                  value={days}
-                  onChange={(e) => setDays(Number(e.target.value))}
+                <Select
+                  value={String(days)}
+                  onValueChange={(val) => {
+                    setDays(Number(val))
+                    setPage(undefined)
+                    setError(false)
+                  }}
                 >
-                  <option value={1}>Last 24 hours</option>
-                  <option value={3}>Last 3 days</option>
-                  <option value={7}>Last 7 days</option>
-                </select>
+                  <SelectTrigger aria-label="Time range" className="w-full h-control rounded-lg border border-border bg-card px-3 text-xs sm:text-sm text-foreground">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">Last 24 hours</SelectItem>
+                    <SelectItem value="3">Last 3 days</SelectItem>
+                    <SelectItem value="7">Last 7 days</SelectItem>
+                    {pro && <SelectItem value="14">Last 14 days</SelectItem>}
+                    {pro && <SelectItem value="30">Last 30 days</SelectItem>}
+                  </SelectContent>
+                </Select>
               </div>
             </div>
 
@@ -217,42 +241,57 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-border/40">
                 <div className="space-y-1.5">
                   <Label className="text-[11px] font-medium text-muted-foreground">Channel Protocol</Label>
-                  <select
-                    aria-label="Channel"
-                    className="w-full h-control-sm rounded-md border border-border bg-card px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
-                    value={channel}
-                    onChange={(e) => setChannel(e.target.value)}
+                  <Select
+                    value={channel || "ALL"}
+                    onValueChange={(val) => {
+                      setChannel(val === "ALL" ? "" : val)
+                      setPage(undefined)
+                      setError(false)
+                    }}
                   >
-                    <option value="">All channels (SMTP, JMAP, MX)</option>
-                    {channels.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger aria-label="Channel" className="w-full h-control-sm rounded-md border border-border bg-card px-2.5 text-xs text-foreground">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ALL">All channels (SMTP, JMAP, MX)</SelectItem>
+                      {channels.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {c}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <div className="space-y-1.5">
                   <Label className="text-[11px] font-medium text-muted-foreground">Delivery Outcome</Label>
-                  <select
-                    aria-label="Event status"
-                    className="w-full h-control-sm rounded-md border border-border bg-card px-2.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value)}
+                  <Select
+                    value={status || "ALL"}
+                    onValueChange={(val) => {
+                      setStatus(val === "ALL" ? "" : val)
+                      setPage(undefined)
+                      setError(false)
+                    }}
                   >
-                    <option value="">All statuses (Delivered, Deferred, Rejected)</option>
-                    {outcomes.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger aria-label="Event status" className="w-full h-control-sm rounded-md border border-border bg-card px-2.5 text-xs text-foreground">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ALL">All statuses (Delivered, Deferred, Rejected)</SelectItem>
+                      {outcomes.map((s) => (
+                        <SelectItem key={s} value={s}>
+                          {s}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <div className="space-y-1.5">
                   <Label className="text-[11px] font-medium text-muted-foreground">From Date (Local)</Label>
                   <Input
                     type="datetime-local"
+                    min={minAllowedDate}
                     max={end}
                     value={start}
                     onChange={(e) => setStart(e.target.value)}
@@ -264,7 +303,7 @@ export function MailLogs({ orgId, pro }: { orgId: string; pro: boolean }) {
                   <Label className="text-[11px] font-medium text-muted-foreground">Through Date (Local)</Label>
                   <Input
                     type="datetime-local"
-                    min={start}
+                    min={start || minAllowedDate}
                     value={end}
                     onChange={(e) => setEnd(e.target.value)}
                     className="h-control-sm text-xs bg-card border-border rounded-md"

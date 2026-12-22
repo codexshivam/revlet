@@ -62,22 +62,28 @@ function MigrationView() {
 
   return (
     <DashboardShell>
-      {activeOrg && (
-        <div className="flex items-center justify-end gap-2 pb-2">
-          <Button variant="outline" size="sm" onClick={() => void loadBatches()} disabled={loading}>
-            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-          {canManage && (
-            <Button asChild size="sm">
-              <Link href="/migrations/new">
-                <Plus className="w-4 h-4 mr-1.5" />
-                New Migration
-              </Link>
-            </Button>
-          )}
-        </div>
-      )}
+      <PageHeader
+        title="Email Migrations"
+        description="Import email from Google Workspace, Microsoft 365, IMAP, or local archive files with zero downtime."
+        actions={
+          activeOrg ? (
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => void loadBatches()} disabled={loading}>
+                <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
+                Refresh
+              </Button>
+              {canManage && (
+                <Button asChild size="sm">
+                  <Link href="/migrations/new">
+                    <Plus className="w-4 h-4 mr-1.5" />
+                    New Migration
+                  </Link>
+                </Button>
+              )}
+            </div>
+          ) : undefined
+        }
+      />
 
       {!orgLoading && !activeOrg ? (
         <EmptyOrgState

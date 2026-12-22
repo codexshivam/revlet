@@ -38,7 +38,7 @@ export function MailProtectionSection({ visible, user, orgId, canSecurityAdmin, 
       <Card className="border-border/80 shadow-none">
         <CardHeader>
           <CardTitle className="font-medium text-foreground">
-            Protect sensitive information (DLP)
+            Data Loss Prevention (DLP)
           </CardTitle>
           <CardDescription>
             Data Loss Prevention &amp; compliance scanning is disabled on the Standard plan.
@@ -57,7 +57,7 @@ export function MailProtectionSection({ visible, user, orgId, canSecurityAdmin, 
       <Card className="border-border/80 shadow-none">
         <CardHeader>
           <CardTitle className="font-medium text-foreground">
-            Protect sensitive information
+            Data Loss Prevention (DLP)
           </CardTitle>
           <CardDescription>
             Check outgoing email for sensitive information such as card numbers or API keys.
@@ -145,7 +145,7 @@ export function MailProtectionSection({ visible, user, orgId, canSecurityAdmin, 
       <Card className="border-border/80 shadow-none">
         <CardHeader>
           <CardTitle className="font-medium text-foreground">
-            Rules for handling email
+            Mail Transport Rules
           </CardTitle>
           <CardDescription>
             Add disclaimers, block attachment types, or control how external messages are handled.

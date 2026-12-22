@@ -27,7 +27,7 @@ export function AuditSection({ auditLogs, busy, onExport }: AuditSectionProps) {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
             <CardTitle className="font-medium text-foreground">
-              Security activity log
+              Security Activity Log
             </CardTitle>
             <CardDescription className="text-muted-foreground">
               Review recorded sign-ins, policy changes, held messages, and email administration activity.

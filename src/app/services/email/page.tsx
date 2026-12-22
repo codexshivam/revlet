@@ -3266,7 +3266,7 @@ export default function EmailServiceAdminPage() {
               </TabsContent>
               <TabsContent value="advanced" className="divide-y divide-border rounded-xl border border-border bg-card">
                 <section className="space-y-3 p-4 sm:p-6">
-                  <h3 className="text-sm font-semibold text-foreground">Catch-all routing</h3>
+                  <h3 className="text-sm font-semibold text-foreground">Catch-All Routing</h3>
                   <p className="text-sm text-muted-foreground">
                     {catchAllEmail
                       ? `Messages to unknown @${selectedOrg.domain} addresses go to ${catchAllEmail}.`
@@ -3302,7 +3302,7 @@ export default function EmailServiceAdminPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="NONE">Reject these messages</SelectItem>
+                      <SelectItem value="NONE">Reject Unmatched Messages</SelectItem>
                       {catchAllUserId && !activeUsers.some((account) => account.id === catchAllUserId) && (
                         <SelectItem value={catchAllUserId} disabled>{catchAllEmail || "Current mailbox unavailable"}</SelectItem>
                       )}
@@ -3315,7 +3315,7 @@ export default function EmailServiceAdminPage() {
                 {securityPolicy?.orgId === selectedOrgId && (
                   <section className="flex items-start justify-between gap-4 p-4 sm:p-6">
                     <div className="space-y-1">
-                      <h3 id="email-two-step-label" className="text-sm font-semibold text-foreground">Require two-step verification</h3>
+                      <h3 id="email-two-step-label" className="text-sm font-semibold text-foreground">Require Two-Step Verification</h3>
                       <p className="text-sm text-muted-foreground">Require an extra sign-in check for people in this workspace.</p>
                     </div>
                     <Switch
@@ -3328,11 +3328,11 @@ export default function EmailServiceAdminPage() {
                 )}
                 <section className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-6">
                   <div className="space-y-1">
-                    <h3 className="text-sm font-semibold text-foreground">Turn off email</h3>
+                    <h3 className="text-sm font-semibold text-foreground">Turn Off Email</h3>
                     <p className="text-sm text-muted-foreground">Pause email for this domain and schedule permanent deletion in 14 days.</p>
                   </div>
                   <Button variant="outline" onClick={() => setIsDeactivateConfirmOpen(true)} disabled={!canDeactivateMailService} className="min-h-control-lg text-destructive hover:text-destructive">
-                    Deactivate email
+                    Deactivate Email
                   </Button>
                 </section>
               </TabsContent>
@@ -3340,7 +3340,13 @@ export default function EmailServiceAdminPage() {
           </TabsContent>
 
           <TabsContent value="logs">
-            {selectedOrgId && <MailLogs key={selectedOrgId} orgId={selectedOrgId} pro={monthlyOutboundLimit >= 25000} />}
+            {selectedOrgId && (
+              <MailLogs
+                key={selectedOrgId}
+                orgId={selectedOrgId}
+                pro={monthlyOutboundLimit >= 25000 || (lifecycleAccess?.orgId === selectedOrgId && lifecycleAccess.assignedTier === 'pro')}
+              />
+            )}
           </TabsContent>
 
           <TabsContent value="shared" className="mt-0">

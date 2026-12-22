@@ -31,7 +31,7 @@ export function DiscoverySection({ visible, user, orgId, legalHolds, downloadFil
       <Card className="lg:col-span-1 border-border/80 shadow-none">
         <CardHeader>
           <CardTitle className="font-medium text-foreground">
-            Place Litigation / Legal Hold
+            Place Legal Hold
           </CardTitle>
           <CardDescription>
             Freezes matching mailboxes from the 21-day purge engine and organization deletion.
@@ -93,7 +93,7 @@ export function DiscoverySection({ visible, user, orgId, legalHolds, downloadFil
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
               <CardTitle className="font-medium text-foreground">
-                Active Legal Holds & Governance Metadata Export
+                Active Legal Holds & Metadata Export
               </CardTitle>
               <p className="text-[11px] text-muted-foreground mt-0.5">
                 Exports hold records, audit events (up to 500), and quarantined evidence (up to 200). Live mailbox contents are not included.

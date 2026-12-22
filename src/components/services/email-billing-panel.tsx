@@ -177,7 +177,7 @@ function OrganizationBilling({
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-headline text-base font-semibold text-foreground">
                 {activePlan?.name ? (isTrial ? `${activePlan.name} (14-Day Trial)` : activePlan.name) :
-                  (verified?.legacy ? 'Legacy access' : verified ? 'No active plan' : 'Plan details unavailable')}
+                  (verified?.legacy ? 'Legacy Access' : verified ? 'No Active Plan' : 'Plan Details Unavailable')}
               </h2>
               {activePlan && (
                 <span className={cn(
@@ -229,7 +229,7 @@ function OrganizationBilling({
             <Button variant="outline" size="sm" asChild className="h-control-sm">
               <a href={contactAdminHref}>
                 <Mail className="mr-1.5 h-3.5 w-3.5" />
-                Contact administrator
+                Contact Administrator
               </a>
             </Button>
           </div>
@@ -415,7 +415,7 @@ function OrganizationBilling({
                     >
                       <a href={planContactHref}>
                         <Mail className="mr-1.5 h-3.5 w-3.5" />
-                        Contact administrator
+                        Contact Administrator
                       </a>
                     </Button>
                   )}

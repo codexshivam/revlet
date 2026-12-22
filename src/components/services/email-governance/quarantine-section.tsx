@@ -15,7 +15,7 @@ export function QuarantineSection({ quarantineItems, busy, onResolve }: Quaranti
     <Card className="border-border/80 shadow-none">
       <CardHeader>
         <CardTitle className="font-medium text-foreground">
-          Held messages ({quarantineItems.filter((q) => q.status === "quarantined").length} pending)
+          Held Messages ({quarantineItems.filter((q) => q.status === "quarantined").length} pending)
         </CardTitle>
         <CardDescription>
           Review messages held because they may contain unsafe content or sensitive information. Verify your identity to release or delete a message.

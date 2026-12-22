@@ -95,7 +95,7 @@ export function SharedMailboxSection({ visible, user, orgId, domain, sharedMailb
         <div className="p-4 border-b border-border/80 bg-background/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <h2 className="text-base font-semibold text-foreground">
-              Shared inboxes
+              Shared Inboxes
               <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums">
                 {sharedMailboxes.length}
               </span>

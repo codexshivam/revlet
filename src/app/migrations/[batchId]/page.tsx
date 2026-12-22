@@ -250,68 +250,58 @@ function MigrationView() {
 
   return (
     <DashboardShell>
-      <PageHeader
-        title={batch?.name || "Migration Mission Control"}
-        description={
-          batch
-            ? `${SOURCE_TYPE_LABELS[batch.sourceType]} · ${batch.targetDomains.join(", ")}`
-            : "Loading batch telemetry…"
-        }
-        actions={
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button asChild variant="outline" size="sm">
-              <Link href="/migrations">
-                <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
-                Back
-              </Link>
-            </Button>
-            {batch && ["queued", "running", "delta_running"].includes(batch.status) && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void runBatchAction("pause")}
-                disabled={busyAction !== null}
-              >
-                <Pause className="w-3.5 h-3.5 mr-1.5" />
-                Pause All
-              </Button>
-            )}
-            {batch?.status === "paused" && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void runBatchAction("resume")}
-                disabled={busyAction !== null}
-              >
-                <Play className="w-3.5 h-3.5 mr-1.5" />
-                Resume
-              </Button>
-            )}
-            {batch?.status === "completed_with_errors" && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void runBatchAction("retry_failed")}
-                disabled={busyAction !== null}
-              >
-                <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-                Retry Failed
-              </Button>
-            )}
-            {batch && !["completed", "cancelled"].includes(batch.status) && (
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => setPendingMfaAction("cancel")}
-                disabled={busyAction !== null}
-              >
-                <Trash2 className="w-3.5 h-3.5 mr-1.5" />
-                Cancel &amp; Wipe
-              </Button>
-            )}
-          </div>
-        }
-      />
+      <div className="flex items-center justify-end gap-2 flex-wrap pb-2">
+        <Button asChild variant="outline" size="sm">
+          <Link href="/migrations">
+            <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
+            Back
+          </Link>
+        </Button>
+        {batch && ["queued", "running", "delta_running"].includes(batch.status) && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void runBatchAction("pause")}
+            disabled={busyAction !== null}
+          >
+            <Pause className="w-3.5 h-3.5 mr-1.5" />
+            Pause All
+          </Button>
+        )}
+        {batch?.status === "paused" && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void runBatchAction("resume")}
+            disabled={busyAction !== null}
+          >
+            <Play className="w-3.5 h-3.5 mr-1.5" />
+            Resume
+          </Button>
+        )}
+        {batch?.status === "completed_with_errors" && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void runBatchAction("retry_failed")}
+            disabled={busyAction !== null}
+          >
+            <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+            Retry Failed
+          </Button>
+        )}
+        {batch && !["completed", "cancelled"].includes(batch.status) && (
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={() => setPendingMfaAction("cancel")}
+            disabled={busyAction !== null}
+          >
+            <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+            Cancel &amp; Wipe
+          </Button>
+        )}
+      </div>
 
       {loading || !batch ? (
         <TableRouteSkeleton />

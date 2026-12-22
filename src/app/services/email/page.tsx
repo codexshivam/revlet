@@ -1780,7 +1780,7 @@ export default function EmailServiceAdminPage() {
     return (
       <DashboardShell>
         <div className="space-y-5">
-          <PageHeader title="Email Setup" description={<span className="break-all text-sm">{selectedOrg.domain}</span>} />
+          <PageHeader title="Email Setup" />
 
           {purgeDateLabel && (
             <div role="status" className="flex gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm text-amber-950 dark:text-amber-300">
@@ -1883,7 +1883,6 @@ export default function EmailServiceAdminPage() {
       <div className="min-w-0 w-full space-y-6">
         <PageHeader
           title={activeSectionTitle}
-          description={<span className="break-all text-sm">{selectedOrg.domain}</span>}
           actions={resolvedActiveTab === "billing" ? <BillingAttribution /> : undefined}
         />
 
@@ -3041,7 +3040,7 @@ export default function EmailServiceAdminPage() {
                     <>
                     {dnsHealth && dnsHealth.org === selectedOrgId && (
                       <p className="text-sm text-muted-foreground">
-                        Last scheduled DNS check · {new Date(dnsHealth.checkedAt).toLocaleString()} · {dnsHealth.status === "healthy" ? "All records verified" : dnsHealth.status === "unknown" ? "Resolver unavailable" : "Review records"}
+                        Last scheduled DNS check · {new Date(dnsHealth.checkedAt).toLocaleString()} · {dnsHealth.status === "healthy" ? "All records verified" : dnsHealth.status === "unknown" ? "Resolver unavailable" : ""}
                         {dnsHealth.lastHealthy && dnsHealth.status !== "healthy" && " · Last verified " + new Date(dnsHealth.lastHealthy).toLocaleString()}
                       </p>
                     )}

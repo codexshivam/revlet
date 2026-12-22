@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useUser } from "@/firebase"
 import {
   Dialog,
@@ -67,8 +67,25 @@ export function StepUpMfaDialog({
   const [totpCode, setTotpCode] = useState("")
   const [emailCode, setEmailCode] = useState("")
   const [emailCodeSent, setEmailCodeSent] = useState(false)
+  const [emailSending, setEmailSending] = useState(false)
+  const [resendCooldown, setResendCooldown] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const enrolledMethods = [
+    totpEnabled ? "totp" : null,
+    passkeyCount > 0 ? "passkey" : null,
+    secondaryEmailVerified ? "email" : null,
+  ].filter(Boolean) as ("totp" | "passkey" | "email")[]
+
+  // Resend countdown timer
+  useEffect(() => {
+    if (resendCooldown <= 0) return
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 0 ? prev - 1 : 0))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [resendCooldown])
 
   useEffect(() => {
     if (!open || !user) return
@@ -77,6 +94,7 @@ export function StepUpMfaDialog({
     setTotpCode("")
     setEmailCode("")
     setEmailCodeSent(false)
+    setEmailSending(false)
     setLoadingStatus(true)
 
     user
@@ -211,9 +229,9 @@ export function StepUpMfaDialog({
     }
   }
 
-  const handleSendSecondaryEmailCode = async () => {
-    if (!user) return
-    setSubmitting(true)
+  const handleSendSecondaryEmailCode = useCallback(async (isResend = false) => {
+    if (!user || (isResend && resendCooldown > 0)) return
+    setEmailSending(true)
     setError(null)
     try {
       const token = await user.getIdToken()
@@ -228,12 +246,21 @@ export function StepUpMfaDialog({
       const data = await res.json()
       if (!res.ok || !data.ok) throw new Error(data.error || "Could not send verification email")
       setEmailCodeSent(true)
+      setResendCooldown(60) // 60s rate limit cooldown
     } catch (err: any) {
       setError(sanitizeMfaError(err, "Failed to send email code"))
     } finally {
-      setSubmitting(false)
+      setEmailSending(false)
     }
-  }
+  }, [user, resendCooldown])
+
+  // Automatically send code when switching/moving to email MFA
+  useEffect(() => {
+    if (!open || loadingStatus) return
+    if (activeTab === "email" && secondaryEmailVerified && !emailCodeSent && !emailSending && resendCooldown === 0) {
+      void handleSendSecondaryEmailCode(false)
+    }
+  }, [open, activeTab, secondaryEmailVerified, emailCodeSent, emailSending, loadingStatus, resendCooldown, handleSendSecondaryEmailCode])
 
   const handleVerifySecondaryEmailCode = async () => {
     if (!user || !emailCode.trim()) return
@@ -282,22 +309,41 @@ export function StepUpMfaDialog({
             <Loader2 className="w-4 h-4 animate-spin" />
             Checking verification methods...
           </div>
+        ) : enrolledMethods.length === 0 ? (
+          <div className="py-6 text-center space-y-3">
+            <p className="text-xs text-muted-foreground">No two-step verification methods are enrolled yet on your account.</p>
+            <Link
+              href="/management/settings?section=security"
+              onClick={() => onOpenChange(false)}
+              className="text-xs text-foreground font-medium underline inline-block hover:text-foreground"
+            >
+              Enroll in Account Settings →
+            </Link>
+          </div>
         ) : (
           <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
-            <TabsList className="grid grid-cols-3 w-full">
-              <TabsTrigger value="totp" className="text-xs gap-1.5">
-                <Smartphone className="w-3.5 h-3.5" />
-                Authenticator
-              </TabsTrigger>
-              <TabsTrigger value="passkey" className="text-xs gap-1.5">
-                <KeyRound className="w-3.5 h-3.5" />
-                Passkey
-              </TabsTrigger>
-              <TabsTrigger value="email" className="text-xs gap-1.5">
-                <Mail className="w-3.5 h-3.5" />
-                Backup Email
-              </TabsTrigger>
-            </TabsList>
+            {enrolledMethods.length > 1 && (
+              <TabsList className={`grid w-full ${enrolledMethods.length === 2 ? "grid-cols-2" : "grid-cols-3"}`}>
+                {totpEnabled && (
+                  <TabsTrigger value="totp" className="text-xs gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5" />
+                    Authenticator
+                  </TabsTrigger>
+                )}
+                {passkeyCount > 0 && (
+                  <TabsTrigger value="passkey" className="text-xs gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5" />
+                    Passkey
+                  </TabsTrigger>
+                )}
+                {secondaryEmailVerified && (
+                  <TabsTrigger value="email" className="text-xs gap-1.5">
+                    <Mail className="w-3.5 h-3.5" />
+                    Backup Email
+                  </TabsTrigger>
+                )}
+              </TabsList>
+            )}
 
             {error && (
               <div className="mt-3 p-2.5 rounded-md bg-destructive/10 border border-destructive/20 text-destructive text-xs flex items-center gap-2">
@@ -306,121 +352,95 @@ export function StepUpMfaDialog({
               </div>
             )}
 
-            <TabsContent value="totp" className="space-y-3 pt-3">
-              {!totpEnabled ? (
-                <div className="text-xs text-muted-foreground space-y-2 p-3 rounded-md bg-muted/50 border">
-                  <p>Authenticator App is not enrolled yet on your account.</p>
-                  <Link
-                    href="/management/settings?section=security"
-                    onClick={() => onOpenChange(false)}
-                    className="text-foreground font-medium underline inline-block hover:text-foreground"
-                  >
-                    Enroll in Account Settings →
-                  </Link>
+            {totpEnabled && (
+              <TabsContent value="totp" className="space-y-3 pt-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs">6-Digit Authenticator Code</Label>
+                  <Input
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    placeholder="123456"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    className="font-mono tracking-widest text-center"
+                  />
                 </div>
-              ) : (
-                <>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs">6-Digit Authenticator Code</Label>
+                <Button
+                  type="button"
+                  onClick={handleVerifyTotp}
+                  disabled={submitting || totpCode.trim().length < 6}
+                  className="w-full"
+                >
+                  {submitting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
+                  Verify Authenticator Code
+                </Button>
+              </TabsContent>
+            )}
+
+            {passkeyCount > 0 && (
+              <TabsContent value="passkey" className="space-y-3 pt-3">
+                <Button type="button" onClick={handleVerifyPasskey} disabled={submitting} className="w-full">
+                  {submitting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <KeyRound className="w-4 h-4 mr-2" />}
+                  Use Passkey / Biometrics
+                </Button>
+              </TabsContent>
+            )}
+
+            {secondaryEmailVerified && (
+              <TabsContent value="email" className="space-y-3 pt-3">
+                <p className="text-xs text-muted-foreground">
+                  {emailSending
+                    ? "Sending code to "
+                    : emailCodeSent
+                    ? "Verification code sent to "
+                    : "Send a one-time code to "}
+                  <span className="font-medium text-foreground">{secondaryEmail}</span>.
+                </p>
+                {emailSending ? (
+                  <div className="py-4 flex items-center justify-center text-xs text-muted-foreground gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Sending code...
+                  </div>
+                ) : !emailCodeSent ? (
+                  <Button type="button" variant="outline" onClick={() => handleSendSecondaryEmailCode(false)} disabled={submitting || emailSending} className="w-full">
+                    Send Verification Code
+                  </Button>
+                ) : (
+                  <div className="space-y-2">
+                    <Label className="text-xs">6-Digit Email Code</Label>
                     <Input
-                      value={totpCode}
-                      onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      value={emailCode}
+                      onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                       placeholder="123456"
                       inputMode="numeric"
                       autoComplete="one-time-code"
                       className="font-mono tracking-widest text-center"
                     />
-                  </div>
-                  <Button
-                    type="button"
-                    onClick={handleVerifyTotp}
-                    disabled={submitting || totpCode.trim().length < 6}
-                    className="w-full"
-                  >
-                    {submitting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                    Verify Authenticator Code
-                  </Button>
-                </>
-              )}
-            </TabsContent>
-
-            <TabsContent value="passkey" className="space-y-3 pt-3">
-              {passkeyCount === 0 ? (
-                <div className="text-xs text-muted-foreground space-y-2 p-3 rounded-md bg-muted/50 border">
-                  <p>No Passkeys registered on your account.</p>
-                  <Link
-                    href="/management/settings?section=security"
-                    onClick={() => onOpenChange(false)}
-                    className="text-foreground font-medium underline inline-block hover:text-foreground"
-                  >
-                    Register a Passkey in Account Settings →
-                  </Link>
-                </div>
-              ) : (
-                <Button type="button" onClick={handleVerifyPasskey} disabled={submitting} className="w-full">
-                  {submitting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <KeyRound className="w-4 h-4 mr-2" />}
-                  Use Passkey / Biometrics
-                </Button>
-              )}
-            </TabsContent>
-
-            <TabsContent value="email" className="space-y-3 pt-3">
-              {!secondaryEmailVerified ? (
-                <div className="text-xs text-muted-foreground space-y-2 p-3 rounded-md bg-muted/50 border">
-                  <p>No verified secondary email configured.</p>
-                  <Link
-                    href="/management/settings?section=security"
-                    onClick={() => onOpenChange(false)}
-                    className="text-foreground font-medium underline inline-block hover:text-foreground"
-                  >
-                    Configure Secondary Email in Account Settings →
-                  </Link>
-                </div>
-              ) : (
-                <>
-                  <p className="text-xs text-muted-foreground">
-                    Send a one-time code to <span className="font-medium text-foreground">{secondaryEmail}</span>.
-                  </p>
-                  {!emailCodeSent ? (
-                    <Button type="button" variant="outline" onClick={handleSendSecondaryEmailCode} disabled={submitting} className="w-full">
+                    <Button
+                      type="button"
+                      onClick={handleVerifySecondaryEmailCode}
+                      disabled={submitting || emailCode.trim().length < 6}
+                      className="w-full"
+                    >
                       {submitting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                      Send Verification Code
+                      Verify Email Code
                     </Button>
-                  ) : (
-                    <div className="space-y-2">
-                      <Label className="text-xs">6-Digit Email Code</Label>
-                      <Input
-                        value={emailCode}
-                        onChange={(e) => setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                        placeholder="123456"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        className="font-mono tracking-widest text-center"
-                      />
-                      <Button
-                        type="button"
-                        onClick={handleVerifySecondaryEmailCode}
-                        disabled={submitting || emailCode.trim().length < 6}
-                        className="w-full"
-                      >
-                        {submitting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-                        Verify Email Code
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={handleSendSecondaryEmailCode}
-                        disabled={submitting}
-                        className="w-full text-xs text-muted-foreground"
-                      >
-                        Resend Verification Code
-                      </Button>
-                    </div>
-                  )}
-                </>
-              )}
-            </TabsContent>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleSendSecondaryEmailCode(true)}
+                      disabled={submitting || emailSending || resendCooldown > 0}
+                      className="w-full text-xs text-muted-foreground"
+                    >
+                      {resendCooldown > 0
+                        ? `Resend code in ${resendCooldown}s`
+                        : "Resend Verification Code"}
+                    </Button>
+                  </div>
+                )}
+              </TabsContent>
+            )}
           </Tabs>
         )}
 

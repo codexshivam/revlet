@@ -509,18 +509,14 @@ function MigrationView() {
 
   return (
     <DashboardShell>
-      <PageHeader
-        title="Guided Mail Migration"
-        description="Connect your source, map mailboxes, and launch a zero-downtime migration."
-        actions={
-          <Button asChild variant="outline" size="sm">
-            <Link href="/migrations">
-              <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
-              All Migrations
-            </Link>
-          </Button>
-        }
-      />
+      <div className="flex items-center justify-end pb-2">
+        <Button asChild variant="outline" size="sm">
+          <Link href="/migrations">
+            <ArrowLeft className="w-3.5 h-3.5 mr-1.5" />
+            All Migrations
+          </Link>
+        </Button>
+      </div>
 
       {!orgLoading && !activeOrg ? (
         <EmptyOrgState

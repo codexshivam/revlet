@@ -62,28 +62,22 @@ function MigrationView() {
 
   return (
     <DashboardShell>
-      <PageHeader
-        title="Data Migration"
-        description="Migrate email from Google Workspace, Microsoft 365, or IMAP servers."
-        actions={
-          activeOrg ? (
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => void loadBatches()} disabled={loading}>
-                <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
-                Refresh
-              </Button>
-              {canManage && (
-                <Button asChild size="sm">
-                  <Link href="/migrations/new">
-                    <Plus className="w-4 h-4 mr-1.5" />
-                    New Migration
-                  </Link>
-                </Button>
-              )}
-            </div>
-          ) : null
-        }
-      />
+      {activeOrg && (
+        <div className="flex items-center justify-end gap-2 pb-2">
+          <Button variant="outline" size="sm" onClick={() => void loadBatches()} disabled={loading}>
+            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+          {canManage && (
+            <Button asChild size="sm">
+              <Link href="/migrations/new">
+                <Plus className="w-4 h-4 mr-1.5" />
+                New Migration
+              </Link>
+            </Button>
+          )}
+        </div>
+      )}
 
       {!orgLoading && !activeOrg ? (
         <EmptyOrgState

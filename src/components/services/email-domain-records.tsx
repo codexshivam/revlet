@@ -11,7 +11,7 @@ const fields = ["Type", "Name", "Value", "Priority", "Status"] as const
 export function EmailDomainRecords({
   records,
   domain,
-  defaultOpen = false,
+  defaultOpen = true,
 }: {
   records: MailRequiredDnsRecord[]
   domain: string

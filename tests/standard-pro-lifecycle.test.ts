@@ -96,6 +96,27 @@ test('Subscription lifecycle: Active, Canceling, Billing Issue, Expired, and Adm
   assert.equal(hasMailAccess(adminOverride, now), true);
   assert.equal(resolveOrgPlanTier(adminOverride), 'pro');
   assert.deepEqual(sendingLimits(adminOverride), { dailyLimit: 2500, monthlyLimit: 25000 });
+
+  // 14-Day Standard Trial
+  const activeTrial = {
+    mailPlanTier: 'standard',
+    mailBillingProvider: 'trial',
+    mailBillingStatus: 'active',
+    mailBillingExpiresAt: new Date(now + 14 * 86400000).toISOString(),
+  };
+  assert.equal(hasMailAccess(activeTrial, now), true);
+  assert.equal(resolveOrgPlanTier(activeTrial), 'standard');
+  assert.deepEqual(sendingLimits(activeTrial), { dailyLimit: 100, monthlyLimit: 1000 });
+
+  // Expired 14-Day Standard Trial
+  const expiredTrial = {
+    mailPlanTier: 'standard',
+    mailBillingProvider: 'trial',
+    mailBillingStatus: 'active',
+    mailBillingExpiresAt: past,
+  };
+  assert.equal(hasMailAccess(expiredTrial, now), false);
+  assert.deepEqual(sendingLimits(expiredTrial), { dailyLimit: 0, monthlyLimit: 0 });
 });
 
 test('Downgrade from Pro to Standard: Safe feature defaults without data deletion', () => {

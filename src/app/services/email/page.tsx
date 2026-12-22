@@ -186,6 +186,7 @@ export default function EmailServiceAdminPage() {
     planExpiry: string | null
     assignedTier: "standard" | "pro" | null
     canDeactivate: boolean
+    isTrial?: boolean
   } | null>(null)
   const canCreateAccounts = lifecycleAccess?.orgId === selectedOrgId && lifecycleAccess?.canCreateAccounts
   const canManageMailService = lifecycleAccess?.orgId === selectedOrgId && lifecycleAccess?.canManage
@@ -681,6 +682,7 @@ export default function EmailServiceAdminPage() {
                 canManage: stateRes.data.canManageMailService,
                 canCreateAccounts: stateRes.data.canCreateMailAccounts,
                 canDeactivate: stateRes.data.canDeactivateMailService,
+                isTrial: Boolean(stateRes.data.isTrial),
               })
               setServiceState({ orgId: selectedOrgId, active: stateRes.data.mailServiceActive })
               setDnsServiceActive(stateRes.data.dnsServiceActive)

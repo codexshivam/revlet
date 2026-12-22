@@ -482,6 +482,56 @@ export async function getMailServiceState(idToken: string, orgId: string) {
     const { orgData, permissions, isOwner } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Read', 'Email: Add', 'Email: Admin']);
     const domain = (orgData.domain || '').toLowerCase().trim();
     const canManageMailService = hasOrgPermission(permissions, "Email: Admin");
+
+    // Auto-grant 14-day Standard trial if org has domain registered, has no billing provider, and owner hasn't claimed a trial yet
+    if (
+      domain &&
+      !orgData.mailBillingProvider &&
+      orgData.mailBillingStatus === 'inactive' &&
+      orgData.ownerId
+    ) {
+      const ownerSnap = await adminDb.collection('users').doc(orgData.ownerId).get();
+      const ownerData = ownerSnap.data() || {};
+      if (!ownerData.trialClaimed && !ownerData.trialOrgId) {
+        const existingTrialOrgs = await adminDb
+          .collection('organizations')
+          .where('ownerId', '==', orgData.ownerId)
+          .where('mailBillingProvider', '==', 'trial')
+          .limit(1)
+          .get();
+        if (existingTrialOrgs.empty) {
+          const trialExpiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+          const trialBatch = adminDb.batch();
+          trialBatch.update(adminDb.collection('organizations').doc(orgId), {
+            mailPlanTier: 'standard',
+            mailBillingStatus: 'active',
+            mailBillingProvider: 'trial',
+            mailBillingExpiresAt: trialExpiresAt,
+            mailMonthlyLimit: 1000,
+            mailDailyLimit: 100,
+            mailTrialStartedAt: FieldValue.serverTimestamp(),
+            updatedAt: new Date().toISOString(),
+          });
+          trialBatch.set(
+            adminDb.collection('users').doc(orgData.ownerId),
+            {
+              trialClaimed: true,
+              trialOrgId: orgId,
+              trialClaimedAt: FieldValue.serverTimestamp(),
+            },
+            { merge: true }
+          );
+          await trialBatch.commit();
+          orgData.mailPlanTier = 'standard';
+          orgData.mailBillingStatus = 'active';
+          orgData.mailBillingProvider = 'trial';
+          orgData.mailBillingExpiresAt = trialExpiresAt;
+          orgData.mailMonthlyLimit = 1000;
+          orgData.mailDailyLimit = 100;
+        }
+      }
+    }
+
     let dkimConfig = readOrgDkimConfig(orgData);
     if (!dkimConfig && domain && canManageMailService) {
       dkimConfig = await prepareOrgDkimConfig(orgId, orgData);
@@ -512,6 +562,7 @@ export async function getMailServiceState(idToken: string, orgId: string) {
         releases: quotaReleases(rolling.cleanedHourly),
         usageMonth: new Date().toISOString().slice(0, 7),
         planExpiry: typeof orgData.mailBillingExpiresAt === 'string' ? orgData.mailBillingExpiresAt : null,
+        isTrial: orgData.mailBillingProvider === 'trial' && hasMailAccess(orgData),
         assignedTier: orgData.mailBillingProvider === 'admin_override' && hasMailAccess(orgData)
           ? resolveOrgPlanTier(orgData) : null,
         monthlyOutboundLimit: sendingLimits(orgData).monthlyLimit,

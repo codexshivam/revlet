@@ -39,7 +39,7 @@ interface EmailBillingPanelProps {
   dailyLimit: number;
   monthlySent: number;
   monthlyLimit: number;
-  usage: { releases: { at: number; count: number }[]; usageMonth: string; planExpiry: string | null } | null;
+  usage: { releases: { at: number; count: number }[]; usageMonth: string; planExpiry: string | null; isTrial?: boolean } | null;
   assignedTier: RevletMailPlanTier | null;
   canManage: boolean;
   onPlanSynced?: (limits: {
@@ -108,8 +108,12 @@ function OrganizationBilling({
   const verified: State | null = synced ?? (assignedTier ? {
     status: 'admin_override', tier: assignedTier, dailyLimit, monthlyLimit,
     packageId: null, expires: usage?.planExpiry ?? null, legacy: false, blocked: true, reserved: false, pending: false,
+  } : usage?.isTrial ? {
+    status: 'trial', tier: 'standard', dailyLimit: dailyLimit || 100, monthlyLimit: monthlyLimit || 1000,
+    packageId: null, expires: usage?.planExpiry ?? null, legacy: false, blocked: false, reserved: false, pending: false,
   } : null);
   const assigned = verified?.status === 'admin_override';
+  const isTrial = verified?.status === 'trial';
   const busy = React.useRef(false);
   const mounted = React.useRef(true);
   const notify = React.useRef(onPlanSynced);
@@ -193,7 +197,9 @@ function OrganizationBilling({
   const dailySent = remaining?.reduce((total,r)=>total+r.count,0) ?? reportedDaily;
   const minutes = remaining?.length ? Math.ceil((remaining[0].at-now)/60000) : 0;
   const days = verified?.expires ? Math.ceil((Date.parse(verified.expires)-now)/86400000) : Infinity;
-  const status = days <= 0 ? 'Expired' : days <= 7 ? 'Expiring in '+days+(days===1?' day':' days') : 'Active';
+  const status = isTrial
+    ? (days <= 0 ? 'Trial Expired' : days <= 7 ? `Trial · Expiring in ${days} ${days === 1 ? 'day' : 'days'}` : `14-Day Trial · ${days} days remaining`)
+    : (days <= 0 ? 'Expired' : days <= 7 ? 'Expiring in '+days+(days===1?' day':' days') : 'Active');
   const monthlyPct = Math.min(100, Math.round((monthlySent / Math.max(1, monthlyLimit)) * 100));
   const dailyPct = Math.min(100, Math.round((dailySent / Math.max(1, dailyLimit)) * 100));
   const isNepalLocale = useMemo(() => {
@@ -376,22 +382,50 @@ function OrganizationBilling({
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-headline text-base font-semibold text-foreground">
-                {activePlan?.name ??
+                {activePlan?.name ? (isTrial ? `${activePlan.name} (14-Day Trial)` : activePlan.name) :
                   (verified?.legacy ? 'Legacy access' : verified ? 'No active plan' : 'Plan details unavailable')}
               </h2>
-              {activePlan && <span className={cn('inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold',days<=7?'border-amber-300 bg-amber-50 text-amber-900':'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300')}>{status}</span>}
+              {activePlan && (
+                <span className={cn(
+                  'inline-flex rounded-md border px-2 py-0.5 text-[11px] font-semibold',
+                  isTrial
+                    ? (days <= 3 ? 'border-amber-300 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200' : 'border-primary/30 bg-primary/10 text-primary')
+                    : (days <= 7 ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300')
+                )}>
+                  {status}
+                </span>
+              )}
             </div>
             <p className="text-xs text-muted-foreground">
-              Email plan and sending usage for{' '}
-              <span className="font-semibold text-foreground">{orgName}</span>.
-              {canManage && verified?.expires && (
+              {isTrial ? (
                 <>
-                  {' '}
-                  Access verified through{' '}
-                  <span className="font-medium text-foreground">
-                    {new Date(verified.expires).toLocaleDateString()}
-                  </span>
-                  .
+                  Active 14-day Standard trial for{' '}
+                  <span className="font-semibold text-foreground">{orgName}</span>.
+                  {canManage && verified?.expires && (
+                    <>
+                      {' '}
+                      Trial access active through{' '}
+                      <span className="font-medium text-foreground">
+                        {new Date(verified.expires).toLocaleDateString()}
+                      </span>
+                      . Choose a plan below anytime to keep sending without interruption.
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  Email plan and sending usage for{' '}
+                  <span className="font-semibold text-foreground">{orgName}</span>.
+                  {canManage && verified?.expires && (
+                    <>
+                      {' '}
+                      Access verified through{' '}
+                      <span className="font-medium text-foreground">
+                        {new Date(verified.expires).toLocaleDateString()}
+                      </span>
+                      .
+                    </>
+                  )}
                 </>
               )}
             </p>
@@ -442,8 +476,11 @@ function OrganizationBilling({
             {verified?.status === 'canceling' && (
               <p role="status">Renewal is canceled. Access continues until the date shown above.</p>
             )}
-            {activePlan && verified?.status !== 'admin_override' && (
+            {activePlan && verified?.status !== 'admin_override' && !isTrial && (
               <p>Use subscription management or contact support to change your plan or billing interval.</p>
+            )}
+            {isTrial && (
+              <p>You are on a complimentary 14-day Standard trial. Choose any plan below to activate your ongoing subscription.</p>
             )}
           </div>
 
@@ -639,6 +676,8 @@ function OrganizationBilling({
                       'Current Plan'
                     ) : verified?.blocked ? (
                       verified.status === 'admin_override' ? 'Contact administrator' : 'Manage existing subscription'
+                    ) : isTrial ? (
+                      tierKey === 'standard' ? 'Subscribe to Standard' : 'Upgrade to Pro'
                     ) : (
                       `Subscribe to ${plan.name}`
                     )}

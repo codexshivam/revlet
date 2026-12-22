@@ -293,3 +293,60 @@ test('active administrative plans survive sync and webhook without a paid subscr
   assert.equal(sendingLimits({...grant,mailBillingStatus:'inactive'}).dailyLimit,0);
   assert.equal(sendingLimits({...grant,mailBillingExpiresAt:expired}).dailyLimit,0);
 });
+
+test('14-day trial survives reconcile sync and allows seamless upgrade checkout', async t => {
+  const trialOrg: Record<string, unknown> = {
+    mailBillingProvider: 'trial',
+    mailBillingStatus: 'active',
+    mailPlanTier: 'standard',
+    mailBillingExpiresAt: '2099-01-01T00:00:00Z',
+    mailDailyLimit: 100,
+    mailMonthlyLimit: 1000,
+    mailBillingRevision: 1,
+  };
+  const lockData: Record<string, unknown> = {};
+  const lockRef = {
+    get: async () => ({ exists: 'attempt' in lockData, data: () => ('attempt' in lockData ? lockData : undefined) }),
+  };
+  const orgRef = {
+    collection: (name: string) => (name === 'billingPrivate' ? { doc: () => lockRef } : { doc: () => ({ get: async () => ({ exists: false }) }) }),
+    get: async () => ({
+      exists: true,
+      data: () => trialOrg,
+      get: (key: string) => trialOrg[key],
+    }),
+  };
+  t.mock.method(adminDb, 'collection', () => ({ doc: () => orgRef }));
+  t.mock.method(adminDb, 'runTransaction', (work: Function) =>
+    work({
+      get: async (r: any) => r.get(),
+      create: (r: any, data: any) => Object.assign(lockData, data),
+      delete: (r: any) => { for (const k in lockData) delete lockData[k]; },
+      update: (r: any, data: any) => Object.assign(trialOrg, data),
+    }),
+  );
+  // RevenueCat returns empty subscriber (no paid purchase yet)
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ subscriber: { subscriptions: {}, entitlements: {} } }),
+  );
+
+  // Sync preserves trial
+  const syncState = await reconcileBilling('trial-org', { type: 'sync' });
+  assert.ok('status' in syncState && syncState.status === 'trial');
+  assert.equal(syncState.tier, 'standard');
+  assert.equal(syncState.dailyLimit, 100);
+  assert.equal(syncState.monthlyLimit, 1000);
+  assert.equal(syncState.blocked, false);
+  assert.equal(trialOrg.mailBillingProvider, 'trial');
+  assert.equal(trialOrg.mailPlanTier, 'standard');
+
+  // Begin checkout succeeds (reserved: true, not blocked)
+  const beginState = await reconcileBilling('trial-org', { type: 'begin', attempt: '11111111-2222-3333-4444-555555555555', packageId: 'standard_monthly' });
+  assert.ok('reserved' in beginState && beginState.reserved);
+  assert.equal(beginState.status, 'trial');
+  assert.equal(lockData.attempt, '11111111-2222-3333-4444-555555555555');
+
+  // Cancel checkout releases lock
+  await reconcileBilling('trial-org', { type: 'cancel', attempt: '11111111-2222-3333-4444-555555555555' });
+  assert.equal(Object.keys(lockData).length, 0);
+});

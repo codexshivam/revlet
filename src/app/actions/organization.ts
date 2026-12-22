@@ -125,6 +125,29 @@ export async function createOrganizationWorkspace(
       return { success: false, error: 'Contact phone number must be 7–20 digits.' };
     }
 
+    // Determine trial eligibility: strictly one organization per user account receives the 14-day Standard trial
+    const userRef = adminDb.collection('users').doc(uid);
+    const userSnap = await userRef.get();
+    const userData = userSnap.data() || {};
+
+    let isEligibleForTrial = false;
+    if (!userData.trialClaimed && !userData.trialOrgId) {
+      const existingTrialOrgs = await adminDb
+        .collection('organizations')
+        .where('ownerId', '==', uid)
+        .where('mailBillingProvider', '==', 'trial')
+        .limit(1)
+        .get();
+      if (existingTrialOrgs.empty) {
+        isEligibleForTrial = true;
+      }
+    }
+
+    const TRIAL_DAYS = 14;
+    const trialExpiresAt = isEligibleForTrial
+      ? new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+
     const docRef = adminDb.collection('organizations').doc();
     const batch = adminDb.batch();
     batch.set(docRef, {
@@ -145,11 +168,16 @@ export async function createOrganizationWorkspace(
       description: (input.description || '').trim().slice(0, 500),
       status: 'Active',
       mailServiceActive: false,
-      mailPlanTier: null,
-      mailBillingStatus: 'inactive',
-      mailMonthlyLimit: 0,
-      mailDailyLimit: 0,
+      mailPlanTier: isEligibleForTrial ? 'standard' : null,
+      mailBillingStatus: isEligibleForTrial ? 'active' : 'inactive',
+      mailBillingProvider: isEligibleForTrial ? 'trial' : null,
+      mailBillingExpiresAt: trialExpiresAt,
+      mailMonthlyLimit: isEligibleForTrial ? 1000 : 0,
+      mailDailyLimit: isEligibleForTrial ? 100 : 0,
       mailOveragesEnabled: false,
+      ...(isEligibleForTrial && {
+        mailTrialStartedAt: FieldValue.serverTimestamp(),
+      }),
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
@@ -163,10 +191,22 @@ export async function createOrganizationWorkspace(
       joinedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
+
+    if (isEligibleForTrial) {
+      batch.set(
+        userRef,
+        {
+          trialClaimed: true,
+          trialOrgId: docRef.id,
+          trialClaimedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+
     await batch.commit();
 
     // T2: Persist terms acceptance on the user doc (server-only field, clients cannot write it)
-    const userRef = adminDb.collection('users').doc(uid);
     await userRef.set(
       {
         legal: {

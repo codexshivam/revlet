@@ -152,12 +152,29 @@ export function hasMailAccess(org: BillingOrg, now = Date.now()) {
       (org.mailBillingExpiresAt == null ||
         (typeof org.mailBillingExpiresAt === 'string' && Date.parse(org.mailBillingExpiresAt) > now));
   }
+  if (org.mailBillingProvider === 'trial') {
+    return (
+      org.mailBillingStatus === 'active' &&
+      (org.mailPlanTier === 'standard' || org.mailPlanTier === 'pro') &&
+      typeof org.mailBillingExpiresAt === 'string' &&
+      Date.parse(org.mailBillingExpiresAt) > now
+    );
+  }
   if (!org.mailBillingProvider && !org.mailBillingStatus) return true;
   return (
     (org.mailPlanTier === 'standard' || org.mailPlanTier === 'pro') &&
     ['active', 'canceling', 'billing_issue'].includes(String(org.mailBillingStatus)) &&
     (org.mailBillingEnvironment === 'production' ||
       (process.env.NODE_ENV !== 'production' && org.mailBillingEnvironment === 'sandbox')) &&
+    typeof org.mailBillingExpiresAt === 'string' &&
+    Date.parse(org.mailBillingExpiresAt) > now
+  );
+}
+
+export function isTrialActive(org: BillingOrg, now = Date.now()) {
+  return (
+    org.mailBillingProvider === 'trial' &&
+    org.mailBillingStatus === 'active' &&
     typeof org.mailBillingExpiresAt === 'string' &&
     Date.parse(org.mailBillingExpiresAt) > now
   );

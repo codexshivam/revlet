@@ -219,7 +219,6 @@ const siteSchema = {
       offers: [
         { name: 'Standard', USD: ['4.99', '49.90'], INR: ['400', '4000'], NPR: ['400', '4000'] },
         { name: 'Pro', USD: ['44.99', '449.90'], INR: ['3500', '35000'], NPR: ['3500', '35000'] },
-        { name: 'Enterprise', USD: ['149.99', '1499.90'], INR: ['12500', '125000'], NPR: ['12500', '125000'] },
       ].flatMap(plan => (['USD', 'INR', 'NPR'] as const).flatMap(currency =>
         plan[currency].map((price, annual) => ({
           '@type': 'Offer', price, priceCurrency: currency,

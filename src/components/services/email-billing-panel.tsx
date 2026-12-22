@@ -323,18 +323,6 @@ function OrganizationBilling({
           </div>
         </div>
 
-        <aside className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4">
-          <div>
-            <strong>Enterprise</strong>
-            <p className="text-sm text-muted-foreground">
-              {isNepalLocale ? (interval === 'annual' ? 'NPR 125,000' : 'NPR 12,500')
-                : isIndiaLocale ? (interval === 'annual' ? '₹125,000' : '₹12,500')
-                : interval === 'annual' ? '$1,499.90' : '$149.99'} per organization per {interval === 'annual' ? 'year' : 'month'}
-            </p>
-          </div>
-          <a className="text-sm font-semibold underline" href="mailto:hello@revlet.me?subject=RevletMail%20Enterprise">Contact sales</a>
-        </aside>
-
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {(['standard', 'pro'] as const).map((tierKey) => {
             const plan = REVLET_MAIL_PLANS[tierKey];
@@ -445,7 +433,7 @@ function OrganizationBilling({
           ['When do my limits reset?', 'Each send leaves the daily total after 24 hours. The countdown shows the next release. Monthly usage resets at midnight UTC on the first of each month.'],
           ['What happens when I reach a limit?', 'Sending pauses until both limits have room. You can still receive email. There are no overage charges.'],
           ['How do I change or upgrade my plan?', 'Click "Contact administrator" or reach out to hello@revlet.me to change, upgrade, or manage your organization\'s plan.'],
-          ['Need custom limits or enterprise features?', 'Contact sales or email hello@revlet.me with your organization details to arrange a tailored plan.'],
+          ['Need custom limits or dedicated assistance?', 'Contact your administrator or email hello@revlet.me with your organization details to arrange custom limits.'],
         ].map(([question, answer]) => (
           <details key={question} className="group">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3.5 text-sm font-medium [&::-webkit-details-marker]:hidden">

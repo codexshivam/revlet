@@ -1,7 +1,7 @@
 {
   "name": "revlet-admin-center",
   "version": "0.1.0",
-  "description": "Revlet Admin Center — Multi-tenant business email administration and migration console powered by Revlet Platform.",
+  "description": "Revlet Admin Center \u2014 Multi-tenant business email administration and migration console powered by Revlet Platform.",
   "license": "Apache-2.0",
   "engines": {
     "node": "24.x"
@@ -98,11 +98,6 @@
     "zod": "^4.6.7",
     "@opentelemetry/auto-instrumentations-node": "^0.83.0",
     "@opentelemetry/propagator-jaeger": "^2.12.0",
-    "mailparser": {
-      "htmlparser2": "12.0.0",
-      "html-to-text": {
-        "htmlparser2": "12.0.0"
-      }
-    }
+    "htmlparser2": "12.0.0"
   }
 }

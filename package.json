@@ -64,7 +64,7 @@
     "firebase-admin": "^13.6.0",
     "hash-wasm": "^4.12.0",
     "lucide-react": "^0.475.0",
-    "mailparser": "^3.15.2",
+    "mailparser": "^3.15.9",
     "next": "^15.5.29",
     "nodemailer": "^10.6.3",
     "qrcode": "^1.5.4",
@@ -97,6 +97,12 @@
     "uuid": "^11.1.1",
     "zod": "^4.6.7",
     "@opentelemetry/auto-instrumentations-node": "^0.83.0",
-    "@opentelemetry/propagator-jaeger": "^2.12.0"
+    "@opentelemetry/propagator-jaeger": "^2.12.0",
+    "mailparser": {
+      "htmlparser2": "12.0.0",
+      "html-to-text": {
+        "htmlparser2": "12.0.0"
+      }
+    }
   }
 }

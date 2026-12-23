@@ -4,6 +4,7 @@ import { callStalwartJmap } from '@/lib/mail-internal';
 import { ingestReference, localEvidence, matchesDocument } from '@/lib/stalwart-ingest';
 import { storeEvent } from '@/lib/mail-event-store';
 import { validDocumentId } from '@/lib/migrations/access';
+import { createHmac } from 'node:crypto';
 
 export const maxDuration=60;
 async function project(input:unknown) {
@@ -29,15 +30,38 @@ async function project(input:unknown) {
   if (query[0]?.[0]!=='Email/query' || query[0][1].accountId!==accountId) throw Error('Query unavailable');
   const id=query[0][1].ids.find((s:string)=>matchesDocument(s,ref.document));
   if (!id) return false;
-  const fields=['id','to','cc','from','messageId','receivedAt'];
+  const fields=['id','threadId','to','cc','from','subject','preview','keywords','mailboxIds','messageId','receivedAt'];
   const get=await callStalwartJmap([['Email/get',{accountId,ids:[id],properties:fields},'m']]);
   if (get[0]?.[0]!=='Email/get' || get[0][1].accountId!==accountId) throw Error('Metadata unavailable');
   const message=get[0][1].list?.[0];
   if (message?.id!==id) return false;
   const data=localEvidence(ref,address,message);
-  if (!data) return false;
-  await storeEvent(orgId,data);
-  return true;
+  if (data) await storeEvent(orgId,data);
+  // Notify only after verifying the actual mailbox and its inbox membership.
+  // This also covers Bcc delivery, which has no visible recipient header.
+  if (!ref.spam && !message.keywords?.['$seen'] && process.env.MAIL_DELIVERY_WEBHOOK_SECRET) {
+    const boxes=await callStalwartJmap([['Mailbox/get',{accountId,ids:null,
+      properties:['id','role','unreadEmails']},'b']]);
+    const inbox=boxes[0]?.[0]==='Mailbox/get' && boxes[0][1].accountId===accountId
+      ? boxes[0][1].list?.find((b:any)=>b.role==='inbox') : null;
+    if (!inbox) throw Error('Inbox metadata unavailable');
+    if (message.mailboxIds?.[inbox.id]) {
+      const body=JSON.stringify({kind:'mail',orgId,userId:users.docs[0].id,emailId:id,
+        threadId:message.threadId || id,senderName:message.from?.[0]?.name || '',
+        senderEmail:message.from?.[0]?.email || '',subject:message.subject || '',
+        preview:message.preview || '',important:message.keywords?.['$flagged'] === true,unreadCount:inbox.unreadEmails});
+      const timestamp=String(Date.now());
+      const signature=createHmac('sha256',process.env.MAIL_DELIVERY_WEBHOOK_SECRET)
+        .update(`${timestamp}.${body}`).digest('hex');
+      const target=process.env.MAIL_DELIVERY_WEBHOOK_URL || 'https://mail.revlet.me/api/webhooks/mail-delivery';
+      if (!target.startsWith('https://')) throw Error('Invalid push endpoint');
+      const result=await fetch(target,{method:'POST',redirect:'error',headers:{
+        'Content-Type':'application/json','x-revlet-timestamp':timestamp,'x-revlet-signature':signature,
+      },body,signal:AbortSignal.timeout(15000)});
+      if (!result.ok) throw Error('Push delivery unavailable');
+    }
+  }
+  return Boolean(data);
 }
 
 export async function POST(req:Request) {

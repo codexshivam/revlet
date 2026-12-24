@@ -82,7 +82,7 @@ export async function POST(req: NextRequest) {
         const data = tenant.data()!;
         const usage = await calculateRollingQuota(data);
         const limits = sendingLimits(data);
-        return reply({ grantHash: record!.id, orgId, userId: uid, email, scopes: granted, expiresAt: credential!.expiresAt, quota: {
+        return reply({ grantHash: record!.id, orgId, userId: uid, email, policy, scopes: granted, expiresAt: credential!.expiresAt, quota: {
           plan: resolveOrgPlanTier(data),
           dailyRemaining: Math.max(0, limits.dailyLimit - usage.dailySentCount),
           monthlyRemaining: Math.max(0, limits.monthlyLimit - usage.monthlySentCount),

@@ -22,9 +22,10 @@ async function project(input:unknown) {
   if (!validDocumentId(orgId) || binding.get('createdAt')?.toMillis?.()>Date.parse(at)) return false;
   const org=adminDb.collection('organizations').doc(orgId);
   const [tenant,users]=await Promise.all([org.get(),org.collection('mailUsers').where('primaryEmail','==',address).limit(2).get()]);
+  const orgDomain=String(tenant.get('mailDomain') || tenant.get('domain') || '').toLowerCase();
   if (users.size!==1 || users.docs[0].get('status')!=='active' ||
-    users.docs[0].get('stalwartAccountId')!==accountId || tenant.get('domain')!==domain ||
-    !tenant.get('mailServiceActive') || tenant.get('status')==='suspended') return false;
+    users.docs[0].get('stalwartAccountId')!==accountId || orgDomain!==domain ||
+    !tenant.get('mailServiceActive') || String(tenant.get('status') || '').toLowerCase()==='suspended') return false;
   const filter={after:new Date(Date.parse(at)-300000).toISOString(),before:new Date(Date.parse(at)+300000).toISOString()};
   const query=await callStalwartJmap([['Email/query',{accountId,filter,limit:100},'q']]);
   if (query[0]?.[0]!=='Email/query' || query[0][1].accountId!==accountId) throw Error('Query unavailable');

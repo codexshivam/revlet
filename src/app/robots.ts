@@ -12,6 +12,7 @@ export default function robots(): MetadataRoute.Robots {
     '/auth/',
     '/invite/',
     '/api/',
+    '/cdn-cgi/',
   ];
 
   return {
@@ -33,6 +34,11 @@ export default function robots(): MetadataRoute.Robots {
           'PerplexityBot',
           'Perplexity-User',
           'DuckAssistBot',
+          'Google-CloudVertexBot',
+          'Amazonbot',
+          'Meta-ExternalAgent',
+          'MistralAI-User',
+          'YouBot',
           'CCBot',
           'Bytespider',
         ],

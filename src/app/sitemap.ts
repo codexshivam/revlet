@@ -4,7 +4,7 @@ import { SITE_URL, PAGE_SEO } from '@/lib/seo';
 // Only public, indexable pages belong in sitemap.xml.
 // Private console routes (including /support and /migrations) and the root redirect are excluded.
 export default function sitemap(): MetadataRoute.Sitemap {
-  const lastModified = new Date('2026-12-17T00:00:00.000Z');
+  const lastModified = new Date('2026-12-24T00:00:00.000Z');
 
   const publicPages = [
     {
@@ -24,6 +24,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
     lastModified,
     changeFrequency: page.changeFrequency,
     priority: page.priority,
-    images: [`${SITE_URL}${page.path}/opengraph-image`],
   }));
 }

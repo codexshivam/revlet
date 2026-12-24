@@ -3,26 +3,26 @@ import type { Metadata } from 'next';
 export const SITE_URL = 'https://app.revlet.me';
 export const MARKETING_URL = 'https://revlet.me';
 export const SITE_NAME = 'Revlet Admin Center';
-export const SITE_TITLE = 'Revlet Admin Center | Business Email & Migration Console';
+export const SITE_TITLE = 'Revlet Admin Center | Revlet Mail Business Email Console';
 export const SITE_DESCRIPTION =
-  'Manage custom-domain business email (RevletMail), zero-downtime mail migration, shared inboxes, and secure team access — powered by Revlet Platform.';
+  'Manage Revlet Mail (RevletMail) custom-domain business email, zero-downtime mail migration, Shared Inboxes, and secure team access — powered by Revlet.';
 
 export const PAGE_SEO = {
   login: {
     path: '/login',
-    title: 'Sign In — Revlet Admin Center | Business Email Console',
+    title: 'Sign In — Revlet Admin Center | Revlet Mail Console',
     description:
-      'Sign in to Revlet Admin Center to manage custom-domain RevletMail accounts, shared inboxes, mail migrations, and passkey security controls.',
+      'Sign in to Revlet Admin Center to manage Revlet Mail (RevletMail) custom-domain mailboxes, Shared Inboxes, migrations, and passkey security controls.',
     ogTitle: 'Sign in to Revlet Admin Center',
-    ogDescription: 'Your business email, migrations, and team — managed from one secure console.',
+    ogDescription: 'Your Revlet Mail business email, migrations, and team — managed from one secure console.',
     ogEyebrow: 'Sign In',
     ogHeadline: 'Enterprise email administration, calm and unified.',
   },
   signup: {
     path: '/signup',
-    title: 'Get Started — Revlet Admin Center | Business Email',
+    title: 'Get Started — Revlet Mail | Business Email Setup',
     description:
-      'Create your Revlet Admin Center account for custom-domain business email, guided migration, and team access starting at $4.99/mo (₹400/mo in India).',
+      'Create your Revlet Admin Center workspace for Revlet Mail (RevletMail) custom-domain business email, unlimited users, and guided migration from $4.99/mo.',
     ogTitle: 'Get started with Revlet Admin Center',
     ogDescription: 'Custom-domain mailboxes, guided migration, and team access starting at $4.99/mo.',
     ogEyebrow: 'Get Started',

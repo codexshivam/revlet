@@ -332,6 +332,7 @@ export async function inviteTeamMember(
 
     // Require Step-Up MFA when granting any privileged admin permission
     if (isPrivilegedGrant(permissions)) {
+      await loadRuntimeSecret('MFA_SIGNING_SECRET');
       assertStepUpMfa(caller.uid, params.stepUpToken);
     }
 
@@ -503,6 +504,7 @@ export async function updateTeamMemberStatus(
       return { success: false, error: 'You cannot modify your own team membership status.' };
     }
 
+    await loadRuntimeSecret('MFA_SIGNING_SECRET');
     assertStepUpMfa(caller.uid, stepUpToken);
 
     const orgIds: string[] = Array.isArray(data.organizationIds)
@@ -734,6 +736,7 @@ export async function updateTeamMemberAccess(
 
     // Require Step-Up MFA when granting, modifying, or revoking privileged permissions
     if (isPrivilegedGrant(nextPermissions) || isPrivilegedGrant(prevFlatPerms)) {
+      await loadRuntimeSecret('MFA_SIGNING_SECRET');
       assertStepUpMfa(caller.uid, params.stepUpToken);
     }
 
@@ -904,6 +907,7 @@ export async function deleteTeamMember(idToken: string, memberId: string, stepUp
       return { success: false, error: 'You cannot remove your own team membership here.' };
     }
 
+    await loadRuntimeSecret('MFA_SIGNING_SECRET');
     assertStepUpMfa(caller.uid, stepUpToken);
 
     const orgIds: string[] = Array.isArray(data.organizationIds)
@@ -1258,20 +1262,10 @@ export async function acceptInvitationByToken(
       };
     }
 
-    // Pre-fetch enrolled MFA factor counts and inviter team-membership docs so
-    // all authorization, token, role, and MFA checks execute atomically inside
-    // the acceptance transaction against fresh state.
+    // Pre-fetch enrolled MFA factor counts so all authorization, token, role,
+    // and MFA checks execute atomically inside the acceptance transaction.
     await loadRuntimeSecret('MFA_SIGNING_SECRET');
     const mfaCounts = await getEnrolledFactorCounts(caller.uid);
-    const preInviterUid = String(preData.invitedByUid || preData.ownerId || '');
-    const inviterMembershipSnap = preInviterUid
-      ? await adminDb
-          .collection('teamMembers')
-          .where('memberUid', '==', preInviterUid)
-          .limit(20)
-          .get()
-      : null;
-    const inviterMembershipRefs = inviterMembershipSnap ? inviterMembershipSnap.docs.map((d) => d.ref) : [];
 
     const txResult = await adminDb.runTransaction(async (tx) => {
       const freshSnap = await tx.get(inviteRef);
@@ -1339,14 +1333,17 @@ export async function acceptInvitationByToken(
         }
       }
 
-      // Re-read org docs and inviter membership docs inside the transaction to
-      // verify inviter authority atomically at the point of acceptance.
+      // Re-read org docs and authoritative per-org inviter membership docs inside
+      // the transaction to verify inviter authority atomically at acceptance time.
       const inviterUid = String(d.invitedByUid || d.ownerId || '');
       const orgRefs = freshOrgIds.map((oid) => adminDb.collection('organizations').doc(oid));
-      const [orgSnaps, freshInviterSnaps] = await Promise.all([
+      const inviterOrgMemberRefs = inviterUid
+        ? freshOrgIds.map((oid) => adminDb.collection('organizations').doc(oid).collection('members').doc(inviterUid))
+        : [];
+      const [orgSnaps, inviterOrgMemberSnaps] = await Promise.all([
         Promise.all(orgRefs.map((ref) => tx.get(ref))),
-        inviterUid && inviterUid === preInviterUid
-          ? Promise.all(inviterMembershipRefs.map((ref) => tx.get(ref)))
+        inviterUid
+          ? Promise.all(inviterOrgMemberRefs.map((ref) => tx.get(ref)))
           : Promise.resolve([]),
       ]);
 
@@ -1358,20 +1355,12 @@ export async function acceptInvitationByToken(
         const orgData = orgSnap.data() || {};
         let inviterAuthorized = Boolean(inviterUid && orgData.ownerId === inviterUid);
         if (!inviterAuthorized && inviterUid) {
-          for (const mSnap of freshInviterSnaps) {
-            if (!mSnap.exists) continue;
+          const mSnap = inviterOrgMemberSnaps[i];
+          if (mSnap?.exists) {
             const md = mSnap.data() || {};
-            if (md.status !== 'Active' || md.memberUid !== inviterUid) continue;
-            const mOrgs: string[] = Array.isArray(md.organizationIds) ? md.organizationIds : [];
-            if (!mOrgs.includes(oid)) continue;
-            const mPerms: string[] = Array.isArray(md.orgPermissions?.[oid])
-              ? md.orgPermissions[oid]
-              : Array.isArray(md.permissions)
-              ? md.permissions
-              : [];
-            if (mPerms.includes(ORG_ADMIN_PERMISSION)) {
+            const mPerms: string[] = Array.isArray(md.permissions) ? md.permissions : [];
+            if (md.status === 'Active' && (mPerms.includes(ORG_ADMIN_PERMISSION) || mPerms.includes('*'))) {
               inviterAuthorized = true;
-              break;
             }
           }
         }

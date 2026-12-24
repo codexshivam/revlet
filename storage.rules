@@ -32,12 +32,17 @@ service firebase.storage {
           (
             firestore.get(/databases/(default)/documents/organizations/$(orgId)).data.ownerId == request.auth.uid ||
             (
-              'memberIds' in firestore.get(/databases/(default)/documents/organizations/$(orgId)).data &&
-              request.auth.uid in firestore.get(/databases/(default)/documents/organizations/$(orgId)).data.memberIds
-            ) ||
-            (
-              firestore.exists(/databases/(default)/documents/organizations/$(orgId)/members/$(request.auth.uid)) &&
-              firestore.get(/databases/(default)/documents/organizations/$(orgId)/members/$(request.auth.uid)).data.status == 'Active'
+              request.auth.token.email_verified == true &&
+              (
+                (
+                  'memberIds' in firestore.get(/databases/(default)/documents/organizations/$(orgId)).data &&
+                  request.auth.uid in firestore.get(/databases/(default)/documents/organizations/$(orgId)).data.memberIds
+                ) ||
+                (
+                  firestore.exists(/databases/(default)/documents/organizations/$(orgId)/members/$(request.auth.uid)) &&
+                  firestore.get(/databases/(default)/documents/organizations/$(orgId)/members/$(request.auth.uid)).data.status == 'Active'
+                )
+              )
             )
           )
         )
@@ -49,7 +54,7 @@ service firebase.storage {
       allow read: if isOwner(userId) || isSuperAdmin();
       allow write: if isOwner(userId)
         && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*|application/pdf');
+        && request.resource.contentType.matches('image/(png|jpeg|webp|gif|avif)|application/pdf');
     }
 
     // ─── Payment Vouchers ─────────────────────────────────────────────────────
@@ -57,7 +62,7 @@ service firebase.storage {
       allow read: if isOwner(userId) || isSuperAdmin();
       allow write: if isOwner(userId)
         && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*|application/pdf');
+        && request.resource.contentType.matches('image/(png|jpeg|webp|gif|avif)|application/pdf');
     }
 
     // ─── Organization Assets ──────────────────────────────────────────────────
@@ -65,7 +70,7 @@ service firebase.storage {
       allow read: if isOrgOwnerOrMember(orgId);
       allow write: if isOrgOwner(orgId)
         && request.resource.size < 10 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*|application/pdf');
+        && request.resource.contentType.matches('image/(png|jpeg|webp|gif|avif)|application/pdf');
     }
 
     // ─── Default Deny ────────────────────────────────────────────────────────

@@ -51,7 +51,8 @@ export async function reconcileSpamAndTrashMail() {
   for (const org of orgs.docs) {
     try {
       const orgData = org.data();
-      if (orgData.status === 'suspended') continue;
+      const orgStatus = String(orgData.status || '').toLowerCase();
+      if (orgStatus === 'suspended' || orgStatus === 'pending deletion') continue;
       const domain = String(orgData.mailDomain || orgData.domain || '').toLowerCase().trim();
       const binding = domain ? await adminDb.collection('mailDomainBindings').doc(domain).get() : null;
       if (!binding || binding.data()?.orgId !== org.id) continue;
@@ -146,8 +147,9 @@ export async function reconcileSpamAndTrashMail() {
             ]);
             const updated = currentOrg.data();
             const current = currentMailbox.data();
+            const updatedStatus = String(updated?.status || '').toLowerCase();
             if (!currentHolds.empty || updated?.mailServiceActive !== true ||
-                updated?.status === 'suspended' || currentBinding.data()?.orgId !== org.id ||
+                updatedStatus === 'suspended' || updatedStatus === 'pending deletion' || currentBinding.data()?.orgId !== org.id ||
                 current?.status !== 'active' || current.stalwartAccountId !== accountId ||
                 current.primaryEmail !== primaryEmail) {
               return { status: 'skipped' as const, candidates: eligibleIds.length, destroyed: 0, hasMore: false };

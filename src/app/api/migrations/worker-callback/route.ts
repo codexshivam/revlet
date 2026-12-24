@@ -211,7 +211,8 @@ export async function POST(req: NextRequest) {
         }
 
         const data = task.data()!;
-        if (org.get('mailServiceActive') !== true || org.get('status') === 'suspended' ||
+        const orgStatus = String(org.get('status') || '').toLowerCase();
+        if (org.get('mailServiceActive') !== true || orgStatus === 'suspended' || orgStatus === 'pending deletion' ||
             !user.exists || user.get('status') !== 'active' || user.get('primaryEmail') !== targetEmail ||
             data.targetEmail !== targetEmail || data.targetUserId !== user.id ||
             (user.get('stalwartAccountId') && user.get('stalwartAccountId') !== account.id)) return denied();
@@ -272,7 +273,8 @@ export async function POST(req: NextRequest) {
         if (!validDocumentId(uid)) return denied();
         const [org, user] = await tx.getAll(orgRef, orgRef.collection('mailUsers').doc(uid));
         const account = task.get('leasedAccountId');
-        if (org.get('mailServiceActive') !== true || String(org.get('status')).toLowerCase() === 'suspended' ||
+        const hbOrgStatus = String(org.get('status') || '').toLowerCase();
+        if (org.get('mailServiceActive') !== true || hbOrgStatus === 'suspended' || hbOrgStatus === 'pending deletion' ||
             user.get('status') !== 'active' || user.get('primaryEmail') !== task.get('targetEmail') ||
             (account && user.get('stalwartAccountId') && user.get('stalwartAccountId') !== account) ||
             (body.targetAccountId && body.targetAccountId !== account)) return denied();

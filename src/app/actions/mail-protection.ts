@@ -5,6 +5,7 @@ import {assertActiveMailDomainBinding,reserveMailRoutingChange} from '@/lib/mail
 import {syncStalwartGroupPrincipal} from '@/lib/email/groups';
 import {rules,type Protection} from '@/lib/mail-protection';
 import {assertStepUpMfa,verifyUserOrgAccess} from './auth-helper';
+import {invalidateOrgCache} from '@/lib/cache/upstash';
 import {Timestamp} from 'firebase-admin/firestore';
 
 async function access(token:string,id:string) {
@@ -57,5 +58,6 @@ export async function saveProtection(token:string,id:string,changes:Protection,r
         createdAt:now.toDate().toISOString(),timestamp:now,expireAt:Timestamp.fromMillis(Date.now()+30*86400000),
         metadata:{burst,paused,revoked:revoked.length,deny:policy.deny.length,allow:policy.allow.length}});
     });
+    await invalidateOrgCache(id);
   } finally {await release();}
 }

@@ -15,16 +15,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const clientIp =
-      req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-      req.headers.get('x-real-ip')?.trim() ||
-      'unknown';
-
     const result = await createPrivacyRequest({
       type,
       requesterEmail,
       turnstileToken,
-      clientIp,
     });
 
     if (!result.success) {

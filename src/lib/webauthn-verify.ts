@@ -174,6 +174,87 @@ export function verifyPasskeyRegistration(params: {
   if (credIdLen === 0 || authBuf.length <= 55 + credIdLen) {
     return { ok: false, error: 'Attested credential data is truncated.' };
   }
+function readCborItem(buf: Buffer, offset: number): { value: number | Buffer | Map<number, number | Buffer>; next: number } | null {
+  if (offset >= buf.length) return null;
+  const initial = buf[offset++];
+  const major = initial >> 5;
+  const ai = initial & 0x1f;
+  let arg: number;
+  if (ai < 24) {
+    arg = ai;
+  } else if (ai === 24) {
+    if (offset + 1 > buf.length) return null;
+    arg = buf[offset++];
+  } else if (ai === 25) {
+    if (offset + 2 > buf.length) return null;
+    arg = buf.readUInt16BE(offset);
+    offset += 2;
+  } else if (ai === 26) {
+    if (offset + 4 > buf.length) return null;
+    arg = buf.readUInt32BE(offset);
+    offset += 4;
+  } else {
+    return null;
+  }
+
+  if (major === 0) return { value: arg, next: offset };
+  if (major === 1) return { value: -1 - arg, next: offset };
+  if (major === 2) {
+    if (offset + arg > buf.length) return null;
+    return { value: buf.subarray(offset, offset + arg), next: offset + arg };
+  }
+  if (major === 5) {
+    const map = new Map<number, number | Buffer>();
+    for (let i = 0; i < arg; i++) {
+      const k = readCborItem(buf, offset);
+      if (!k || typeof k.value !== 'number') return null;
+      const v = readCborItem(buf, k.next);
+      if (!v || v.value instanceof Map) return null;
+      map.set(k.value, v.value);
+      offset = v.next;
+    }
+    return { value: map, next: offset };
+  }
+  return null;
+}
+
+function coseKeyToSpkiDer(coseBuf: Buffer, expectedAlg: number): Buffer | null {
+  const parsed = readCborItem(coseBuf, 0);
+  if (!parsed || !(parsed.value instanceof Map)) return null;
+  const map = parsed.value;
+  const kty = map.get(1);
+  const alg = map.get(3);
+  if (alg !== expectedAlg) return null;
+
+  if (expectedAlg === -7 && kty === 2) {
+    const crv = map.get(-1);
+    const x = map.get(-2);
+    const y = map.get(-3);
+    if (crv !== 1 || !Buffer.isBuffer(x) || !Buffer.isBuffer(y) || x.length !== 32 || y.length !== 32) {
+      return null;
+    }
+    const keyObj = crypto.createPublicKey({
+      key: { kty: 'EC', crv: 'P-256', x: x.toString('base64url'), y: y.toString('base64url') },
+      format: 'jwk',
+    });
+    return keyObj.export({ format: 'der', type: 'spki' });
+  }
+
+  if (expectedAlg === -257 && kty === 3) {
+    const n = map.get(-1);
+    const e = map.get(-2);
+    if (!Buffer.isBuffer(n) || !Buffer.isBuffer(e) || n.length < 256 || e.length === 0) {
+      return null;
+    }
+    const keyObj = crypto.createPublicKey({
+      key: { kty: 'RSA', n: n.toString('base64url'), e: e.toString('base64url') },
+      format: 'jwk',
+    });
+    return keyObj.export({ format: 'der', type: 'spki' });
+  }
+  return null;
+}
+
   const attestedCredId = authBuf.subarray(55, 55 + credIdLen);
   const providedCredId = Buffer.from(params.credentialId, 'base64url');
   if (
@@ -181,6 +262,22 @@ export function verifyPasskeyRegistration(params: {
     !crypto.timingSafeEqual(attestedCredId, providedCredId)
   ) {
     return { ok: false, error: 'Passkey credential ID does not match attested authenticator data.' };
+  }
+
+  // Cryptographically verify that the attested COSE public key matches params.publicKeySpki
+  const coseKeyBytes = authBuf.subarray(55 + credIdLen);
+  const attestedSpkiDer = coseKeyToSpkiDer(coseKeyBytes, params.publicKeyAlgorithm);
+  if (!attestedSpkiDer) {
+    return { ok: false, error: 'Attested passkey public key could not be verified.' };
+  }
+  const providedSpkiDer = crypto
+    .createPublicKey({ key: Buffer.from(params.publicKeySpki, 'base64url'), format: 'der', type: 'spki' })
+    .export({ format: 'der', type: 'spki' });
+  if (
+    attestedSpkiDer.length !== providedSpkiDer.length ||
+    !crypto.timingSafeEqual(attestedSpkiDer, providedSpkiDer)
+  ) {
+    return { ok: false, error: 'Passkey public key does not match attested authenticator data.' };
   }
 
   return { ok: true, signCount: check.signCount };

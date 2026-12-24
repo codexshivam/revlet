@@ -419,6 +419,8 @@ export async function leaveOrganizationWorkspace(idToken: string, orgId: string)
       });
     });
 
+    await invalidateOrgCache(orgId);
+
     return { success: true };
   } catch (error: any) {
     return { success: false, error: error?.message || 'Failed to leave organization.' };
@@ -509,6 +511,11 @@ export async function deleteOrganization(
       secretsSnap,
       privateSecretsSnap,
       snsEventsSnap,
+      mailMcpSettingsSnap,
+      mailRoutingResSnap,
+      billingPrivateSnap,
+      mailSettingsWritersSnap,
+      mailSettingsCommitsSnap,
     ] = await Promise.all([
       adminDb.collection('teamMembers').where('organizationId', '==', orgId).get(),
       adminDb.collection('teamMembers').where('organizationIds', 'array-contains', orgId).get(),
@@ -535,6 +542,11 @@ export async function deleteOrganization(
       orgRef.collection('secrets').get(),
       orgRef.collection('privateSecrets').get(),
       orgRef.collection('snsProcessedEvents').get(),
+      orgRef.collection('mailMcpSettings').get(),
+      orgRef.collection('mailRoutingReservations').get(),
+      orgRef.collection('billingPrivate').get(),
+      orgRef.collection('mailSettingsWriters').get(),
+      orgRef.collection('mailSettingsCommits').get(),
     ]);
 
     // 2. Only deprovision Stalwart principals/domain if THIS organization owns the verified mail domain binding!
@@ -696,6 +708,11 @@ export async function deleteOrganization(
       ...secretsSnap.docs.map((d) => d.ref),
       ...privateSecretsSnap.docs.map((d) => d.ref),
       ...snsEventsSnap.docs.map((d) => d.ref),
+      ...mailMcpSettingsSnap.docs.map((d) => d.ref),
+      ...mailRoutingResSnap.docs.map((d) => d.ref),
+      ...billingPrivateSnap.docs.map((d) => d.ref),
+      ...mailSettingsWritersSnap.docs.map((d) => d.ref),
+      ...mailSettingsCommitsSnap.docs.map((d) => d.ref),
     ];
 
     // Also delete migrationBatches (+ mailboxes & errors), migrationArchives (+ Storage), and nested mailAppPasswords

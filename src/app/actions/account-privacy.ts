@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/firebase/admin';
 import { invalidateOrgCache } from '@/lib/cache/upstash';
+import { loadRuntimeSecret } from '@/lib/security/secret-loader';
 import { assertStepUpMfa } from './auth-helper';
 import { escapeEmailFieldKey } from '@/lib/team-permissions';
 import { getEnrolledFactorCounts } from '@/lib/mfa-store';
@@ -22,6 +23,7 @@ export async function exportPersonalAccountData(idToken: string, stepUpToken?: s
     const uid = decoded.uid;
     const email = (decoded.email || '').toLowerCase().trim();
 
+    await loadRuntimeSecret('MFA_SIGNING_SECRET');
     assertStepUpMfa(uid, stepUpToken);
 
     const [
@@ -157,6 +159,7 @@ export async function deletePersonalAccount(
       return { success: false, error: 'Confirmation email does not match your signed-in account.' };
     }
 
+    await loadRuntimeSecret('MFA_SIGNING_SECRET');
     assertStepUpMfa(uid, stepUpToken);
 
     // Block erasure if the user still owns any organization so tenant data is never orphaned

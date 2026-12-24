@@ -269,10 +269,6 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function GET(req: NextRequest) {
-  // Only allow system-wide cron rollovers via internal secret; never allow user-initiated mutations via GET.
-  if (!(await verifyInternalServiceSecret(req))) {
-    return NextResponse.json({ ok: false, error: 'Method Not Allowed' }, { status: 405 });
-  }
-  return POST(req);
+export async function GET() {
+  return NextResponse.json({ ok: false, error: 'Method Not Allowed. Use POST.' }, { status: 405 });
 }

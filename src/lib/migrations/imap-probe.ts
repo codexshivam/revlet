@@ -183,10 +183,12 @@ export async function probeImapConnection(params: {
           }
           const rawSock = socket as net.Socket;
           rawSock.removeAllListeners('data');
+          buffer = '';
           const tlsSock = tls.connect({
             socket: rawSock,
             servername: safeTarget.host,
             rejectUnauthorized: true,
+            minVersion: 'TLSv1.2',
           });
           socket = tlsSock;
           attachSocketHandlers(tlsSock);
@@ -293,6 +295,7 @@ export async function probeImapConnection(params: {
         port: safeTarget.port,
         servername: safeTarget.host,
         rejectUnauthorized: true,
+        minVersion: 'TLSv1.2',
       });
       socket = tlsSock;
       attachSocketHandlers(tlsSock);

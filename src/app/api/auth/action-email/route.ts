@@ -9,6 +9,7 @@ import { verifyStepUpToken } from '@/lib/mfa';
 import { getEnrolledFactorCounts, getPrivateMfaRef, readPrivateMfaState } from '@/lib/mfa-store';
 import { sendRevletAccountEmail } from '@/lib/revlet-alerts';
 import { isTurnstileConfigured, verifyTurnstileToken } from '@/lib/turnstile';
+import { enforceRateLimit } from '@/lib/security/rate-limit';
 
 const STRICT_EMAIL_REGEX = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/;
 
@@ -76,17 +77,18 @@ export async function POST(req: NextRequest) {
       }
 
       const turnstileToken = typeof body.turnstileToken === 'string' ? body.turnstileToken.trim() : '';
-      if (isTurnstileConfigured()) {
+      if (process.env.NODE_ENV === 'production' || isTurnstileConfigured()) {
         if (!turnstileToken) {
           return NextResponse.json(
             { ok: false, error: 'Please complete the security verification challenge.' },
             { status: 400 }
           );
         }
+        const xffParts = (req.headers.get('x-forwarded-for') || '').split(',').map((s) => s.trim()).filter(Boolean);
         const clientIp =
-          (req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for') || '')
-            .split(',')[0]
-            ?.trim() || undefined;
+          req.headers.get('cf-connecting-ip')?.trim() ||
+          xffParts[xffParts.length - 1] ||
+          undefined;
         const tsCheck = await verifyTurnstileToken({
           token: turnstileToken,
           clientIp,
@@ -167,26 +169,37 @@ export async function POST(req: NextRequest) {
         targetUid = decoded.uid;
         targetEmail = (decoded.email || '').trim().toLowerCase();
       } else {
+        // Unauthenticated post-reset confirmation: strictly rate-limited and always
+        // returns an identical 200 response to avoid account or reset-timing oracles.
+        const xffParts = (req.headers.get('x-forwarded-for') || '').split(',').map((s) => s.trim()).filter(Boolean);
+        const clientIp = req.headers.get('cf-connecting-ip')?.trim() || xffParts[xffParts.length - 1] || 'unknown';
+        const ipRl = await enforceRateLimit({ key: `pw-updated:ip:${clientIp}`, bucket: 'action_email', limit: 10, windowSec: 3600 });
+        if (!ipRl.allowed) {
+          return NextResponse.json({ ok: true, sent: true });
+        }
+
         const requestedEmail =
           typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
         if (!requestedEmail || requestedEmail.length > 254 || !STRICT_EMAIL_REGEX.test(requestedEmail)) {
-          return NextResponse.json(
-            { ok: false, error: 'Unauthorized' },
-            { status: 401 }
-          );
+          return NextResponse.json({ ok: true, sent: true });
         }
+        const emailHash = crypto.createHash('sha256').update(requestedEmail).digest('hex').slice(0, 32);
+        const emailRl = await enforceRateLimit({ key: `pw-updated:em:${emailHash}`, bucket: 'action_email', limit: 3, windowSec: 3600 });
+        if (!emailRl.allowed) {
+          return NextResponse.json({ ok: true, sent: true });
+        }
+
         let userRecord;
         try {
           userRecord = await adminAuth.getUserByEmail(requestedEmail);
         } catch {
-          // Return identical 401 to prevent unauthenticated account enumeration
-          return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+          return NextResponse.json({ ok: true, sent: true });
         }
         const validAfterMs = userRecord.tokensValidAfterTime
           ? Date.parse(userRecord.tokensValidAfterTime)
           : 0;
         if (!validAfterMs || Date.now() - validAfterMs > 3 * 60 * 1000) {
-          return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+          return NextResponse.json({ ok: true, sent: true });
         }
         targetUid = userRecord.uid;
         targetEmail = (userRecord.email || requestedEmail).trim().toLowerCase();

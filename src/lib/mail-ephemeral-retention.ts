@@ -16,7 +16,8 @@ export async function reconcileEphemeralMail() {
   for (const org of orgs.docs) {
     try {
       const orgData = org.data();
-      if (orgData.mailServiceActive !== true || orgData.status === 'suspended') continue;
+      const orgStatus = String(orgData.status || '').toLowerCase();
+      if (orgData.mailServiceActive !== true || orgStatus === 'suspended' || orgStatus === 'pending deletion') continue;
       const domain = String(orgData.mailDomain || orgData.domain || '').toLowerCase().trim();
       const binding = domain ? await adminDb.collection('mailDomainBindings').doc(domain).get() : null;
       if (binding?.data()?.orgId !== org.id) continue;
@@ -84,8 +85,9 @@ export async function reconcileEphemeralMail() {
             ]);
             const updated = currentOrg.data();
             const current = currentMailbox.data();
+            const updatedStatus = String(updated?.status || '').toLowerCase();
             if (!currentHolds.empty || updated?.mailServiceActive !== true ||
-                updated?.status === 'suspended' || updated?.mailRetentionPolicy !== POLICY ||
+                updatedStatus === 'suspended' || updatedStatus === 'pending deletion' || updated?.mailRetentionPolicy !== POLICY ||
                 currentBinding.data()?.orgId !== org.id || current?.status !== 'active' ||
                 current.stalwartAccountId !== accountId || current.primaryEmail !== primaryEmail) {
               return { status: 'skipped' as const, candidates: eligibleIds.length, destroyed: 0, hasMore: false };

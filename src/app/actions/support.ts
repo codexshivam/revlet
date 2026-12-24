@@ -24,8 +24,11 @@ export async function notifySupportTicketEvent(
       .toLowerCase()
       .trim();
 
+    const rl = await enforceRateLimit({ key: decoded.uid, bucket: 'support_notify', limit: 10, windowSec: 60 });
+    if (!rl.allowed) return { success: false };
+
     let isProTier = false;
-    let verifiedOrgLabel = 'Personal / Free';
+    let verifiedOrgLabel = 'Personal / Standard';
     if (params.orgId) {
       const orgSnap = await adminDb.collection('organizations').doc(params.orgId).get().catch(() => null);
       if (orgSnap?.exists) {
@@ -41,9 +44,6 @@ export async function notifySupportTicketEvent(
     }
 
     if (params.event === 'created') {
-      const rl = await enforceRateLimit({ key: decoded.uid, bucket: 'support_notify', limit: 10, windowSec: 60 });
-      if (!rl.allowed) return { success: false };
-
       const ticketSnap = params.ticketId
         ? await adminDb.collection('supportTickets').doc(params.ticketId).get()
         : null;
@@ -64,7 +64,7 @@ export async function notifySupportTicketEvent(
           ],
           details: [
             { label: 'Ticket ID', value: params.ticketId },
-            { label: 'Plan Tier', value: isProTier ? 'Pro (Priority)' : 'Free (Standard)' },
+            { label: 'Plan Tier', value: isProTier ? 'Pro (Priority)' : 'Standard' },
             { label: 'Subject', value: params.subject },
             { label: 'Category', value: params.category },
             { label: 'Status', value: 'Open' },
@@ -92,7 +92,7 @@ export async function notifySupportTicketEvent(
         ],
         details: [
           { label: 'Case ID', value: params.ticketId },
-          { label: 'Priority', value: isProTier ? 'PRO PRIORITY (< 4h SLA)' : 'Standard (Free)' },
+          { label: 'Priority', value: isProTier ? 'PRO PRIORITY (< 4h SLA)' : 'Standard' },
           { label: 'Organization', value: verifiedOrgLabel },
           { label: 'Subject', value: params.subject },
           { label: 'Category', value: params.category },

@@ -8,6 +8,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { adminDb } from '@/firebase/admin';
 import {allowedDomains} from '@/lib/migrations/access';
 import { verifyUserOrgAccess, assertStepUpMfa, hasOrgPermission } from './auth-helper';
+import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import {
   assertActiveMailDomainBinding,
@@ -469,24 +470,38 @@ export async function releaseLegalHold(
     assertStepUpMfa(auth.uid, stepUpToken);
 
     const safeHoldId = assertSafeDocId(holdId, 'legal hold');
-    const holdRef = adminDb
-      .collection('organizations')
-      .doc(orgId)
-      .collection('mailLegalHolds')
-      .doc(safeHoldId);
-    const holdSnap = await holdRef.get();
-    if (!holdSnap.exists) {
-      throw new Error('Legal Hold not found.');
-    }
+    const orgRef = adminDb.collection('organizations').doc(orgId);
+    const holdRef = orgRef.collection('mailLegalHolds').doc(safeHoldId);
 
-    const batch = adminDb.batch();
-    batch.update(holdRef, {
-      status: 'released',
-      releasedBy: auth.email || auth.uid,
-      releasedAt: new Date().toISOString(),
+    const releaseMeta = await adminDb.runTransaction(async (tx) => {
+      const [orgSnap, holdSnap] = await tx.getAll(orgRef, holdRef);
+      if (!holdSnap.exists) {
+        throw new Error('Legal Hold not found.');
+      }
+      if (holdSnap.get('status') !== 'active') {
+        return { alreadyReleased: true as const, custodians: [] as string[], holdAll: false };
+      }
+      const nextCount = Math.max(0, Number(orgSnap.get('activeLegalHoldCount') || 0) - 1);
+      tx.update(holdRef, {
+        status: 'released',
+        releasedBy: auth.email || auth.uid,
+        releasedAt: new Date().toISOString(),
+      });
+      tx.update(orgRef, { activeLegalHoldCount: nextCount });
+      const holdAll = Boolean(holdSnap.get('holdAllMailboxes'));
+      const custodians: string[] = holdAll
+        ? []
+        : (holdSnap.get('custodianEmails') ?? holdSnap.get('custodians') ?? []);
+      return { alreadyReleased: false as const, custodians, holdAll };
     });
 
-    const job = enqueueDeviceSync(batch, orgId, holdSnap.get('holdAllMailboxes') ? [] : (holdSnap.get('custodianEmails') ?? holdSnap.get('custodians') ?? []));
+    if (releaseMeta.alreadyReleased) {
+      return { success: true as const, deviceSyncPending: false };
+    }
+
+    await invalidateOrgCache(orgId);
+    const batch = adminDb.batch();
+    const job = enqueueDeviceSync(batch, orgId, releaseMeta.custodians);
     await batch.commit();
     await logMailAuditEvent({
       orgId,
@@ -1429,6 +1444,7 @@ export async function setOrganizationEnforceMfa(
       },
       { merge: true }
     );
+    await invalidateOrgCache(orgId);
     await logMailAuditEvent({
       orgId,
       actorUid: uid,
@@ -1473,11 +1489,12 @@ export async function purgeMemberMailbox(
     }
 
     // Load target user
+    const safeTargetUid = assertSafeDocId(targetUid, 'mail user');
     const targetUserRef = adminDb
       .collection('organizations')
       .doc(orgId)
       .collection('mailUsers')
-      .doc(targetUid);
+      .doc(safeTargetUid);
     const targetUserSnap = await targetUserRef.get();
     if (!targetUserSnap.exists) {
       return { success: false, error: 'Mail user not found.' };
@@ -1513,15 +1530,12 @@ export async function purgeMemberMailbox(
       }
     }
 
-    // Purge Stalwart mailbox via JMAP (destroy all messages)
-    const stalwartAccountId = targetUser.stalwartAccountId;
-    const primaryEmail = targetUser.primaryEmail;
+    // Purge Stalwart mailbox via JMAP (destroy all messages page-by-page)
+    const stalwartAccountId = typeof targetUser.stalwartAccountId === 'string' ? targetUser.stalwartAccountId : '';
+    const primaryEmail = typeof targetUser.primaryEmail === 'string' ? targetUser.primaryEmail.trim() : '';
     if (stalwartAccountId && primaryEmail) {
       const account = await findStalwartAccountById(stalwartAccountId);
       if (account && String(account.emailAddress || '').toLowerCase() === primaryEmail.toLowerCase()) {
-        const allIds: string[] = [];
-        let cursor: string | null = null;
-        // Paginate through all messages
         for (let i = 0; i < 50; i++) {
           const responses = await callStalwartJmap([
             [
@@ -1531,40 +1545,44 @@ export async function purgeMemberMailbox(
                 filter: {},
                 sort: [{ property: 'receivedAt', isAscending: true }],
                 limit: 100,
-                calculateTotal: true,
-                ...(cursor ? { after: cursor } : {}),
               },
               'q',
             ],
-            ['Email/get', { accountId: stalwartAccountId, '#ids': { resultOf: 'q', name: 'Email', path: '/ids' }, properties: ['id'] }, 'g'],
+            ['Email/get', { accountId: stalwartAccountId, '#ids': { resultOf: 'q', name: 'Email/query', path: '/ids' }, properties: ['id'] }, 'g'],
           ]);
           const query = responses.find(([m]) => m === 'Email/query')?.[1];
           const details = responses.find(([m]) => m === 'Email/get')?.[1];
-          const ids = Array.isArray(details?.list) ? details.list.map((i: any) => i.id).filter(Boolean) : [];
-          allIds.push(...ids);
-          if (!query || !Array.isArray(query.ids) || query.ids.length < 100) break;
-          cursor = query.ids[query.ids.length - 1];
-        }
-        if (allIds.length > 0) {
-          await callStalwartJmap([
-            ['Email/set', { accountId: stalwartAccountId, destroy: allIds }, 'd'],
+          const ids: string[] = Array.isArray(details?.list)
+            ? details.list.map((item: any) => item.id).filter((id: unknown): id is string => typeof id === 'string' && Boolean(id))
+            : Array.isArray(query?.ids)
+              ? query.ids.filter((id: unknown): id is string => typeof id === 'string' && Boolean(id))
+              : [];
+          if (ids.length === 0) break;
+          const destroyRes = await callStalwartJmap([
+            ['Email/set', { accountId: stalwartAccountId, destroy: ids }, 'd'],
           ]);
+          const destroyed = destroyRes.find(([m]) => m === 'Email/set')?.[1]?.destroyed;
+          if (!Array.isArray(destroyed) || destroyed.length === 0 || ids.length < 100) break;
         }
       }
     }
 
-    // Delete quarantine entries for this user
-    const quarantineSnap = await adminDb
-      .collection('organizations')
-      .doc(orgId)
-      .collection('mailQuarantine')
-      .where('sender', '==', primaryEmail.toLowerCase().trim())
-      .get();
-    const qBatch = adminDb.batch();
-    for (const qDoc of quarantineSnap.docs) {
-      qBatch.delete(qDoc.ref);
+    // Delete quarantine entries for this user in <= 400-op chunks
+    if (primaryEmail) {
+      const quarantineSnap = await adminDb
+        .collection('organizations')
+        .doc(orgId)
+        .collection('mailQuarantine')
+        .where('sender', '==', primaryEmail.toLowerCase())
+        .get();
+      for (let i = 0; i < quarantineSnap.docs.length; i += 400) {
+        const qBatch = adminDb.batch();
+        for (const qDoc of quarantineSnap.docs.slice(i, i + 400)) {
+          qBatch.delete(qDoc.ref);
+        }
+        await qBatch.commit();
+      }
     }
-    await qBatch.commit();
 
     // Log the purge
     await logMailAuditEvent({
@@ -1572,7 +1590,7 @@ export async function purgeMemberMailbox(
       actorUid: auth.uid,
       actorEmail: auth.email,
       action: 'MEMBER_MAILBOX_PURGED',
-      target: targetUid,
+      target: safeTargetUid,
       metadata: { primaryEmail, stalwartAccountId },
     });
 

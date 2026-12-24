@@ -46,7 +46,8 @@ async function deviceState(orgId: string, userId: string, change: DeviceChange |
       return h.get('holdAllMailboxes') || !Array.isArray(emails) || !emails.length ||
         emails.some(e => String(e).trim() === '*' || addresses.has(String(e).toLowerCase().trim()));
     });
-    const blockedReason = org.get('mailServiceActive') !== true || org.get('status') === 'suspended' ||
+    const orgStatus = String(org.get('status') || '').toLowerCase();
+    const blockedReason = org.get('mailServiceActive') !== true || orgStatus === 'suspended' || orgStatus === 'pending deletion' ||
       user.get('status') !== 'active' ? 'Mailbox inactive' : org.get('mailImapPopEnabled') === false ?
       'Disabled by organization' : held ? 'Mailbox under legal hold' :
       process.env.MAIL_EXTERNAL_CLIENTS_READY !== 'true' ? 'External client access is awaiting server activation' : null;

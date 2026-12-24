@@ -334,7 +334,7 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      activeHourly[instant] = hourly + recipientCount;
+      activeHourly[instant] = (activeHourly[instant] || 0) + recipientCount;
       activeDaily[currentDayKey] = (activeDaily[currentDayKey] || 0) + recipientCount;
 
       tx.update(orgRef, {
@@ -454,8 +454,9 @@ export async function PATCH(req: NextRequest) {
           if (typeof actorUid !== 'string' || !safeIdRe.test(actorUid)) return false;
           const orgRef = docRef.parent.parent!;
           const [org, actor] = await tx.getAll(orgRef, orgRef.collection('mailUsers').doc(actorUid));
+          const orgStatus = String(org.get('status') || '').toLowerCase();
           if (org.get('mailServiceActive') !== true || org.get('mailOutboundPaused')
-            || String(org.get('status')).toLowerCase() === 'suspended' || actor.get('status') !== 'active'
+            || orgStatus === 'suspended' || orgStatus === 'pending deletion' || actor.get('status') !== 'active'
             || String(actor.get('primaryEmail') || '').trim().toLowerCase() !== record.get('ownerEmail')) return false;
           if (!currentClaim) tx.update(docRef, { dispatchClaim });
         }

@@ -33,9 +33,9 @@ async function isAuthorizedCronRequest(request: NextRequest): Promise<boolean> {
 /**
  * Unified Google Cloud Scheduler / Cloud Run Scheduled Task Handler
  * Runs:
- * 1. Nightly 30-day expired organization mail data purge
- * 2. Daily outbound sender & domain quota reset
- * 3. Webmail ephemeral state purge (forwards to mail.revlet.me/api/cron/ephemeral-purge)
+ * 1. Nightly 30-day expired organization mail data purge & 14-day Spam/Trash retention
+ * 2. Daily outbound sender & domain quota reconciliation
+ * 3. Scheduled Send dispatch via RevletMail
  */
 async function executeScheduledRun(request: NextRequest) {
   if (!await isAuthorizedCronRequest(request)) {
@@ -131,6 +131,7 @@ async function executeScheduledRun(request: NextRequest) {
   try {
     const schedRes = await fetch(`${webmailUrl}/api/cron/dispatch-scheduled`, {
       method: 'POST',
+      redirect: 'error',
       headers: {
         Authorization: `Bearer ${cronSecret}`,
       },

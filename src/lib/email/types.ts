@@ -10,6 +10,7 @@ export interface MailRequiredDnsRecord {
   ttl: string;
   verified: boolean;
   required?: boolean;
+  note?: string;
 }
 
 export interface MailUserRecord {

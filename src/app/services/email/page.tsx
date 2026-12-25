@@ -651,7 +651,11 @@ export default function EmailServiceAdminPage() {
           })
 
         // Fetch DNS status and quota state in parallel
-        const statePromise = getMailServiceState(idToken, selectedOrgId)
+        const statePromise = getMailServiceState(
+          idToken,
+          selectedOrgId,
+          silent ? { bypassDnsCache: true } : undefined
+        )
           .then((stateRes) => {
             if (loadRequestSeqRef.current !== requestSeq) {
               return
@@ -991,10 +995,23 @@ export default function EmailServiceAdminPage() {
       if (lifecycleOrgRef.current !== selectedOrgId) return
       if (!res.success) throw new Error(res.error)
 
+      if (res.data?.requiredDnsRecords) {
+        setRequiredDnsRecords(res.data.requiredDnsRecords)
+      }
+
+      const verifiedCount = res.data?.verifiedCount ?? 0
+      const totalCount = res.data?.totalCount ?? coreDnsRecords.length
+      const firstIssue = res.data?.issues?.[0]
+
       if (!dnsServiceActive) {
         toast({
           title: "DNS verification complete",
-          description: `${res.data?.verifiedCount ?? 0} of ${res.data?.totalCount ?? requiredDnsRecords.length} required DNS records verified on ${selectedOrg?.domain}.`,
+          description:
+            totalCount > 0 && verifiedCount >= totalCount
+              ? `All ${totalCount} required DNS records are verified on ${selectedOrg?.domain}.`
+              : firstIssue
+                ? `${verifiedCount} of ${totalCount} required DNS records verified. ${firstIssue}`
+                : `${verifiedCount} of ${totalCount} required DNS records verified on ${selectedOrg?.domain}.`,
         })
       } else {
         toast({
@@ -1005,7 +1022,9 @@ export default function EmailServiceAdminPage() {
               : `All required DNS records are present on ${selectedOrg?.domain}.`,
         })
       }
-      await loadAllMailData(true)
+      if (!res.data?.requiredDnsRecords || !lifecycleAccess || lifecycleAccess.orgId !== selectedOrgId) {
+        await loadAllMailData(true)
+      }
     } catch (err: any) {
       if (lifecycleOrgRef.current !== selectedOrgId) return
       setSetupError(err.message || "Could not check DNS records.")
@@ -1824,7 +1843,7 @@ export default function EmailServiceAdminPage() {
                   {areCoreRecordsVerified
                     ? "All required DNS records are verified. Turn on email to start creating accounts for your team."
                     : hasDomainRecords
-                      ? "Open the DNS settings at your domain provider, add each required record shown below, and then click Check My Records."
+                      ? "Open the DNS settings at your domain provider, add the required MX and DKIM records shown below (SPF and DMARC are optional for deliverability), and then click Check My Records."
                       : "Revlet Admin Center will prepare the DNS records you need to publish at your domain provider."}
                 </p>
               </div>
@@ -1868,7 +1887,7 @@ export default function EmailServiceAdminPage() {
                   <Button variant="outline" className="min-h-control-lg" onClick={() => loadAllMailData(true)} disabled={setupBusy}>Try Again</Button>
                 )}
               </div>
-              <EmailDomainRecords key={selectedOrgId} records={coreDnsRecords} domain={selectedOrg.domain} defaultOpen={!dnsServiceActive && !areCoreRecordsVerified} />
+              <EmailDomainRecords key={selectedOrgId} records={requiredDnsRecords} domain={selectedOrg.domain} defaultOpen={!dnsServiceActive && !areCoreRecordsVerified} />
             </div>
           </section>
         </div>
@@ -3041,7 +3060,7 @@ export default function EmailServiceAdminPage() {
                     <>
                     {dnsHealth && dnsHealth.org === selectedOrgId && (
                       <p className="text-sm text-muted-foreground">
-                        Last scheduled DNS check · {new Date(dnsHealth.checkedAt).toLocaleString()} · {dnsHealth.status === "healthy" ? "All records verified" : dnsHealth.status === "unknown" ? "Resolver unavailable" : ""}
+                        Last scheduled DNS check · {new Date(dnsHealth.checkedAt).toLocaleString()} · {dnsHealth.status === "healthy" ? "All records verified" : dnsHealth.status === "unknown" ? "Resolver unavailable" : "Attention needed"}
                         {dnsHealth.lastHealthy && dnsHealth.status !== "healthy" && " · Last verified " + new Date(dnsHealth.lastHealthy).toLocaleString()}
                       </p>
                     )}

@@ -111,6 +111,65 @@ async function provisionAwsSesByoDkim(
 }
 
 const PUBLIC_DNS_CACHE_TTL_MS = 60_000;
+const PUBLIC_DNS_SERVERS = ['1.1.1.1', '8.8.8.8'] as const;
+
+function isUpstashConfigured() {
+  return Boolean(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN);
+}
+
+function isPublicIpv4(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  if (a >= 224) return false;
+  return true;
+}
+
+function withDnsTimeout<T>(promise: Promise<T>, ms = 4000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const err = new Error('DNS timeout') as NodeJS.ErrnoException;
+        err.code = 'ETIMEOUT';
+        reject(err);
+      }, ms);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function isNegativeDnsError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === 'ENODATA' || code === 'ENOTFOUND';
+}
+
+async function resolveAuthoritativeServers(domain: string): Promise<string[]> {
+  try {
+    const publicResolver = new dns.Resolver({ timeout: 2500, tries: 1 });
+    publicResolver.setServers([...PUBLIC_DNS_SERVERS]);
+    const nsHosts = await withDnsTimeout(publicResolver.resolveNs(domain), 2500);
+    if (!Array.isArray(nsHosts) || nsHosts.length === 0) return [];
+    const ipLists = await Promise.all(
+      nsHosts.slice(0, 2).map((host) =>
+        withDnsTimeout(publicResolver.resolve4(host.replace(/\.$/, '')), 2000).catch(() => [] as string[])
+      )
+    );
+    const ips = Array.from(new Set(ipLists.flat().filter(isPublicIpv4)));
+    return ips.slice(0, 2);
+  } catch {
+    return [];
+  }
+}
 
 async function resolvePublicDnsRecords(
   domain: string,
@@ -125,7 +184,7 @@ async function resolvePublicDnsRecords(
     dkimConfig.mode === 'byodkim'
       ? `${normalizedDomain}:byodkim:${dkimConfig.selector}:${dkimConfig.publicKey}`
       : `${normalizedDomain}:${dkimConfig.tokens.slice(0, 3).join(',')}`;
-  if (!bypassCache) {
+  if (!bypassCache && isUpstashConfigured()) {
     try {
       const cached = await cache.get(`dns:records:${cacheKey}`);
       if (cached) {
@@ -140,23 +199,50 @@ async function resolvePublicDnsRecords(
   }
 
   const records: Array<{ type: string; name: string; content: string; priority?: number }> = [];
+  let hadUnavailableError = false;
 
-  const withTimeout = <T>(promise: Promise<T>, ms = 2500): Promise<T | null> =>
-    Promise.race([
-      promise,
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('DNS timeout')), ms)),
-    ]).catch(error => {
-      if (!['ENODATA', 'ENOTFOUND'].includes(error?.code)) onUnavailable?.();
-      return null;
-    });
+  const resolvers: Array<{ resolveMx: typeof dns.resolveMx; resolveTxt: typeof dns.resolveTxt; resolveCname: typeof dns.resolveCname }> = [];
+  if (bypassCache) {
+    const authIps = await resolveAuthoritativeServers(normalizedDomain);
+    if (authIps.length > 0) {
+      const authResolver = new dns.Resolver({ timeout: 3000, tries: 1 });
+      authResolver.setServers(authIps);
+      resolvers.push(authResolver);
+    }
+  }
+  const publicResolver = new dns.Resolver({ timeout: 3500, tries: 2 });
+  publicResolver.setServers([...PUBLIC_DNS_SERVERS]);
+  resolvers.push(publicResolver);
+  resolvers.push(dns);
+
+  const queryWithFallback = async <T>(
+    run: (resolver: (typeof resolvers)[number]) => Promise<T>
+  ): Promise<T | null> => {
+    let sawNegative = false;
+    for (const resolver of resolvers) {
+      try {
+        return await withDnsTimeout(run(resolver), 4500);
+      } catch (error) {
+        if (isNegativeDnsError(error)) {
+          sawNegative = true;
+          return null;
+        }
+      }
+    }
+    if (!sawNegative) {
+      hadUnavailableError = true;
+      onUnavailable?.();
+    }
+    return null;
+  };
 
   if (dkimConfig.mode === 'byodkim') {
     const dkimName = `${dkimConfig.selector}._domainkey.${normalizedDomain}`;
     const [mxRes, txtRes, dmarcRes, dkimTxtRes] = await Promise.all([
-      withTimeout(dns.resolveMx(normalizedDomain)),
-      withTimeout(dns.resolveTxt(normalizedDomain)),
-      withTimeout(dns.resolveTxt(`_dmarc.${normalizedDomain}`)),
-      withTimeout(dns.resolveTxt(dkimName)),
+      queryWithFallback((r) => r.resolveMx(normalizedDomain)),
+      queryWithFallback((r) => r.resolveTxt(normalizedDomain)),
+      queryWithFallback((r) => r.resolveTxt(`_dmarc.${normalizedDomain}`)),
+      queryWithFallback((r) => r.resolveTxt(dkimName)),
     ]);
 
     if (Array.isArray(mxRes)) {
@@ -179,69 +265,77 @@ async function resolvePublicDnsRecords(
         records.push({ type: 'TXT', name: dkimName, content: chunks.join('') });
       }
     }
+  } else {
+    const [mxRes, txtRes, dmarcRes, ...cnameResults] = await Promise.all([
+      queryWithFallback((r) => r.resolveMx(normalizedDomain)),
+      queryWithFallback((r) => r.resolveTxt(normalizedDomain)),
+      queryWithFallback((r) => r.resolveTxt(`_dmarc.${normalizedDomain}`)),
+      ...dkimConfig.tokens.slice(0, 3).map((token) =>
+        queryWithFallback((r) => r.resolveCname(`${token}._domainkey.${normalizedDomain}`))
+      ),
+    ]);
 
-    await cache.set(`dns:records:${cacheKey}`, JSON.stringify(records), { ex: 60 });
-    return records;
-  }
-
-  const [mxRes, txtRes, dmarcRes, ...cnameResults] = await Promise.all([
-    withTimeout(dns.resolveMx(normalizedDomain)),
-    withTimeout(dns.resolveTxt(normalizedDomain)),
-    withTimeout(dns.resolveTxt(`_dmarc.${normalizedDomain}`)),
-    ...dkimConfig.tokens.slice(0, 3).map((token) =>
-      withTimeout(dns.resolveCname(`${token}._domainkey.${normalizedDomain}`))
-    ),
-  ]);
-
-  if (Array.isArray(mxRes)) {
-    for (const mx of mxRes) {
-      records.push({
-        type: 'MX',
-        name: normalizedDomain,
-        content: mx.exchange,
-        priority: mx.priority,
-      });
-    }
-  }
-
-  if (Array.isArray(txtRes)) {
-    for (const chunks of txtRes) {
-      records.push({
-        type: 'TXT',
-        name: normalizedDomain,
-        content: chunks.join(''),
-      });
-    }
-  }
-
-  if (Array.isArray(dmarcRes)) {
-    for (const chunks of dmarcRes) {
-      records.push({
-        type: 'TXT',
-        name: `_dmarc.${normalizedDomain}`,
-        content: chunks.join(''),
-      });
-    }
-  }
-
-  dkimConfig.tokens.slice(0, 3).forEach((token, idx) => {
-    const cnames = cnameResults[idx];
-    if (Array.isArray(cnames)) {
-      for (const target of cnames) {
+    if (Array.isArray(mxRes)) {
+      for (const mx of mxRes) {
         records.push({
-          type: 'CNAME',
-          name: `${token}._domainkey.${normalizedDomain}`,
-          content: target,
+          type: 'MX',
+          name: normalizedDomain,
+          content: mx.exchange,
+          priority: mx.priority,
         });
       }
     }
-  });
 
+    if (Array.isArray(txtRes)) {
+      for (const chunks of txtRes) {
+        records.push({
+          type: 'TXT',
+          name: normalizedDomain,
+          content: chunks.join(''),
+        });
+      }
+    }
+
+    if (Array.isArray(dmarcRes)) {
+      for (const chunks of dmarcRes) {
+        records.push({
+          type: 'TXT',
+          name: `_dmarc.${normalizedDomain}`,
+          content: chunks.join(''),
+        });
+      }
+    }
+
+    dkimConfig.tokens.slice(0, 3).forEach((token, idx) => {
+      const cnames = cnameResults[idx];
+      if (Array.isArray(cnames)) {
+        for (const target of cnames) {
+          records.push({
+            type: 'CNAME',
+            name: `${token}._domainkey.${normalizedDomain}`,
+            content: target,
+          });
+        }
+      }
+    });
+  }
+
+  if (!hadUnavailableError && isUpstashConfigured()) {
+    try {
+      await cache.set(
+        `dns:records:${cacheKey}`,
+        JSON.stringify({ expiresAt: Date.now() + PUBLIC_DNS_CACHE_TTL_MS, records }),
+        { ex: Math.ceil(PUBLIC_DNS_CACHE_TTL_MS / 1000) }
+      );
+    } catch {
+      // Non-fatal cache write failure; live DNS records were still resolved
+    }
+  }
 
   return records;
 }
 
-function buildRequiredDnsRecords(
+export function buildRequiredDnsRecords(
   domain: string,
   dkimConfig: OrgDkimConfig,
   liveRecords: Array<{ type: string; name: string; content: string; priority?: number }> = []
@@ -265,6 +359,28 @@ function buildRequiredDnsRecords(
   };
 
   // Core Required Record 1: Inbound MX
+  const hasRevletMx = isPresent('MX', normalizedDomain, MAIL_MX_HOST);
+  const conflictingMxHosts = Array.from(
+    new Set(
+      liveRecords
+        .filter((record) => {
+          const name = record.name.toLowerCase().replace(/\.$/, '');
+          return (
+            record.type === 'MX' &&
+            (name === normalizedDomain || name === '@') &&
+            record.content.toLowerCase().replace(/\.$/, '') !== MAIL_MX_HOST.replace(/\.$/, '')
+          );
+        })
+        .map((record) => record.content.toLowerCase().replace(/\.$/, ''))
+    )
+  );
+  const mxNote =
+    conflictingMxHosts.length > 0
+      ? hasRevletMx
+        ? `Remove conflicting MX record(s) (${conflictingMxHosts.join(', ')}) so mail routes only to ${MAIL_MX_HOST}.`
+        : `Currently routed to ${conflictingMxHosts.join(', ')}. Replace with ${MAIL_MX_HOST} (priority 10).`
+      : undefined;
+
   const coreRecords: MailRequiredDnsRecord[] = [
     {
       id: 'mx-primary',
@@ -274,8 +390,9 @@ function buildRequiredDnsRecords(
       content: MAIL_MX_HOST,
       priority: 10,
       ttl: 'Auto',
-      verified: isPresent('MX', normalizedDomain, MAIL_MX_HOST) && !hasOtherMailProvider(normalizedDomain, liveRecords),
+      verified: hasRevletMx && conflictingMxHosts.length === 0,
       required: true,
+      ...(mxNote ? { note: mxNote } : {}),
     },
   ];
 
@@ -291,12 +408,26 @@ function buildRequiredDnsRecords(
     const matchesActiveDkimKey = (content: string) =>
       content.replace(/^"|"$/g, '').split(';').some((tag) => {
         const match = /^p\s*=\s*(.*)$/.exec(tag.trim());
-        return match?.[1].replace(/\s/g, '') === dkimConfig.publicKey;
+        return match?.[1].replace(/[\s"]/g, '') === dkimConfig.publicKey;
       });
     const hasMatchingDkim = selectorTxtRecords.some((r) => matchesActiveDkimKey(r.content));
     const hasConflictingDkim = selectorTxtRecords.some(
       (r) => /v\s*=\s*dkim1/i.test(r.content) && !matchesActiveDkimKey(r.content)
     );
+    const expectedCompact = recordContent.replace(/\s/g, '');
+    const truncatedDkim = !hasMatchingDkim
+      ? selectorTxtRecords.find((r) => {
+          const compact = r.content.replace(/^"|"$/g, '').replace(/\s/g, '');
+          return compact.length >= 20 && compact.length < expectedCompact.length && expectedCompact.startsWith(compact);
+        })
+      : undefined;
+    const dkimNote = truncatedDkim
+      ? `Published DKIM value is truncated at ${truncatedDkim.content.replace(/^"|"$/g, '').length} of ${recordContent.length} characters. Split the value into two quoted strings (≤255 characters each) at your DNS provider.`
+      : hasConflictingDkim && !hasMatchingDkim
+        ? 'A different DKIM key is published for this selector. Replace it with the exact value shown.'
+        : hasConflictingDkim && hasMatchingDkim
+          ? 'Multiple DKIM keys are published for this selector. Remove the older key so only the active key remains.'
+          : undefined;
     coreRecords.push({
       id: 'txt-dkim-1',
       purpose: 'Outbound Mail Signing (DKIM)',
@@ -306,6 +437,7 @@ function buildRequiredDnsRecords(
       ttl: 'Auto',
       verified: Boolean(dkimConfig.publicKey) && hasMatchingDkim && !hasConflictingDkim,
       required: true,
+      ...(dkimNote ? { note: dkimNote } : {}),
     });
   } else {
     dkimConfig.tokens.slice(0, 3).forEach((token, idx) => {
@@ -327,18 +459,21 @@ function buildRequiredDnsRecords(
   }
 
   // Optional Deliverability Hardening Records (SPF and DMARC)
+  const spfContent =
+    MAIL_SPF_INCLUDE === '_spf.mx.revlet.me'
+      ? `v=spf1 include:${MAIL_SPF_INCLUDE} ~all`
+      : `v=spf1 include:${MAIL_SPF_INCLUDE} include:amazonses.com ~all`;
   const optionalRecords: MailRequiredDnsRecord[] = [
     {
       id: 'txt-spf',
       purpose: 'Sender Policy Authorization (SPF)',
       type: 'TXT',
       name: normalizedDomain,
-      content: `v=spf1 include:${MAIL_SPF_INCLUDE} include:amazonses.com ~all`,
+      content: spfContent,
       ttl: 'Auto',
       verified:
         isPresent('TXT', normalizedDomain, `include:${MAIL_SPF_INCLUDE}`) ||
-        isPresent('TXT', normalizedDomain, 'include:amazonses.com') ||
-        isPresent('TXT', normalizedDomain, 'v=spf1 mx'),
+        isPresent('TXT', normalizedDomain, 'include:amazonses.com'),
       required: false,
     },
     {
@@ -396,11 +531,11 @@ async function prepareOrgDkimConfig(orgId: string, orgData: FirebaseFirestore.Do
     });
   });
 
-  return adminDb.runTransaction(async (tx) => {
+  const createdConfig = await adminDb.runTransaction(async (tx) => {
     const freshOrg = await tx.get(orgRef);
     if (!freshOrg.exists) throw new Error('Organization is unavailable.');
     const current = readOrgDkimConfig(freshOrg.data() || {});
-    if (current) return current;
+    if (current) return { config: current, updated: false };
     const secret = (await tx.get(secretRef)).data();
     const selector = secret?.selector || 'revlet';
     const publicKey = secret?.publicKey || pair.publicKey;
@@ -415,8 +550,12 @@ async function prepareOrgDkimConfig(orgId: string, orgData: FirebaseFirestore.Do
       });
     }
     tx.update(orgRef, { mailDkimSelector: selector, mailDkimPublicKey: publicKey });
-    return { mode: 'byodkim', selector, publicKey, tokens: [] };
+    return { config: { mode: 'byodkim' as const, selector, publicKey, tokens: [] }, updated: true };
   });
+  if (createdConfig.updated) {
+    await invalidateOrgCache(orgId);
+  }
+  return createdConfig.config;
 }
 
 async function claimMailDomain(orgId: string, domain: string) {
@@ -476,10 +615,20 @@ export async function monitorMailDomains() {
     attention: checks.filter(c => c.status === 'fulfilled' && c.value !== 'healthy').length };
 }
 
-export async function getMailServiceState(idToken: string, orgId: string) {
+export async function getMailServiceState(
+  idToken: string,
+  orgId: string,
+  options?: { bypassDnsCache?: boolean }
+) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
   try {
-    const { orgData, permissions, isOwner } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Read', 'Email: Add', 'Email: Admin']);
+    const { orgData, permissions, isOwner } = await verifyUserOrgAccess(
+      idToken,
+      orgId,
+      undefined,
+      ['Email: Read', 'Email: Add', 'Email: Admin'],
+      options?.bypassDnsCache ? { fresh: true } : undefined
+    );
     const domain = (orgData.domain || '').toLowerCase().trim();
     const canManageMailService = hasOrgPermission(permissions, "Email: Admin");
 
@@ -522,6 +671,7 @@ export async function getMailServiceState(idToken: string, orgId: string) {
             { merge: true }
           );
           await trialBatch.commit();
+          await invalidateOrgCache(orgId);
           orgData.mailPlanTier = 'standard';
           orgData.mailBillingStatus = 'active';
           orgData.mailBillingProvider = 'trial';
@@ -537,7 +687,10 @@ export async function getMailServiceState(idToken: string, orgId: string) {
       dkimConfig = await prepareOrgDkimConfig(orgId, orgData);
     }
     const dnsServiceActive = false;
-    const liveRecords = dkimConfig && domain ? await resolvePublicDnsRecords(domain, dkimConfig) : [];
+    const liveRecords =
+      dkimConfig && domain
+        ? await resolvePublicDnsRecords(domain, dkimConfig, Boolean(options?.bypassDnsCache))
+        : [];
     const requiredDnsRecords = dkimConfig ? buildRequiredDnsRecords(domain, dkimConfig, liveRecords) : [];
     const rolling = await calculateRollingQuota(orgData);
 
@@ -590,7 +743,7 @@ export async function getMailServiceState(idToken: string, orgId: string) {
 export async function activateMailService(idToken: string, orgId: string) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
   try {
-    const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
+    const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin'], { fresh: true });
     const domain = (orgData.domain || '').toLowerCase().trim().replace(/\.$/, '');
     if (!domain) {
       return { success: false, error: 'Organization does not have a valid domain configured.' };
@@ -788,15 +941,30 @@ export async function deactivateMailService(idToken: string, orgId: string, step
 export async function syncMailDnsRecords(idToken: string, orgId: string) {
   if (!orgId) return { success: false, error: 'Missing organization ID.' };
   try {
-    const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin']);
+    const { uid, email, orgData } = await verifyUserOrgAccess(idToken, orgId, undefined, ['Email: Admin'], { fresh: true });
     const domain = (orgData.domain || '').toLowerCase().trim();
     if (!domain) return { success: false, error: 'Configure a primary domain first.' };
     const dkimConfig = await prepareOrgDkimConfig(orgId, orgData);
 
-    // Perform live DNS verification against public resolvers
-    const livePublic = await resolvePublicDnsRecords(domain, dkimConfig, true);
+    // Perform live DNS verification against authoritative & public resolvers
+    let unavailable = false;
+    const livePublic = await resolvePublicDnsRecords(domain, dkimConfig, true, () => {
+      unavailable = true;
+    });
+    if (unavailable && livePublic.length === 0) {
+      return {
+        success: false,
+        error: 'DNS resolvers could not be reached right now. Try again in a moment.',
+      };
+    }
+
     const verifiedRecords = buildRequiredDnsRecords(domain, dkimConfig, livePublic);
-    const verifiedCount = verifiedRecords.filter((r) => r.verified).length;
+    const requiredOnly = verifiedRecords.filter((r) => r.required !== false);
+    const requiredVerifiedCount = requiredOnly.filter((r) => r.verified).length;
+    const requiredTotalCount = requiredOnly.length;
+    const allVerifiedCount = verifiedRecords.filter((r) => r.verified).length;
+    const conflictingMx = hasOtherMailProvider(domain, livePublic);
+    const issues = verifiedRecords.filter((r) => !r.verified && r.note).map((r) => r.note!);
 
     await logMailAuditEvent({
       orgId,
@@ -804,12 +972,28 @@ export async function syncMailDnsRecords(idToken: string, orgId: string) {
       actorEmail: email,
       action: 'MAIL_DNS_VERIFIED',
       target: domain,
-      metadata: { verifiedCount, totalCount: verifiedRecords.length },
+      metadata: {
+        verifiedCount: requiredVerifiedCount,
+        totalCount: requiredTotalCount,
+        allVerifiedCount,
+        allTotalCount: verifiedRecords.length,
+        conflictingMx,
+      },
     });
 
     return {
       success: true,
-      data: { addedCount: 0, verifiedCount, totalCount: verifiedRecords.length },
+      data: {
+        addedCount: 0,
+        verifiedCount: requiredVerifiedCount,
+        totalCount: requiredTotalCount,
+        allVerifiedCount,
+        allTotalCount: verifiedRecords.length,
+        conflictingMx,
+        issues,
+        requiredDnsRecords: verifiedRecords,
+        checkedAt: new Date().toISOString(),
+      },
     };
   } catch (error: any) {
     return actionFailure(error, 'Failed to synchronize DNS records.', 'email-service');

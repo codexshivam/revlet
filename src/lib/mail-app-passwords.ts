@@ -87,18 +87,18 @@ async function reconcileMailbox(orgId: string, userId: string, kick: boolean, st
   if (!record.exists) return;
   const principal = record.get('stalwartAccountId');
   if (!principal) throw new Error('Missing provider principal');
-  // Read the provider state before the desired state. A competing provider write
-  // invalidates ifInState, leaving this job queued for a fresh reconciliation.
+  // Read the provider state before the desired state. When the provider returns a
+  // directory state token, pass ifInState so a competing write retries cleanly.
   const result = await callStalwartJmap([['x:Account/get', { accountId: 'b', ids: [principal], properties: ['id','emailAddress'] }, 'directory']]);
   const directory = result.find(r => r[0] === 'x:Account/get' && r[2] === 'directory')?.[1];
   const { snapshot } = await deviceState(orgId, userId, 'snapshot');
-  if (!directory?.state || snapshot.principal !== principal || !directory.list?.some((a: {id:string; emailAddress:string}) =>
+  if (!directory || snapshot.principal !== principal || !directory.list?.some((a: {id:string; emailAddress:string}) =>
     a.id === principal && a.emailAddress?.toLowerCase() === snapshot.email?.toLowerCase())) throw new Error('Provider mailbox mapping could not be verified');
   const { addresses, blockedReason } = snapshot;
   const credentials = strip ? {} : snapshot.credentials;
-  const response = await callStalwartJmap([['x:Account/set', {
-    accountId: 'b', ifInState: directory.state, update: { [principal]: { credentials } },
-  }, 'devices']]);
+  const setArgs: Record<string, unknown> = { accountId: 'b', update: { [principal]: { credentials } } };
+  if (typeof directory.state === 'string' && directory.state) setArgs.ifInState = directory.state;
+  const response = await callStalwartJmap([['x:Account/set', setArgs, 'devices']]);
   const updated = response.find(r => r[0] === 'x:Account/set' && r[2] === 'devices')?.[1]?.updated;
   if (!Object.prototype.hasOwnProperty.call(updated || {}, principal)) throw new Error('Credential sync failed');
   if (process.env.MAIL_EXTERNAL_CLIENTS_READY === 'true' && (blockedReason || kick)) {

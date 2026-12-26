@@ -108,6 +108,47 @@ test('hold suspension and revocation reconcile exact provider credentials', asyn
   await assert.rejects(updateDevices('org','user',create), /Ten devices/);
 });
 
+test('device reconciliation succeeds when Stalwart x:Account/get omits state', async t => {
+  process.env.MAIL_EXTERNAL_CLIENTS_READY = 'true';
+  process.env.STALWART_BASE_URL = 'https://provider.invalid';
+  process.env.STALWART_ADMIN_USER = 'test';
+  process.env.STALWART_ADMIN_TOKEN = 'test';
+  const devices = new Map<string, { hash: string; label: string; prefix?: string; createdAt?: string }>();
+  const prototype = Object.getPrototypeOf(adminDb.doc('organizations/org'));
+  const snap = (data: Record<string, unknown>) => ({ exists: true, get: (k: string) => data[k], data: () => data });
+  t.mock.method(prototype, 'get', async () => snap({ stalwartAccountId: 'ba' }));
+  t.mock.method(prototype, 'delete', async () => undefined);
+  let setPayload: Record<string, unknown> | undefined;
+  t.mock.method(globalThis, 'fetch', async (_url: URL | string, init: RequestInit) => {
+    const call = JSON.parse(String(init.body)).methodCalls[0];
+    if (call[0] === 'x:Account/get') {
+      return Response.json({
+        methodResponses: [[call[0], { accountId: 'b', list: [{ id: 'ba', emailAddress: 'shivam@revlet.me' }], notFound: [] }, call[2]]],
+      });
+    }
+    setPayload = call[1];
+    return Response.json({ methodResponses: [['x:Account/set', { accountId: 'b', updated: { ba: null } }, 'devices']] });
+  });
+  t.mock.method(adminDb, 'runTransaction', async (fn: Function) => fn({
+    get: async (ref: { path?: string }) => {
+      if (ref.path === 'organizations/org') return snap({ mailServiceActive: true });
+      if (ref.path?.endsWith('/user')) return snap({ status: 'active', primaryEmail: 'shivam@revlet.me', aliases: [], stalwartAccountId: 'ba' });
+      if (ref.path?.endsWith('/appPasswords')) return { docs: [...devices].map(([id, entry]) => ({ id, data: () => entry })) };
+      return { docs: [] };
+    },
+    update() {},
+    delete(ref: { id: string }) { devices.delete(ref.id); },
+    create(ref: { path: string; id: string }, data: { hash: string; label: string }) {
+      if (ref.path.includes('/appPasswords/')) devices.set(ref.id, data);
+    },
+  }));
+  const res = await updateDevices('org', 'user', { create: { id: 'dev1', label: 'Macbook', hash: 'phc', prefix: 'rvlt_ap_' } });
+  assert.equal(res.devices.length, 1);
+  assert.equal(res.devices[0].label, 'Macbook');
+  assert.equal('ifInState' in (setPayload || {}), false);
+  assert.deepEqual((setPayload as any)?.update?.ba?.credentials, { '0': { '@type': 'Password', secret: 'phc' } });
+});
+
 test('submission policy binds the authenticated sender, evaluates decoded MIME and counts a queue retry once', async t => {
   process.env.STALWART_MTA_HOOK_SECRET = 'hook-test';
   process.env.REVLET_MAIL_INTERNAL_SECRET = 'quota-test';

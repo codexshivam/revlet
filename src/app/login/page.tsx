@@ -680,6 +680,7 @@ export default function LoginPage() {
     return (
       <AuthFrame>
         <div className="flex items-center justify-center py-12">
+          <h1 className="sr-only">Sign in to Revlet Admin Center</h1>
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
       </AuthFrame>
@@ -691,7 +692,7 @@ export default function LoginPage() {
       <div className="w-full max-w-[520px] bg-card border border-border rounded-xl p-6 sm:p-8 space-y-6 shadow-sm animate-in fade-in duration-300">
         <div className="space-y-1 text-center sm:text-left">
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
-            Sign In to Revlet
+            Sign in to Revlet Admin Center
           </h1>
           <p className="text-xs text-muted-foreground">
             Enter your credentials to access the management console.

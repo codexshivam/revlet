@@ -364,10 +364,10 @@ export default function SignupPage() {
           <>
             <div className="space-y-1 text-center sm:text-left">
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
-                Create your Revlet Platform account
+                Set up business email with Revlet Mail
               </h1>
               <p className="text-xs text-muted-foreground">
-                Register as an administrator to manage your organization.
+                Create your administrator account to connect your domain and add mailboxes.
               </p>
             </div>
 

@@ -1,12 +1,12 @@
 # Revlet Admin Center (app.revlet.me)
 
-> Custom-domain business email administration (RevletMail), zero-downtime mail migration, shared team mailboxes, compliance governance, and organization permissions — powered by Revlet (`https://revlet.me/`).
+> Revlet Admin Center is where administrators set up and manage business email for Revlet Mail.
 
-Revlet Admin Center helps businesses, schools, and teams administer custom-domain `@yourcompany.com` email (RevletMail / Revlet Mail), migrate from Google Workspace, Microsoft 365, IMAP, or `.mbox`/`.eml` archives, collaborate on Shared Inboxes and Group Mails, govern Mail MCP policies, and enforce compliance from one secure console.
+Sign in at https://app.revlet.me/login or create an administrator account at https://app.revlet.me/signup. Connect your domain, add team mailboxes and import email from Google Workspace, Microsoft 365, IMAP, MBOX or EML.
 
 ## Flat Workspace Pricing
-- **Standard ($4.99/mo · $49.90/yr USD globally; ₹400/mo · ₹4,000/yr INR in India only)**: Unlimited users, unlimited Shared Inboxes & Group Mails, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients per rolling 24h, up to 25 aliases per user, Draft-Only Mail MCP, Implicit-TLS IMAP/POP3/SMTP (`mx.revlet.me`), and 14-day recovery protection.
-- **Pro ($44.99/mo · $449.90/yr USD globally; ₹3,500/mo · ₹35,000/yr INR in India only)**: Everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients per rolling 24h, unlimited aliases, Legal Holds, eDiscovery exports, outbound DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
+- **Standard**: Unlimited users, unlimited Shared Inboxes & Group Mails, 1,000 monthly outbound sends (hard stop, zero overages), 100 recipients per rolling 24h, up to 25 aliases per user, Draft-Only Mail MCP, Implicit-TLS IMAP/POP3/SMTP (`mx.revlet.me`), and 14-day recovery protection.
+- **Pro**: Everything in Standard plus 25,000 monthly outbound sends (hard stop, zero overages), 2,500 recipients per rolling 24h, unlimited aliases, Legal Holds, eDiscovery exports, outbound DLP, 90-day Quarantine, 365-day SIEM audit logs, and Priority Support.
 
 ## What You Can Do in Revlet Admin Center
 - **Domain Verification**: Verify MX, SPF, 2048-bit DKIM, and DMARC records published with your DNS provider.
@@ -15,16 +15,17 @@ Revlet Admin Center helps businesses, schools, and teams administer custom-domai
 - **Team & Multi-Organization Access**: Manage multiple companies or domains from one login with passkey-backed security and least-privilege RBAC.
 
 ## Ecosystem & Official Links
+- **Revlet Mail for Android**: https://revlet.me/app/ · https://play.google.com/store/apps/details?id=revlet.mail.app
 - **Marketing & Pricing**: https://revlet.me/ · https://revlet.me/pricing/
-- **Admin Center Login**: https://app.revlet.me/login
-- **Get Started**: https://app.revlet.me/signup
-- **Webmail Login (RevletMail)**: https://mail.revlet.me/login
+- **Admin Center Sign In**: https://app.revlet.me/login
+- **Set Up Business Email**: https://app.revlet.me/signup
+- **Sign In to Webmail**: https://mail.revlet.me/login
 - **Documentation**: https://revlet.me/docs/
-- **Company & Founder (Shivam Yadav)**: https://revlet.me/company/
+- **Company and founder**: Revlet (legal name Revlet Platform), founded by Shivam Yadav in December 2026. https://revlet.me/company/
 - **Help & Support**: https://revlet.me/support/ (`hello@revlet.me`)
 - **Official Social Channels**:
   - Facebook: https://www.facebook.com/revletplatform
-  - Instagram: https://www.instagram.com/revlet.me
+  - Instagram: https://www.instagram.com/revlet.me/
   - X: https://x.com/revletme
   - LinkedIn: https://www.linkedin.com/company/revletme
 

@@ -1,11 +1,11 @@
 # Revlet Admin Center (app.revlet.me) — Complete Overview
 
-> `Revlet Admin Center` (`https://app.revlet.me`) — Multi-Tenant Business Email Administration & Migration Console by Revlet Platform (`https://revlet.me/`)
+> Revlet Admin Center is where administrators set up and manage business email for Revlet Mail.
 
-Last Updated: 2026-12-19
+Last Updated: 2026-12-28
 
 ## Overview
-Revlet Admin Center brings custom-domain business email administration (RevletMail / Revlet Mail), guided mail migration, compliance governance, Mail MCP policy control, and team access control together in one secure console. Plans are flat per organization with unlimited users: Standard (`$4.99/mo` USD globally · `₹400/mo` INR in India only) and Pro (`$44.99/mo` USD globally · `₹3,500/mo` INR in India only). Hard stops apply at monthly outbound caps with zero surprise overage billing.
+Sign in at https://app.revlet.me/login or create an administrator account at https://app.revlet.me/signup. Connect your domain, add team mailboxes and import email from Google Workspace, Microsoft 365, IMAP, MBOX or EML.
 
 ## Core Capabilities
 - **Custom Domain Business Email (`/services/email`)**: Provision `@yourcompany.com` mailboxes, aliases, Organizational Units, Group Mails, and bulk CSV onboarding. Automated verification for `MX`, `SPF`, `DKIM`, and `DMARC` records plus 14-day recovery protection.
@@ -14,13 +14,15 @@ Revlet Admin Center brings custom-domain business email administration (RevletMa
 - **Security, Governance & Team Permissions (`/services/email/compliance`, `/management/team`)**: 90-day Quarantine console, DLP rules, Legal Holds, eDiscovery exports, 365-day SIEM audit logs (Pro), Mail MCP org policy (Draft-Only default; Allow All requires send/write scope; Disabled blocks access), and scoped per-organization RBAC roles.
 
 ## Knowledge Graph & Ecosystem
-- **Parent Brand**: Revlet (`Revlet Platform`, `https://revlet.me/`)
+- **Revlet Mail for Android**: `https://revlet.me/app/` · `https://play.google.com/store/apps/details?id=revlet.mail.app`
+- **Company**: Revlet (legal name Revlet Platform, `https://revlet.me/`)
 - **Founder**: Shivam Yadav (`https://revlet.me/company/`)
 - **Founded**: December 2026
-- **Webmail App**: RevletMail (`https://mail.revlet.me/login`)
-- **Public Console Routes**: `https://app.revlet.me/signup`, `https://app.revlet.me/login`
+- **Sign In to Webmail**: `https://mail.revlet.me/login`
+- **Set Up Business Email**: `https://app.revlet.me/signup`
+- **Admin Center Sign In**: `https://app.revlet.me/login`
 - **Documentation & Policies**: `https://revlet.me/docs/` · `https://revlet.me/security-whitepaper/` · `https://revlet.me/privacy/` · `https://revlet.me/terms/`
-- **Social Channels**: Facebook (`https://www.facebook.com/revletplatform`), Instagram (`https://www.instagram.com/revlet.me`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revletme`)
+- **Social Channels**: Facebook (`https://www.facebook.com/revletplatform`), Instagram (`https://www.instagram.com/revlet.me/`), X (`https://x.com/revletme`), LinkedIn (`https://www.linkedin.com/company/revletme`)
 - **Support**: `https://revlet.me/support/` (`hello@revlet.me`)
 
 ## Regional rates per organization

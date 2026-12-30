@@ -33,7 +33,7 @@ export function renderOgImage({ eyebrow, headline, subline }: OgImageOptions) {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             <span style={{ fontSize: '40px', fontWeight: 800, letterSpacing: '-0.02em' }}>Revlet Admin Center</span>
-            <span style={{ fontSize: '18px', color: '#A1A1AA' }}>Powered by Revlet Platform</span>
+            <span style={{ fontSize: '18px', color: '#A1A1AA' }}>Powered by Revlet</span>
           </div>
           {eyebrow ? (
             <span

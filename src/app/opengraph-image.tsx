@@ -7,7 +7,7 @@ export const contentType = OG_CONTENT_TYPE;
 
 export default function Image() {
   return renderOgImage({
-    headline: 'Business email, migration, and team access — in one place.',
-    subline: 'Custom-domain email (RevletMail), Shared Inboxes, Group Mails, Mail MCP, and compliance for your whole team.',
+    headline: 'Manage business email',
+    subline: 'Connect your domain, set up team mailboxes and bring your existing email to Revlet Mail.',
   });
 }

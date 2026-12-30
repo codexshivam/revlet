@@ -89,7 +89,7 @@ export const metadata: Metadata = {
     title: SITE_TITLE,
     description: SITE_DESCRIPTION,
   },
-  // Private by default: only public pages (login, signup, support) opt in to indexing.
+  // Private by default: only public pages (login, signup) opt in to indexing.
   robots: {
     index: false,
     follow: true,
@@ -109,7 +109,6 @@ const siteSchema = {
       '@id': `${MARKETING_URL}/#organization`,
       name: 'Revlet',
       legalName: 'Revlet Platform',
-      alternateName: ['Revlet Platform', 'RevletMail', 'Revlet Mail', 'Revlet Admin Center'],
       url: `${MARKETING_URL}/`,
       logo: {
         '@type': 'ImageObject',
@@ -123,7 +122,7 @@ const siteSchema = {
       },
       image: { '@id': `${MARKETING_URL}/#logo` },
       description:
-        'Revlet Platform builds flat-rate business email infrastructure powered by Amazon Web Services, including RevletMail (mail.revlet.me), Revlet Admin Center (app.revlet.me), Revlet Migrator, and Draft-Only Mail MCP.',
+        'Revlet provides business email on your own domain. Revlet Mail includes shared inboxes, email migration and tools for managing team access.',
       foundingDate: '2026-12',
       founder: { '@id': `${MARKETING_URL}/company/#shivam-yadav` },
       email: 'hello@revlet.me',
@@ -146,7 +145,7 @@ const siteSchema = {
       ],
       sameAs: [
         'https://www.facebook.com/revletplatform',
-        'https://www.instagram.com/revlet.me',
+        'https://www.instagram.com/revlet.me/',
         'https://x.com/revletme',
         'https://www.linkedin.com/company/revletme',
       ],
@@ -154,14 +153,13 @@ const siteSchema = {
         {
           '@type': 'Brand',
           name: 'Revlet',
-          alternateName: 'Revlet Platform',
           url: `${MARKETING_URL}/`,
           logo: `${MARKETING_URL}/brand/revlet-logo-512.png`,
         },
         {
           '@type': 'Brand',
-          name: 'RevletMail',
-          alternateName: 'Revlet Mail',
+          name: 'Revlet Mail',
+          alternateName: 'RevletMail',
           url: 'https://mail.revlet.me/login',
           logo: `${MARKETING_URL}/brand/revletmail-logo-512.png`,
         },
@@ -199,7 +197,7 @@ const siteSchema = {
       '@type': 'WebSite',
       '@id': `${SITE_URL}/#website`,
       name: SITE_NAME,
-      alternateName: ['Admin Center', 'Revlet Admin Center', 'app.revlet.me'],
+      alternateName: ['Admin Center', 'app.revlet.me'],
       url: `${SITE_URL}/`,
       description: SITE_DESCRIPTION,
       inLanguage: 'en-US',
@@ -208,7 +206,7 @@ const siteSchema = {
     {
       '@type': ['SoftwareApplication', 'WebApplication'],
       '@id': `${SITE_URL}/#application`,
-      name: 'Revlet Admin Center',
+      name: SITE_NAME,
       alternateName: ['Admin Center', 'Revlet Console'],
       url: `${SITE_URL}${PAGE_SEO.login.path}`,
       description: SITE_DESCRIPTION,
@@ -235,7 +233,7 @@ const siteSchema = {
       isPartOf: { '@id': `${MARKETING_URL}/#software` },
       featureList: [
         'Professional business email on your own custom domain',
-        'Unlimited users, aliases, Shared Inboxes, Group Mails, and organizational units',
+        'Unlimited users, shared inboxes and group email addresses',
         'Automated MX, SPF, 2048-bit DKIM, and DMARC domain verification',
         'Zero-downtime migration from Google Workspace, Microsoft 365, IMAP, and MBOX/EML archives',
         '14-day recovery window for deleted email accounts and paused workspaces',
@@ -246,16 +244,16 @@ const siteSchema = {
     {
       '@type': 'SiteNavigationElement',
       '@id': `${SITE_URL}/#nav-signup`,
-      name: 'Get Started',
-      description: 'Create your Revlet Admin Center workspace for custom-domain business email starting at $4.99/mo (₹400/mo in India).',
+      name: PAGE_SEO.signup.label,
+      description: PAGE_SEO.signup.description,
       url: `${SITE_URL}${PAGE_SEO.signup.path}`,
       isPartOf: { '@id': `${SITE_URL}/#website` },
     },
     {
       '@type': 'SiteNavigationElement',
       '@id': `${SITE_URL}/#nav-login`,
-      name: 'Login',
-      description: 'Sign in to Revlet Admin Center to manage business email, migrations, and team access.',
+      name: PAGE_SEO.login.label,
+      description: PAGE_SEO.login.description,
       url: `${SITE_URL}${PAGE_SEO.login.path}`,
       isPartOf: { '@id': `${SITE_URL}/#website` },
     },

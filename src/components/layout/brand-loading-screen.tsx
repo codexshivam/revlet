@@ -12,6 +12,8 @@ export function BrandLoadingScreen() {
         <img
           src="/brand/revlet-mark.svg"
           alt=""
+          width={48}
+          height={48}
           className="h-12 w-12 sm:h-16 sm:w-16 shrink-0 select-none dark:invert"
         />
         <span className="font-headline text-3xl sm:text-5xl font-bold tracking-tight text-foreground">

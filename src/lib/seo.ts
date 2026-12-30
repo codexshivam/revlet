@@ -3,30 +3,26 @@ import type { Metadata } from 'next';
 export const SITE_URL = 'https://app.revlet.me';
 export const MARKETING_URL = 'https://revlet.me';
 export const SITE_NAME = 'Revlet Admin Center';
-export const SITE_TITLE = 'Revlet Admin Center | Revlet Mail Business Email Console';
+export const SITE_TITLE = 'Admin Center | Revlet Mail';
 export const SITE_DESCRIPTION =
-  'Manage Revlet Mail (RevletMail) custom-domain business email, zero-downtime mail migration, Shared Inboxes, and secure team access — powered by Revlet.';
+  'Use the Revlet Admin Center to connect your domain, set up business email, migrate existing mail and manage access for your team.';
 
 export const PAGE_SEO = {
   login: {
     path: '/login',
-    title: 'Sign In — Revlet Admin Center | Revlet Mail Console',
+    title: 'Admin Center Sign In | Revlet Mail',
     description:
-      'Sign in to Revlet Admin Center to manage Revlet Mail (RevletMail) custom-domain mailboxes, Shared Inboxes, migrations, and passkey security controls.',
-    ogTitle: 'Sign in to Revlet Admin Center',
-    ogDescription: 'Your Revlet Mail business email, migrations, and team — managed from one secure console.',
-    ogEyebrow: 'Sign In',
-    ogHeadline: 'Enterprise email administration, calm and unified.',
+      'Sign in to the Revlet Admin Center to manage domains, create mailboxes, control team access and track email migrations.',
+    label: 'Admin Center Sign In',
+    ogHeadline: 'Manage your team’s email',
   },
   signup: {
     path: '/signup',
-    title: 'Get Started — Revlet Mail | Business Email Setup',
+    title: 'Set Up Business Email | Revlet Mail',
     description:
-      'Create your Revlet Admin Center workspace for Revlet Mail (RevletMail) custom-domain business email, unlimited users, and guided migration from $4.99/mo.',
-    ogTitle: 'Get started with Revlet Admin Center',
-    ogDescription: 'Custom-domain mailboxes, guided migration, and team access starting at $4.99/mo.',
-    ogEyebrow: 'Get Started',
-    ogHeadline: 'Business email administration, built for teams.',
+      'Create your Revlet Mail account, connect your domain and add mailboxes for your team. Each plan covers unlimited users in one organization.',
+    label: 'Set Up Business Email',
+    ogHeadline: 'Use your domain for email',
   },
   support: {
     path: '/support',

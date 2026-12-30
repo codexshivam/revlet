@@ -21,7 +21,7 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
           aria-label="Revlet Admin Center"
           className="flex items-center gap-2 hover:opacity-85 transition-opacity"
         >
-          <img src="/brand/revlet-mark.svg" alt="Revlet Admin Center" className="w-6 h-6 shrink-0 dark:invert" />
+          <img src="/brand/revlet-mark.svg" alt="Revlet Admin Center" width={24} height={24} className="w-6 h-6 shrink-0 dark:invert" />
           <span className="font-semibold text-base tracking-tight text-foreground">
             Admin Center
           </span>
@@ -46,7 +46,7 @@ export function AuthFrame({ children, className }: AuthFrameProps) {
           <span aria-hidden="true">|</span>
           <a href="https://revlet.me/terms/" className="hover:text-foreground">Terms of Service</a>
         </nav>
-        <span>Powered by Revlet Platform</span>
+        <span>Powered by Revlet</span>
       </footer>
     </div>
   )

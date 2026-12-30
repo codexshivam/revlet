@@ -21,6 +21,7 @@ import { useState, useEffect, useRef } from "react"
 import { useAuth, useUser } from "@/firebase"
 import { signInWithEmailAndPassword } from "firebase/auth"
 import { AuthFrame } from "@/components/layout/auth-frame"
+import { PAGE_SEO } from "@/lib/seo"
 import { TurnstileWidget } from "@/components/security/turnstile-widget"
 
 function sanitizeMfaError(input: unknown, fallback = "Verification failed. Please try again."): string {
@@ -89,8 +90,8 @@ export default function LoginPage() {
   const [mfaStep, setMfaStep] = useState<"none" | "verify" | "enroll">("none")
 
   useEffect(() => {
-    const title = mfaStep === "enroll" ? "Set Up 2-Step Verification" : mfaStep === "verify" ? "2-Step Verification" : "Sign In"
-    document.title = `${title} | Revlet Admin Center`
+    const title = mfaStep === "enroll" ? "Set Up 2-Step Verification" : "2-Step Verification"
+    document.title = mfaStep === "none" ? PAGE_SEO.login.title : `${title} | Revlet Admin Center`
   }, [mfaStep])
 
   const [mfaMethod, setMfaMethod] = useState<"totp" | "passkey" | "secondary_email">("totp")
@@ -695,7 +696,7 @@ export default function LoginPage() {
             Sign in to Revlet Admin Center
           </h1>
           <p className="text-xs text-muted-foreground">
-            Enter your credentials to access the management console.
+            Manage your domains, mailboxes and team access.
           </p>
         </div>
 

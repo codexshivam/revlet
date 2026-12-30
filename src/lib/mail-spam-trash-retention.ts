@@ -54,7 +54,17 @@ export async function reconcileSpamAndTrashMail() {
       const orgStatus = String(orgData.status || '').toLowerCase();
       if (orgStatus === 'suspended' || orgStatus === 'pending deletion') continue;
       const domain = String(orgData.mailDomain || orgData.domain || '').toLowerCase().trim();
-      const binding = domain ? await adminDb.collection('mailDomainBindings').doc(domain).get() : null;
+      let binding: FirebaseFirestore.DocumentSnapshot | null = domain
+        ? await adminDb.collection('mailDomainBindings').doc(domain).get()
+        : null;
+      if (!binding || binding.data()?.orgId !== org.id) {
+        const fallback = await adminDb
+          .collection('mailDomainBindings')
+          .where('orgId', '==', org.id)
+          .limit(1)
+          .get();
+        binding = fallback.docs[0] ?? null;
+      }
       if (!binding || binding.data()?.orgId !== org.id) continue;
       report.organizations++;
 

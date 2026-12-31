@@ -29,6 +29,7 @@ import {
   setAgentOrgSettings,
   updateAgent,
 } from '@/lib/email/agents';
+import { createAgentPod, deleteAgentPod } from '@/lib/email/agent-pods';
 import {
   agentWebhookEventsSchema,
   createAgentWebhook,
@@ -127,6 +128,7 @@ export async function createAgentAction(
   idToken: string,
   orgId: string,
   input: {
+    podId?: string | null;
     name: string;
     description?: string;
     policy?: AgentPolicy;
@@ -140,6 +142,7 @@ export async function createAgentAction(
   await limitAdmin(actor.uid);
   return createAgent({
     orgId,
+    podId: input.podId,
     name: input.name,
     description: input.description,
     policy: input.policy ? agentPolicySchema.parse(input.policy) : 'draft-only',
@@ -156,6 +159,7 @@ export async function updateAgentAction(
   orgId: string,
   agentId: string,
   input: {
+    podId?: string | null;
     name?: string;
     description?: string;
     status?: AgentStatus;
@@ -180,6 +184,7 @@ export async function updateAgentAction(
   return updateAgent({
     orgId,
     agentId,
+    podId: input.podId,
     name: input.name,
     description: input.description,
     status: input.status ? agentStatusSchema.parse(input.status) : undefined,
@@ -254,11 +259,42 @@ export async function revokeAgentApiKeyAction(
   });
 }
 
+export async function createAgentPodAction(
+  idToken: string,
+  orgId: string,
+  input: { name: string; description?: string; metadata?: Record<string, string> }
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  return createAgentPod({
+    orgId,
+    name: input.name,
+    description: input.description,
+    metadata: input.metadata,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function deleteAgentPodAction(idToken: string, orgId: string, podId: string) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  return deleteAgentPod({
+    orgId,
+    podId,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
 export async function createAgentInboxAction(
   idToken: string,
   orgId: string,
   input: {
     agentId: string;
+    podId?: string | null;
     emailPrefix: string;
     displayName?: string;
     ttlDays?: number | null;
@@ -272,6 +308,7 @@ export async function createAgentInboxAction(
     orgId,
     orgData: actor.orgData,
     agentId: input.agentId,
+    podId: input.podId,
     emailPrefix: input.emailPrefix,
     displayName: input.displayName,
     ttlDays: input.ttlDays,

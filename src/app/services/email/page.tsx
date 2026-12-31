@@ -187,7 +187,7 @@ export default function EmailServiceAdminPage() {
     releases: { at: number; count: number }[]
     usageMonth: string
     planExpiry: string | null
-    assignedTier: "standard" | "pro" | null
+    assignedTier: "free" | "standard" | "pro" | null
     canDeactivate: boolean
     isTrial?: boolean
   } | null>(null)

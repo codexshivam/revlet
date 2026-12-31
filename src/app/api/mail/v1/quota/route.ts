@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
     const ownerEmail = typeof body.ownerEmail === 'string' ? body.ownerEmail.toLowerCase().trim() : '';
     const rawId = typeof body.messageId === 'string' ? body.messageId.trim().replace(/^<|>$/g, '') : '';
     const identifier = /^[A-Za-z0-9_.@+:-]{1,254}$/.test(rawId) ? { messageId: rawId } : {};
-    const channel = body.smtpQueueId ? 'SMTP' : ['Webmail','Mobile','MCP','Scheduled'].includes(body.channel) ? body.channel : 'Mail API';
+    const channel = body.smtpQueueId ? 'SMTP' : ['Webmail','Mobile','MCP','Agent','Scheduled'].includes(body.channel) ? body.channel : 'Mail API';
     const recipients = Array.isArray(body.recipients)
       ? Array.from(new Set<string>(body.recipients
           .filter((value: unknown) => typeof value === 'string' && value.length <= 320)

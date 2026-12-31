@@ -56,6 +56,7 @@ export async function reconcileBilling(orgId: string, action: BillingAction) {
       if (revision !== (before.get('mailBillingRevision') ?? 0)) return null;
       const state = subscriptionState(payload, sandbox);
       const isTrial = latest?.mailBillingProvider === 'trial' && hasMailAccess(latest);
+      const isFree = (latest?.mailBillingProvider === 'free' || latest?.mailBillingProvider === 'try_agents') && hasMailAccess(latest);
       // A purchase event can arrive before the subscriber API reflects the grant.
       // Let the provider retry instead of acknowledging and persisting a false downgrade.
       if (
@@ -93,8 +94,8 @@ export async function reconcileBilling(orgId: string, action: BillingAction) {
         tx.create(lock, pending);
       }
 
-      // Preserve active trial until the organization completes its first paid subscription.
-      if (!state.tier && isTrial) {
+      // Preserve active trial or Free plan until the organization completes its first paid subscription.
+      if (!state.tier && (isTrial || isFree)) {
         if (action.type === 'begin' || action.type === 'cancel') {
           tx.update(org, {
             mailBillingRevision: revision + 1,
@@ -104,7 +105,7 @@ export async function reconcileBilling(orgId: string, action: BillingAction) {
         return {
           ...sendingLimits(latest),
           tier: resolveOrgPlanTier(latest),
-          status: 'trial',
+          status: isFree ? 'free' : 'trial',
           expires: latest.mailBillingExpiresAt ?? null,
           packageId: null,
           product: null,

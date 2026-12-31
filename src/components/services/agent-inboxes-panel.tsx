@@ -72,14 +72,19 @@ import {
   type AgentScope,
 } from "@/lib/agent-inboxes-policy"
 import {
+  approveAgentDraftAction,
   createAgentAction,
   createAgentApiKeyAction,
   createAgentInboxAction,
   createAgentWebhookAction,
   deleteAgentAction,
   deleteAgentWebhookAction,
+  discardAgentDraftAction,
   getAgentInboxesOverviewAction,
   listAgentActivityAction,
+  listAgentInboxMessagesAction,
+  listAgentWebhookDeliveriesAction,
+  replayAgentWebhookDeliveryAction,
   retireAgentInboxAction,
   revokeAgentApiKeyAction,
   testAgentWebhookAction,
@@ -87,10 +92,15 @@ import {
   updateAgentAction,
   updateAgentOrgSettingsAction,
 } from "@/app/actions/agent-inboxes"
-import type { AgentWebhookEvent, AgentWebhookRecord } from "@/lib/agent-webhooks"
+import type {
+  AgentWebhookDeliveryRecord,
+  AgentWebhookEvent,
+  AgentWebhookRecord,
+} from "@/lib/agent-webhooks"
 import type {
   AgentActivityRecord,
   AgentApiKeyRecord,
+  AgentFolderMessageSummary,
   AgentInboxRecord,
   AgentOrgSettings,
   AgentRecord,
@@ -142,6 +152,7 @@ const ACTION_OPTIONS: { value: AgentActivityAction; label: string }[] = [
   { value: "email.drafted", label: "Draft saved" },
   { value: "email.received", label: "Email received" },
   { value: "email.read", label: "Email opened" },
+  { value: "email.updated", label: "Email updated" },
   { value: "key.created", label: "Access key created" },
   { value: "key.revoked", label: "Access key revoked" },
   { value: "policy.blocked", label: "Action blocked" },
@@ -220,6 +231,7 @@ type PendingStepUp =
   | { type: "revoke_key"; keyId: string }
   | { type: "create_webhook"; agentId: string; url: string; events: AgentWebhookEvent[] }
   | { type: "delete_webhook"; webhookId: string }
+  | { type: "approve_draft"; agentId: string; inboxId: string; draftId: string }
   | { type: "update_policy"; agentId: string; policy: AgentPolicy; allowedRecipientDomains: string[]; maxInboxes: number; dailySendLimit: number }
   | { type: "delete_agent"; agentId: string }
 
@@ -290,6 +302,17 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
   const [webhookEvents, setWebhookEvents] = useState<AgentWebhookEvent[]>(["email.received", "policy.blocked"])
   const [revealedWebhookSecret, setRevealedWebhookSecret] = useState<string | null>(null)
   const [copiedSecret, setCopiedSecret] = useState(false)
+
+  // Inbox & Draft Approval Viewer state
+  const [viewingInbox, setViewingInbox] = useState<AgentInboxRecord | null>(null)
+  const [viewerFolder, setViewerFolder] = useState<"drafts" | "inbox" | "sent">("drafts")
+  const [viewerMessages, setViewerMessages] = useState<AgentFolderMessageSummary[]>([])
+  const [viewerLoading, setViewerLoading] = useState(false)
+
+  // Webhook Delivery Logs state
+  const [deliveriesWebhook, setDeliveriesWebhook] = useState<AgentWebhookRecord | null>(null)
+  const [deliveries, setDeliveries] = useState<AgentWebhookDeliveryRecord[]>([])
+  const [deliveriesLoading, setDeliveriesLoading] = useState(false)
 
   // Policy edit state
   const [editPolicy, setEditPolicy] = useState<AgentPolicy>("draft-only")
@@ -539,6 +562,10 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
       } else if (task.type === "delete_webhook") {
         await deleteAgentWebhookAction(idToken, orgId, task.webhookId, stepUpToken)
         toast({ title: "Webhook removed" })
+      } else if (task.type === "approve_draft") {
+        await approveAgentDraftAction(idToken, orgId, task.agentId, task.inboxId, task.draftId, stepUpToken)
+        toast({ title: "Draft approved & sent" })
+        if (viewingInbox) void openInboxViewer(viewingInbox, viewerFolder)
       } else if (task.type === "update_policy") {
         await updateAgentAction(
           idToken,
@@ -598,6 +625,45 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
     }
     return groups
   }, [events])
+
+  const openInboxViewer = async (inbox: AgentInboxRecord, folder: "drafts" | "inbox" | "sent" = "drafts") => {
+    if (!user) return
+    setViewingInbox(inbox)
+    setViewerFolder(folder)
+    setViewerLoading(true)
+    try {
+      const res = await listAgentInboxMessagesAction(await user.getIdToken(), orgId, inbox.agentId, inbox.id, folder)
+      setViewerMessages(res.messages)
+    } catch (err) {
+      setViewerMessages([])
+      toast({
+        title: "Could not load mailbox",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setViewerLoading(false)
+    }
+  }
+
+  const openDeliveries = async (wh: AgentWebhookRecord) => {
+    if (!user) return
+    setDeliveriesWebhook(wh)
+    setDeliveriesLoading(true)
+    try {
+      const rows = await listAgentWebhookDeliveriesAction(await user.getIdToken(), orgId, wh.id)
+      setDeliveries(rows)
+    } catch (err) {
+      setDeliveries([])
+      toast({
+        title: "Could not load delivery logs",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setDeliveriesLoading(false)
+    }
+  }
 
   const apiEndpoint = "https://mail.revlet.me/api/agent/v1"
 
@@ -1027,6 +1093,12 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
                         <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-foreground">
                           {inbox.status === "active" ? "Active" : "Retired"}
                         </span>
+                        {inbox.status === "active" && (
+                          <Button size="sm" variant="outline" disabled={busy} onClick={() => void openInboxViewer(inbox, "drafts")}>
+                            <Eye className="h-3.5 w-3.5 mr-1.5" />
+                            Open inbox &amp; drafts
+                          </Button>
+                        )}
                         {canManage && inbox.status === "active" && (
                           <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRetiringInbox(inbox)}>
                             <Trash2 className="h-3.5 w-3.5 mr-1.5" />
@@ -1139,6 +1211,9 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
                         <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-foreground">
                           {wh.enabled ? "Active" : "Paused"}
                         </span>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void openDeliveries(wh)}>
+                          Deliveries
+                        </Button>
                         {canManage && (
                           <>
                             <Button
@@ -1335,7 +1410,10 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
               </pre>
             </div>
             <p className="text-muted-foreground">
-              Available endpoints: <code className="font-mono">/inboxes</code>, <code className="font-mono">/inboxes/:id/messages?extract=codes</code>, <code className="font-mono">/inboxes/:id/threads/:threadId</code>, <code className="font-mono">/inboxes/:id/drafts</code>, and <code className="font-mono">/inboxes/:id/send</code>.
+              Available endpoints: <code className="font-mono">/inboxes</code>, <code className="font-mono">/inboxes/:id/messages?extract=codes</code>, <code className="font-mono">/inboxes/:id/messages/:msgId</code>, <code className="font-mono">/inboxes/:id/threads/:threadId</code>, <code className="font-mono">/inboxes/:id/drafts</code>, <code className="font-mono">/inboxes/:id/send</code>, and <code className="font-mono">/inboxes/:id/events</code>.
+            </p>
+            <p className="text-muted-foreground">
+              OpenAPI 3.1 spec: <a href={`${apiEndpoint}/openapi.json`} target="_blank" rel="noopener noreferrer" className="underline text-foreground font-mono">{apiEndpoint}/openapi.json</a>
             </p>
           </div>
           <DialogFooter>
@@ -1666,6 +1744,170 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
         </DialogContent>
       </Dialog>
 
+      {/* Inbox & Draft Approval Viewer Dialog */}
+      <Dialog open={Boolean(viewingInbox)} onOpenChange={(o) => { if (!o) setViewingInbox(null) }}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{viewingInbox?.primaryEmail}</DialogTitle>
+            <DialogDescription>
+              Review pending drafts waiting for approval or browse recent messages for this assistant address.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 border-b border-border/80 pb-2">
+              {([["drafts", "Pending drafts"], ["inbox", "Inbox"], ["sent", "Sent"]] as const).map(([key, label]) => (
+                <Button
+                  key={key}
+                  size="sm"
+                  variant={viewerFolder === key ? "default" : "ghost"}
+                  onClick={() => viewingInbox && void openInboxViewer(viewingInbox, key)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            {viewerLoading ? (
+              <div className="space-y-2">
+                <Skeleton className="h-16 rounded-lg" />
+                <Skeleton className="h-16 rounded-lg" />
+              </div>
+            ) : viewerMessages.length === 0 ? (
+              <div className="rounded-lg border border-dashed py-10 text-center text-xs text-muted-foreground">
+                {viewerFolder === "drafts" ? "No drafts waiting for approval." : `No messages in ${viewerFolder}.`}
+              </div>
+            ) : (
+              <div className="divide-y divide-border/70 rounded-lg border border-border/80">
+                {viewerMessages.map((msg) => (
+                  <div key={msg.id} className="p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">{msg.subject || "(No subject)"}</p>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {viewerFolder === "inbox" ? `From: ${msg.from}` : `To: ${msg.to.join(", ") || "—"}`} · {msg.date ? new Date(msg.date).toLocaleString() : ""}
+                        </p>
+                      </div>
+                      {viewerFolder === "drafts" && canManage && viewingInbox && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              setPendingStepUp({
+                                type: "approve_draft",
+                                agentId: viewingInbox.agentId,
+                                inboxId: viewingInbox.id,
+                                draftId: msg.id,
+                              })
+                            }
+                          >
+                            Approve &amp; send
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={async () => {
+                              if (!user) return
+                              setBusy(true)
+                              try {
+                                await discardAgentDraftAction(await user.getIdToken(), orgId, viewingInbox.agentId, viewingInbox.id, msg.id)
+                                toast({ title: "Draft discarded" })
+                                void openInboxViewer(viewingInbox, "drafts")
+                              } finally {
+                                setBusy(false)
+                              }
+                            }}
+                          >
+                            Discard
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words">
+                      {msg.bodyText || msg.snippet || ""}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setViewingInbox(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Webhook Delivery Logs Dialog */}
+      <Dialog open={Boolean(deliveriesWebhook)} onOpenChange={(o) => { if (!o) setDeliveriesWebhook(null) }}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Webhook deliveries</DialogTitle>
+            <DialogDescription className="break-all">
+              Recent delivery attempts for {deliveriesWebhook?.url}
+            </DialogDescription>
+          </DialogHeader>
+          {deliveriesLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-14 rounded-lg" />
+              <Skeleton className="h-14 rounded-lg" />
+            </div>
+          ) : deliveries.length === 0 ? (
+            <div className="rounded-lg border border-dashed py-10 text-center text-xs text-muted-foreground">
+              No deliveries recorded yet. Send a test event to verify your endpoint.
+            </div>
+          ) : (
+            <div className="divide-y divide-border/70 rounded-lg border border-border/80">
+              {deliveries.map((del) => (
+                <div key={del.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-medium text-foreground">{del.event}</span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono">
+                        {del.statusCode ?? "ERR"}
+                      </span>
+                      <span className="text-muted-foreground">{new Date(del.createdAt).toLocaleString()}</span>
+                    </div>
+                    {del.error && <p className="text-xs text-rose-600 dark:text-rose-400">{del.error}</p>}
+                  </div>
+                  {canManage && deliveriesWebhook && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={async () => {
+                        if (!user) return
+                        setBusy(true)
+                        try {
+                          const res = await replayAgentWebhookDeliveryAction(
+                            await user.getIdToken(),
+                            orgId,
+                            deliveriesWebhook.id,
+                            del.id
+                          )
+                          toast({
+                            title: res.ok ? "Replayed successfully" : "Replay failed",
+                            description: res.ok ? `HTTP ${res.statusCode}` : (res.error || `HTTP ${res.statusCode ?? "ERR"}`),
+                            variant: res.ok ? "default" : "destructive",
+                          })
+                          await openDeliveries(deliveriesWebhook)
+                        } finally {
+                          setBusy(false)
+                        }
+                      }}
+                    >
+                      Retry
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeliveriesWebhook(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Confirm Retire Inbox */}
       <AlertDialog open={Boolean(retiringInbox)} onOpenChange={(o) => { if (!o) setRetiringInbox(null) }}>
         <AlertDialogContent>
@@ -1698,9 +1940,11 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
                   ? "Add webhook"
                   : pendingStepUp?.type === "delete_webhook"
                     ? "Remove webhook"
-                    : pendingStepUp?.type === "delete_agent"
-                      ? "Remove assistant"
-                      : "Save assistant permissions"
+                    : pendingStepUp?.type === "approve_draft"
+                      ? "Approve and send draft"
+                      : pendingStepUp?.type === "delete_agent"
+                        ? "Remove assistant"
+                        : "Save assistant permissions"
         }
         onVerified={(token) => void executeStepUp(token)}
       />

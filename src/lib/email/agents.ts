@@ -19,6 +19,8 @@ import {
 } from '@/lib/agent-inboxes-policy';
 import {
   assertActiveMailDomainBinding,
+  callStalwartJmap,
+  findStalwartAccountByEmail,
   isEmailAddressTakenInOrg,
   logMailAuditEvent,
   reserveMailRoutingChange,
@@ -26,6 +28,7 @@ import {
 } from '@/lib/mail-internal';
 import { hashMailPasswordAsync } from '@/lib/security/mail-crypto';
 import { validateEmailLocalPart } from '@/lib/email/shared';
+import { REVLET_MAIL_PLANS, resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 import {
   AGENT_WEBHOOK_EVENTS,
   dispatchAgentWebhooks,
@@ -726,8 +729,34 @@ export async function createAgentInbox(params: {
 
   const releaseRouting = await reserveMailRoutingChange(params.orgId, [primaryEmail]);
   try {
-    // Re-check inbox limit inside the routing lock to prevent concurrent limit bypass.
-    const existingInboxes = await listAgentInboxes(params.orgId, params.agentId);
+    // Enforce combined org inbox limit (human + agent) on Free plan, and per-agent limit on all plans.
+    const [existingInboxes, allActiveMailUsersSnap] = await Promise.all([
+      listAgentInboxes(params.orgId, params.agentId),
+      orgRef(params.orgId).collection('mailUsers').where('status', '==', 'active').get(),
+    ]);
+    const planSpec = REVLET_MAIL_PLANS[resolveOrgPlanTier(params.orgData)];
+    if (
+      planSpec.combinedInboxLimit !== null &&
+      allActiveMailUsersSnap.size >= planSpec.combinedInboxLimit
+    ) {
+      throw new AgentError(
+        409,
+        'PLAN_INBOX_LIMIT_REACHED',
+        `Your ${planSpec.name} plan includes up to ${planSpec.combinedInboxLimit} combined inboxes (human + agent). Upgrade to Standard (25) or Pro (200) for more Agent Inboxes.`
+      );
+    }
+    if (planSpec.combinedInboxLimit === null && planSpec.agentInboxLimit !== null) {
+      const orgActiveAgents = allActiveMailUsersSnap.docs.filter(
+        (d) => d.data()?.accountType === 'agent'
+      ).length;
+      if (orgActiveAgents >= planSpec.agentInboxLimit) {
+        throw new AgentError(
+          409,
+          'PLAN_INBOX_LIMIT_REACHED',
+          `Your ${planSpec.name} plan includes up to ${planSpec.agentInboxLimit} Agent Inboxes. Upgrade your plan for more capacity.`
+        );
+      }
+    }
     const activeCount = existingInboxes.filter((i) => i.status === 'active').length;
     const maxInboxes = Number(agentData.maxInboxes ?? 10);
     if (activeCount >= maxInboxes) {
@@ -901,6 +930,257 @@ export async function resolveOwnedAgentInbox(orgId: string, agentId: string, inb
     displayName: String(d.displayName || ''),
     stalwartAccountId: d.stalwartAccountId ? String(d.stalwartAccountId) : null,
   };
+}
+
+export async function refundAgentDailySend(params: {
+  orgId: string;
+  agentId: string;
+  recipientCount: number;
+}): Promise<{ remaining: number; used: number }> {
+  const count = Math.max(1, Math.floor(params.recipientCount));
+  const dayKey = todayUtcKey();
+  const usageRef = agentsCol(params.orgId).doc(params.agentId).collection('dailyUsage').doc(dayKey);
+  return adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(usageRef);
+    const current = Number(snap.get('count') || 0);
+    const next = Math.max(0, current - count);
+    tx.set(usageRef, { dayKey, count: next, updatedAt: Date.now() }, { merge: true });
+    return { remaining: next, used: next };
+  });
+}
+
+export interface AgentFolderMessageSummary {
+  id: string;
+  threadId: string;
+  from: string;
+  to: string[];
+  subject: string;
+  date: string;
+  snippet: string;
+  bodyText?: string;
+  unread: boolean;
+}
+
+async function resolveStalwartIdForAgentInbox(inbox: {
+  primaryEmail: string;
+  stalwartAccountId: string | null;
+}): Promise<string> {
+  if (inbox.stalwartAccountId) return inbox.stalwartAccountId;
+  const found = await findStalwartAccountByEmail(inbox.primaryEmail);
+  const id = found?.id ? String(found.id) : '';
+  if (!id) throw new AgentError(503, 'MAILBOX_UNAVAILABLE', 'Mailbox is temporarily unavailable.');
+  return id;
+}
+
+export async function listAgentInboxFolderMessages(params: {
+  orgId: string;
+  agentId: string;
+  inboxId: string;
+  folder: 'inbox' | 'drafts' | 'sent';
+  limit?: number;
+}): Promise<{ inboxEmail: string; folder: string; messages: AgentFolderMessageSummary[] }> {
+  const inbox = await resolveOwnedAgentInbox(params.orgId, params.agentId, params.inboxId);
+  const accountId = await resolveStalwartIdForAgentInbox(inbox);
+  const safeLimit = Math.max(1, Math.min(50, Math.floor(params.limit ?? 25)));
+
+  const mbRes = await callStalwartJmap([
+    ['Mailbox/get', { accountId, ids: null, properties: ['id', 'role', 'name'] }, 'mb'],
+  ]);
+  const folders: Array<any> = mbRes?.[0]?.[1]?.list || [];
+  const target = folders.find(
+    (f) =>
+      String(f.role || '').toLowerCase() === params.folder ||
+      String(f.name || '').toLowerCase() === params.folder
+  );
+  if (!target?.id) return { inboxEmail: inbox.primaryEmail, folder: params.folder, messages: [] };
+
+  const queryRes = await callStalwartJmap([
+    [
+      'Email/query',
+      {
+        accountId,
+        filter: { inMailbox: target.id },
+        limit: safeLimit,
+        sort: [{ property: 'receivedAt', isAscending: false }],
+      },
+      'q',
+    ],
+  ]);
+  const ids: string[] = queryRes?.[0]?.[1]?.ids || [];
+  if (!ids.length) return { inboxEmail: inbox.primaryEmail, folder: params.folder, messages: [] };
+
+  const isDrafts = params.folder === 'drafts';
+  const getRes = await callStalwartJmap([
+    [
+      'Email/get',
+      {
+        accountId,
+        ids,
+        properties: [
+          'id',
+          'threadId',
+          'from',
+          'to',
+          'subject',
+          'receivedAt',
+          'preview',
+          'keywords',
+          ...(isDrafts ? ['textBody', 'bodyValues'] : []),
+        ],
+        ...(isDrafts ? { fetchTextBodyValues: true, maxBodyValueBytes: 16384 } : {}),
+      },
+      'g',
+    ],
+  ]);
+  const list: Array<any> = getRes?.[0]?.[1]?.list || [];
+  const messages: AgentFolderMessageSummary[] = list.map((m) => {
+    const bodyText = isDrafts
+      ? (m.textBody || [])
+          .map((p: { partId: string }) => m.bodyValues?.[p.partId]?.value || '')
+          .join('\n')
+          .slice(0, 8000)
+      : undefined;
+    return {
+      id: String(m.id || ''),
+      threadId: String(m.threadId || ''),
+      from: String(m.from?.[0]?.email || ''),
+      to: Array.isArray(m.to) ? m.to.map((a: { email: string }) => String(a.email || '')).filter(Boolean) : [],
+      subject: String(m.subject || ''),
+      date: String(m.receivedAt || ''),
+      snippet: String(m.preview || ''),
+      ...(bodyText !== undefined ? { bodyText } : {}),
+      unread: !m.keywords?.$seen,
+    };
+  });
+  return { inboxEmail: inbox.primaryEmail, folder: params.folder, messages };
+}
+
+export async function discardAgentDraft(params: {
+  orgId: string;
+  agentId: string;
+  inboxId: string;
+  draftId: string;
+  actorUid: string;
+  actorEmail: string;
+}): Promise<{ ok: true }> {
+  const inbox = await resolveOwnedAgentInbox(params.orgId, params.agentId, params.inboxId);
+  const accountId = await resolveStalwartIdForAgentInbox(inbox);
+  const res = await callStalwartJmap([
+    ['Email/set', { accountId, destroy: [params.draftId] }, 'd'],
+  ]);
+  const destroyed: string[] = res?.[0]?.[1]?.destroyed || [];
+  if (!destroyed.includes(params.draftId)) {
+    throw new AgentError(404, 'DRAFT_NOT_FOUND', 'Draft could not be found or already removed.');
+  }
+  await logMailAuditEvent({
+    orgId: params.orgId,
+    actorUid: params.actorUid,
+    actorEmail: params.actorEmail,
+    action: 'AGENT_DRAFT_DISCARDED',
+    target: inbox.primaryEmail,
+    metadata: { agentId: params.agentId, inboxId: params.inboxId, draftId: params.draftId },
+  });
+  return { ok: true };
+}
+
+export async function approveAndSendAgentDraft(params: {
+  orgId: string;
+  agentId: string;
+  inboxId: string;
+  draftId: string;
+  actorUid: string;
+  actorEmail: string;
+}) {
+  const [inbox, agentSnap] = await Promise.all([
+    resolveOwnedAgentInbox(params.orgId, params.agentId, params.inboxId),
+    agentsCol(params.orgId).doc(params.agentId).get(),
+  ]);
+  const agentData = agentSnap.data() || {};
+  const accountId = await resolveStalwartIdForAgentInbox(inbox);
+  const secret = process.env.REVLET_MAIL_INTERNAL_SECRET?.trim();
+  if (!secret) throw new AgentError(503, 'MAIL_BRIDGE_UNAVAILABLE', 'Mail sending bridge is not configured.');
+
+  const dailySendLimit = Number(agentData.dailySendLimit ?? 100);
+  const allowedDomains = Array.isArray(agentData.allowedRecipientDomains)
+    ? (agentData.allowedRecipientDomains as string[])
+    : [];
+
+  const quota = await consumeAgentDailySend({
+    orgId: params.orgId,
+    agentId: params.agentId,
+    dailySendLimit,
+    recipientCount: 1,
+  });
+  if (!quota.allowed) {
+    throw new AgentError(429, 'DAILY_LIMIT_REACHED', `Daily send limit reached (${quota.limit}).`);
+  }
+
+  const baseUrl = (process.env.REVLET_MAIL_URL || 'https://mail.revlet.me').replace(/\/+$/, '');
+  const res = await fetch(`${baseUrl}/api/agent/v1/internal/approve-draft`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      'Content-Type': 'application/json',
+    },
+    signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({
+      orgId: params.orgId,
+      agentId: params.agentId,
+      inboxId: inbox.inboxId,
+      inboxEmail: inbox.primaryEmail,
+      displayName: inbox.displayName,
+      accountId,
+      draftId: params.draftId,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    await refundAgentDailySend({
+      orgId: params.orgId,
+      agentId: params.agentId,
+      recipientCount: 1,
+    }).catch(() => {});
+    throw new AgentError(res.status, 'APPROVE_SEND_FAILED', data?.error || 'Could not send approved draft.');
+  }
+
+  const recipients: string[] = Array.isArray(data.to) ? data.to : [];
+  const allowedDomainOverride = recipients.some((r) => !isRecipientAllowed(r, allowedDomains));
+
+  await Promise.allSettled([
+    recordAgentActivity({
+      orgId: params.orgId,
+      agentId: params.agentId,
+      inboxId: inbox.inboxId,
+      inboxEmail: inbox.primaryEmail,
+      action: 'email.sent',
+      status: 'ok',
+      summary: `Approved & sent draft from ${inbox.primaryEmail}${allowedDomainOverride ? ' (admin domain override)' : ''}`,
+      metadata: {
+        draftId: params.draftId,
+        emailId: data.emailId,
+        to: recipients,
+        subject: data.subject || '',
+        approvedBy: params.actorEmail,
+        ...(allowedDomainOverride ? { allowedDomainOverride: true } : {}),
+      },
+      actorUid: params.actorUid,
+      actorEmail: params.actorEmail,
+    }),
+    logMailAuditEvent({
+      orgId: params.orgId,
+      actorUid: params.actorUid,
+      actorEmail: params.actorEmail,
+      action: 'AGENT_DRAFT_APPROVED',
+      target: inbox.primaryEmail,
+      metadata: {
+        agentId: params.agentId,
+        draftId: params.draftId,
+        emailId: data.emailId,
+        ...(allowedDomainOverride ? { allowedDomainOverride: true } : {}),
+      },
+    }),
+  ]);
+  return { ok: true, emailId: data.emailId, deliveryState: data.deliveryState, allowedDomainOverride };
 }
 
 export async function consumeAgentDailySend(params: {

@@ -1,6 +1,6 @@
 import { dnsAlert } from '@/lib/mail-incidents';
 import { quotaReleases } from '@/lib/mail-usage';
-import { hasMailAccess, resolveOrgPlanTier, sendingLimits } from '@/lib/revenuecat-plans';
+import { REVLET_MAIL_PLANS, hasMailAccess, resolveOrgPlanTier, sendingLimits } from '@/lib/revenuecat-plans';
 import { log } from '@/lib/observability/logger';
 import { actionFailure } from '@/lib/security/api-error';
 import { enqueueDeviceSync, processDeviceSync } from '@/lib/mail-app-passwords';
@@ -632,54 +632,32 @@ export async function getMailServiceState(
     const domain = (orgData.domain || '').toLowerCase().trim();
     const canManageMailService = hasOrgPermission(permissions, "Email: Admin");
 
-    // Auto-grant 14-day Standard trial if org has domain registered, has no billing provider, and owner hasn't claimed a trial yet
+    // Auto-allocate Free plan if org has no billing provider yet
     if (
-      domain &&
       !orgData.mailBillingProvider &&
-      orgData.mailBillingStatus === 'inactive' &&
-      orgData.ownerId
+      orgData.mailBillingStatus === 'inactive'
     ) {
-      const ownerSnap = await adminDb.collection('users').doc(orgData.ownerId).get();
-      const ownerData = ownerSnap.data() || {};
-      if (!ownerData.trialClaimed && !ownerData.trialOrgId) {
-        const existingTrialOrgs = await adminDb
-          .collection('organizations')
-          .where('ownerId', '==', orgData.ownerId)
-          .where('mailBillingProvider', '==', 'trial')
-          .limit(1)
-          .get();
-        if (existingTrialOrgs.empty) {
-          const trialExpiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
-          const trialBatch = adminDb.batch();
-          trialBatch.update(adminDb.collection('organizations').doc(orgId), {
-            mailPlanTier: 'standard',
-            mailBillingStatus: 'active',
-            mailBillingProvider: 'trial',
-            mailBillingExpiresAt: trialExpiresAt,
-            mailMonthlyLimit: 1000,
-            mailDailyLimit: 100,
-            mailTrialStartedAt: FieldValue.serverTimestamp(),
-            updatedAt: new Date().toISOString(),
-          });
-          trialBatch.set(
-            adminDb.collection('users').doc(orgData.ownerId),
-            {
-              trialClaimed: true,
-              trialOrgId: orgId,
-              trialClaimedAt: FieldValue.serverTimestamp(),
-            },
-            { merge: true }
-          );
-          await trialBatch.commit();
-          await invalidateOrgCache(orgId);
-          orgData.mailPlanTier = 'standard';
-          orgData.mailBillingStatus = 'active';
-          orgData.mailBillingProvider = 'trial';
-          orgData.mailBillingExpiresAt = trialExpiresAt;
-          orgData.mailMonthlyLimit = 1000;
-          orgData.mailDailyLimit = 100;
-        }
-      }
+      await adminDb.collection('organizations').doc(orgId).update({
+        mailPlanTier: 'free',
+        mailBillingStatus: 'active',
+        mailBillingProvider: 'free',
+        mailBillingExpiresAt: null,
+        mailMonthlyLimit: 500,
+        mailDailyLimit: 100,
+        mailStorageGb: 5,
+        mailCombinedInboxLimit: 5,
+        mailOveragesEnabled: false,
+        updatedAt: new Date().toISOString(),
+      });
+      await invalidateOrgCache(orgId);
+      orgData.mailPlanTier = 'free';
+      orgData.mailBillingStatus = 'active';
+      orgData.mailBillingProvider = 'free';
+      orgData.mailBillingExpiresAt = null;
+      orgData.mailMonthlyLimit = 500;
+      orgData.mailDailyLimit = 100;
+      orgData.mailStorageGb = 5;
+      orgData.mailCombinedInboxLimit = 5;
     }
 
     let dkimConfig = readOrgDkimConfig(orgData);
@@ -715,9 +693,15 @@ export async function getMailServiceState(
         releases: quotaReleases(rolling.cleanedHourly),
         usageMonth: new Date().toISOString().slice(0, 7),
         planExpiry: typeof orgData.mailBillingExpiresAt === 'string' ? orgData.mailBillingExpiresAt : null,
+        planTier: resolveOrgPlanTier(orgData),
+        storageLimitGb: REVLET_MAIL_PLANS[resolveOrgPlanTier(orgData)].storageGb,
+        agentInboxLimit: REVLET_MAIL_PLANS[resolveOrgPlanTier(orgData)].agentInboxLimit,
         isTrial: orgData.mailBillingProvider === 'trial' && hasMailAccess(orgData),
         assignedTier: orgData.mailBillingProvider === 'admin_override' && hasMailAccess(orgData)
-          ? resolveOrgPlanTier(orgData) : null,
+          ? resolveOrgPlanTier(orgData)
+          : (orgData.mailBillingProvider === 'free' || orgData.mailBillingProvider === 'try_agents') && hasMailAccess(orgData)
+            ? 'free'
+            : null,
         monthlyOutboundLimit: sendingLimits(orgData).monthlyLimit,
         dailyOutboundLimit: sendingLimits(orgData).dailyLimit,
         monthlySentCount: rolling.monthlySentCount,

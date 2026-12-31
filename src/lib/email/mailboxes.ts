@@ -7,6 +7,7 @@ import { invalidateOrgCache } from '@/lib/cache/upstash';
 import { validateAndSanitizeInput, stripScripts } from '@/lib/security/sanitize';
 import { hashMailPasswordAsync } from '@/lib/security/mail-crypto';
 import { assertActiveMailDomainBinding, isEmailAddressTakenInOrg, reserveMailRoutingChange, logMailAuditEvent, syncStalwartUserPrincipal } from '@/lib/mail-internal';
+import { REVLET_MAIL_PLANS, resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 import { type MailUserRecord } from './types';
 import { FOURTEEN_DAYS_MS, toIsoSafe, validateEmailLocalPart, validateMailPassword } from './shared';
 
@@ -106,6 +107,16 @@ export async function createMailUser(
 
     const primaryEmail = `${prefixCheck.prefix}@${domain}`;
     releaseRouting = await reserveMailRoutingChange(orgId, [primaryEmail]);
+    const planSpec = REVLET_MAIL_PLANS[resolveOrgPlanTier(orgData)];
+    if (planSpec.combinedInboxLimit !== null) {
+      const activeSnap = await colRef.where('status', '==', 'active').get();
+      if (activeSnap.size >= planSpec.combinedInboxLimit) {
+        return {
+          success: false,
+          error: `Your ${planSpec.name} plan includes up to ${planSpec.combinedInboxLimit} combined inboxes (human + agent). Upgrade to Standard or Pro for unlimited inboxes.`,
+        };
+      }
+    }
     const conflictError = await isEmailAddressTakenInOrg(orgId, primaryEmail);
     if (conflictError) {
       return { success: false, error: conflictError };
@@ -686,6 +697,17 @@ export async function bulkCreateMailUsers(
       orgRef.collection('mailGroups').get(),
       orgRef.collection('mailSharedMailboxes').get(),
     ]);
+
+    const planSpec = REVLET_MAIL_PLANS[resolveOrgPlanTier(orgData)];
+    if (planSpec.combinedInboxLimit !== null) {
+      const activeCount = existingUsersSnap.docs.filter((d) => d.data()?.status === 'active').length;
+      if (activeCount + rows.length > planSpec.combinedInboxLimit) {
+        return {
+          success: false,
+          error: `Your ${planSpec.name} plan includes up to ${planSpec.combinedInboxLimit} combined inboxes (human + agent). Upgrade to Standard or Pro to bulk import more accounts.`,
+        };
+      }
+    }
 
     const takenEmails = new Set<string>();
     for (const uDoc of existingUsersSnap.docs) {

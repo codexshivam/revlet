@@ -82,6 +82,7 @@ export const AGENT_ACTIVITY_ACTIONS = [
   'email.drafted',
   'email.received',
   'email.read',
+  'email.updated',
   'policy.blocked',
 ] as const;
 

@@ -12,6 +12,7 @@ import {
   createAgentInbox,
   listAgentInboxes,
   recordAgentActivity,
+  refundAgentDailySend,
   resolveOwnedAgentInbox,
   retireAgentInbox,
   verifyAgentApiKey,
@@ -63,6 +64,11 @@ const schema = z.discriminatedUnion('action', [
     inboxId: id,
     recipients: z.array(emailAddr).min(1).max(50),
     subject: z.string().max(500).optional(),
+  }),
+  z.object({
+    action: z.literal('refund_send'),
+    hash,
+    recipientCount: z.number().int().min(1).max(150),
   }),
   z.object({
     action: z.literal('record_activity'),
@@ -226,6 +232,15 @@ export async function POST(req: NextRequest) {
         subject: input.subject,
       });
       return reply(result);
+    }
+
+    if (input.action === 'refund_send') {
+      const result = await refundAgentDailySend({
+        orgId: verified.orgId,
+        agentId: verified.agentId,
+        recipientCount: input.recipientCount,
+      });
+      return reply({ ok: true, ...result });
     }
 
     const event = await recordAgentActivity({

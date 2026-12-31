@@ -323,11 +323,12 @@ function OrganizationBilling({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {(['standard', 'pro'] as const).map((tierKey) => {
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {(['free', 'standard', 'pro'] as const).map((tierKey) => {
             const plan = REVLET_MAIL_PLANS[tierKey];
             const isCurrent = !isTrial && verified?.tier === tierKey;
             const isPro = tierKey === 'pro';
+            const isFree = tierKey === 'free';
 
             const mailtoSubject = encodeURIComponent(`RevletMail ${plan.name} Plan - ${orgName}`);
             const mailtoBody = encodeURIComponent(
@@ -367,14 +368,14 @@ function OrganizationBilling({
                 <div className="mt-4 pb-4 border-b border-border">
                   <div className="flex items-baseline gap-1.5">
                     <span className="font-headline text-3xl font-bold tracking-tight tabular-nums text-foreground">
-                      {formatDisplayPrice(tierKey)}
+                      {isFree ? formatDisplayPrice(tierKey).replace(/\.00$/, '') : formatDisplayPrice(tierKey)}
                     </span>
                     <span className="text-xs font-medium text-muted-foreground">
-                      {interval === 'annual' ? '/ year' : '/ month'}
+                      {isFree ? '/ forever' : interval === 'annual' ? '/ year' : '/ month'}
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] font-medium text-muted-foreground">
-                    {formatBillingSubtext(tierKey)}
+                    {isFree ? 'Allocated automatically to every new organization' : formatBillingSubtext(tierKey)}
                   </p>
                 </div>
 
@@ -402,6 +403,15 @@ function OrganizationBilling({
                       className="w-full h-control font-semibold"
                     >
                       Current Plan
+                    </Button>
+                  ) : isFree ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled
+                      className="w-full h-control font-semibold"
+                    >
+                      Included Default
                     </Button>
                   ) : (
                     <Button
@@ -431,7 +441,7 @@ function OrganizationBilling({
         {[
           ['How are sends counted?', 'Each recipient counts as one send. Incoming email does not count toward your limits.'],
           ['When do my limits reset?', 'Each send leaves the daily total after 24 hours. The countdown shows the next release. Monthly usage resets at midnight UTC on the first of each month.'],
-          ['What happens when I reach a limit?', 'Sending pauses until both limits have room. You can still receive email. There are no overage charges.'],
+          ['What happens when I reach a limit?', 'On Free, sending pauses at 500/month until the next reset with zero overage charges. On Standard ($1.50 / 1,000 extra sends) and Pro ($1.00 / 1,000 extra sends), optional overage rates apply above the included monthly allowance.'],
           ['How do I change or upgrade my plan?', 'Click "Contact administrator" or reach out to hello@revlet.me to change, upgrade, or manage your organization\'s plan.'],
           ['Need custom limits or dedicated assistance?', 'Contact your administrator or email hello@revlet.me with your organization details to arrange custom limits.'],
         ].map(([question, answer]) => (

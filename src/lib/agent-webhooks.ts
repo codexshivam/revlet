@@ -21,8 +21,20 @@ export const agentWebhookEventsSchema = z
   .min(1)
   .max(AGENT_WEBHOOK_EVENTS.length);
 
+export interface AgentWebhookDeliveryRecord {
+  id: string;
+  webhookId: string;
+  event: string;
+  ok: boolean;
+  statusCode: number | null;
+  error: string | null;
+  payload: Record<string, unknown>;
+  createdAt: number;
+}
+
 const MAX_WEBHOOKS_PER_AGENT = 10;
 const MAX_CONSECUTIVE_FAILURES = 10;
+const DELIVERY_TTL_MS = 14 * 86_400_000;
 
 export interface AgentWebhookRecord {
   id: string;
@@ -297,7 +309,7 @@ async function deliverSingle(
     const res = await fetch(targetUrl, {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(5000),
       headers: {
         'Content-Type': 'application/json',
         'User-Agent': 'Revlet-Agent-Webhooks/1.0',
@@ -311,28 +323,53 @@ async function deliverSingle(
     const ok = res.ok;
     const prevFailures = Number(d.failureCount || 0);
     const nextFailures = ok ? 0 : prevFailures + 1;
-    await ref
-      .update({
-        lastDeliveryAt: Date.now(),
+    const now = Date.now();
+    await Promise.allSettled([
+      ref.update({
+        lastDeliveryAt: now,
         lastStatusCode: res.status,
         failureCount: nextFailures,
         ...(nextFailures >= MAX_CONSECUTIVE_FAILURES ? { enabled: false } : {}),
-        updatedAt: Date.now(),
-      })
-      .catch(() => {});
+        updatedAt: now,
+      }),
+      ref.collection('deliveries').doc(deliveryId).set({
+        id: deliveryId,
+        webhookId: ref.id,
+        event,
+        ok,
+        statusCode: res.status,
+        error: ok ? null : `Endpoint returned HTTP ${res.status}.`,
+        payload,
+        createdAt: now,
+        expireAt: new Date(now + DELIVERY_TTL_MS),
+      }),
+    ]);
     return { ok, statusCode: res.status };
   } catch (err) {
     const nextFailures = Number(d.failureCount || 0) + 1;
-    await ref
-      .update({
-        lastDeliveryAt: Date.now(),
+    const now = Date.now();
+    const errorMsg = err instanceof Error ? err.message : 'Delivery failed.';
+    await Promise.allSettled([
+      ref.update({
+        lastDeliveryAt: now,
         lastStatusCode: null,
         failureCount: nextFailures,
         ...(nextFailures >= MAX_CONSECUTIVE_FAILURES ? { enabled: false } : {}),
-        updatedAt: Date.now(),
-      })
-      .catch(() => {});
-    return { ok: false, statusCode: null, error: err instanceof Error ? err.message : 'Delivery failed.' };
+        updatedAt: now,
+      }),
+      ref.collection('deliveries').doc(deliveryId).set({
+        id: deliveryId,
+        webhookId: ref.id,
+        event,
+        ok: false,
+        statusCode: null,
+        error: errorMsg,
+        payload,
+        createdAt: now,
+        expireAt: new Date(now + DELIVERY_TTL_MS),
+      }),
+    ]);
+    return { ok: false, statusCode: null, error: errorMsg };
   }
 }
 
@@ -382,4 +419,52 @@ export async function sendTestAgentWebhook(params: {
     agentId: String(d.agentId || ''),
     data: { message: 'Test delivery from Revlet Agent Inboxes.' },
   });
+}
+
+export async function listAgentWebhookDeliveries(
+  orgId: string,
+  webhookId: string,
+  limit = 25
+): Promise<AgentWebhookDeliveryRecord[]> {
+  const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+  const snap = await webhooksCol(orgId)
+    .doc(webhookId)
+    .collection('deliveries')
+    .orderBy('createdAt', 'desc')
+    .limit(safeLimit)
+    .get();
+  return snap.docs.map((doc) => {
+    const d = doc.data();
+    return {
+      id: doc.id,
+      webhookId,
+      event: String(d.event || ''),
+      ok: Boolean(d.ok),
+      statusCode: typeof d.statusCode === 'number' ? d.statusCode : null,
+      error: d.error ? String(d.error) : null,
+      payload: (d.payload && typeof d.payload === 'object' ? d.payload : {}) as Record<string, unknown>,
+      createdAt: Number(d.createdAt || 0),
+    };
+  });
+}
+
+export async function replayAgentWebhookDelivery(params: {
+  orgId: string;
+  webhookId: string;
+  deliveryId: string;
+}): Promise<{ ok: boolean; statusCode: number | null; error?: string }> {
+  const ref = webhooksCol(params.orgId).doc(params.webhookId);
+  const [whSnap, delSnap] = await Promise.all([
+    ref.get(),
+    ref.collection('deliveries').doc(params.deliveryId).get(),
+  ]);
+  if (!whSnap.exists) throw new AgentError(404, 'WEBHOOK_NOT_FOUND', 'Webhook not found.');
+  if (!delSnap.exists) throw new AgentError(404, 'DELIVERY_NOT_FOUND', 'Delivery record not found.');
+  const del = delSnap.data()!;
+  return deliverSingle(
+    ref,
+    whSnap.data()!,
+    String(del.event || 'webhook.test'),
+    (del.payload && typeof del.payload === 'object' ? del.payload : {}) as Record<string, unknown>
+  );
 }

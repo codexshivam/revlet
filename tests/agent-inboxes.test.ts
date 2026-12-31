@@ -17,6 +17,12 @@ import {
   validateWebhookUrl,
   verifyWebhookSignature,
 } from '../src/lib/agent-webhooks';
+import {
+  REVLET_MAIL_PLANS,
+  hasMailAccess,
+  resolveOrgPlanTier,
+  sendingLimits,
+} from '../src/lib/revenuecat-plans';
 import { emailSlugToTab, emailTabToSlug } from '../src/lib/org-routes';
 
 test('effectiveAgentScopes respects agent policy', () => {
@@ -128,4 +134,42 @@ test('verifyWebhookSignature validates fresh HMAC signatures and rejects tamperi
   assert.equal(verifyWebhookSignature(secret, ts, body, sig, 300, 1_700_000_060_000), true);
   assert.equal(verifyWebhookSignature(secret, ts, body + 'x', sig, 300, 1_700_000_060_000), false);
   assert.equal(verifyWebhookSignature(secret, ts, body, sig, 300, 1_700_000_400_000), false);
+});
+
+test('Free plan is default with 5 combined inboxes, 5 GB storage, 500 sends/mo, no migration, and unlimited agent inboxes on paid plans', () => {
+  const freeOrg = {
+    mailBillingProvider: 'free',
+    mailBillingStatus: 'active',
+    mailPlanTier: 'free',
+    mailBillingExpiresAt: null,
+    mailMonthlyLimit: 500,
+    mailDailyLimit: 100,
+  };
+  assert.equal(hasMailAccess(freeOrg), true);
+  assert.equal(resolveOrgPlanTier(freeOrg), 'free');
+  assert.deepEqual(sendingLimits(freeOrg), { dailyLimit: 100, monthlyLimit: 500 });
+  assert.equal(REVLET_MAIL_PLANS.free.name, 'Free');
+  assert.equal(REVLET_MAIL_PLANS.free.monthlyPriceUsd, 0);
+  assert.equal(REVLET_MAIL_PLANS.free.storageGb, 5);
+  assert.equal(REVLET_MAIL_PLANS.free.combinedInboxLimit, 5);
+  assert.equal(REVLET_MAIL_PLANS.free.migrationEnabled, false);
+  assert.equal(REVLET_MAIL_PLANS.free.overagePer1kUsd, null);
+
+  assert.equal(REVLET_MAIL_PLANS.standard.storageGb, 50);
+  assert.equal(REVLET_MAIL_PLANS.standard.combinedInboxLimit, null);
+  assert.equal(REVLET_MAIL_PLANS.standard.agentInboxLimit, 25);
+  assert.equal(REVLET_MAIL_PLANS.standard.migrationEnabled, true);
+  assert.equal(REVLET_MAIL_PLANS.standard.overagePer1kUsd, 1.5);
+
+  assert.equal(REVLET_MAIL_PLANS.pro.storageGb, 250);
+  assert.equal(REVLET_MAIL_PLANS.pro.combinedInboxLimit, null);
+  assert.equal(REVLET_MAIL_PLANS.pro.agentInboxLimit, 200);
+  assert.equal(REVLET_MAIL_PLANS.pro.migrationEnabled, true);
+  assert.equal(REVLET_MAIL_PLANS.pro.overagePer1kUsd, 1.0);
+
+  // Backwards compatibility for legacy try_agents records
+  assert.equal(
+    resolveOrgPlanTier({ mailBillingProvider: 'try_agents', mailBillingStatus: 'active', mailPlanTier: 'try_agents' }),
+    'free'
+  );
 });

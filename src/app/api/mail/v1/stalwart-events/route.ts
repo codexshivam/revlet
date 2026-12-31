@@ -45,32 +45,34 @@ async function project(input:unknown) {
     const agentId = String(userDoc.get('agentId'));
     const senderEmail = message.from?.[0]?.email || '';
     const subject = message.subject || '';
-    void recordAgentActivity({
-      orgId,
-      agentId,
-      inboxId: userDoc.id,
-      inboxEmail: address,
-      action: 'email.received',
-      status: 'ok',
-      summary: `Received email in ${address}${senderEmail ? ` from ${senderEmail}` : ''}`,
-      metadata: { from: senderEmail, subject, emailId: id, threadId: message.threadId || id },
-    }).catch(() => {});
-    void dispatchAgentWebhooks({
-      orgId,
-      agentId,
-      event: 'email.received',
-      inboxId: userDoc.id,
-      inboxEmail: address,
-      data: {
-        emailId: id,
-        threadId: message.threadId || id,
-        from: senderEmail,
-        fromName: message.from?.[0]?.name || '',
-        subject,
-        preview: message.preview || '',
-        receivedAt: message.receivedAt || at,
-      },
-    }).catch(() => {});
+    await Promise.allSettled([
+      recordAgentActivity({
+        orgId,
+        agentId,
+        inboxId: userDoc.id,
+        inboxEmail: address,
+        action: 'email.received',
+        status: 'ok',
+        summary: `Received email in ${address}${senderEmail ? ` from ${senderEmail}` : ''}`,
+        metadata: { from: senderEmail, subject, emailId: id, threadId: message.threadId || id },
+      }),
+      dispatchAgentWebhooks({
+        orgId,
+        agentId,
+        event: 'email.received',
+        inboxId: userDoc.id,
+        inboxEmail: address,
+        data: {
+          emailId: id,
+          threadId: message.threadId || id,
+          from: senderEmail,
+          fromName: message.from?.[0]?.name || '',
+          subject,
+          preview: message.preview || '',
+          receivedAt: message.receivedAt || at,
+        },
+      }),
+    ]);
   }
   // Notify only after verifying the actual mailbox and its inbox membership.
   // This also covers Bcc delivery, which has no visible recipient header.

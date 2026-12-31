@@ -15,12 +15,15 @@ import {
   type AgentStatus,
 } from '@/lib/agent-inboxes-policy';
 import {
+  approveAndSendAgentDraft,
   createAgent,
   createAgentApiKey,
   createAgentInbox,
   deleteAgent,
+  discardAgentDraft,
   getAgentInboxesOverview,
   listAgentActivity,
+  listAgentInboxFolderMessages,
   retireAgentInbox,
   revokeAgentApiKey,
   setAgentOrgSettings,
@@ -30,7 +33,9 @@ import {
   agentWebhookEventsSchema,
   createAgentWebhook,
   deleteAgentWebhook,
+  listAgentWebhookDeliveries,
   listAgentWebhooks,
+  replayAgentWebhookDelivery,
   sendTestAgentWebhook,
   toggleAgentWebhook,
   type AgentWebhookEvent,
@@ -357,4 +362,82 @@ export async function testAgentWebhookAction(
   const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
   await limitAdmin(actor.uid);
   return sendTestAgentWebhook({ orgId, webhookId });
+}
+
+export async function listAgentWebhookDeliveriesAction(
+  idToken: string,
+  orgId: string,
+  webhookId: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, READ_ROLES);
+  await limitAdmin(actor.uid);
+  return listAgentWebhookDeliveries(orgId, webhookId, 25);
+}
+
+export async function replayAgentWebhookDeliveryAction(
+  idToken: string,
+  orgId: string,
+  webhookId: string,
+  deliveryId: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  return replayAgentWebhookDelivery({ orgId, webhookId, deliveryId });
+}
+
+export async function listAgentInboxMessagesAction(
+  idToken: string,
+  orgId: string,
+  agentId: string,
+  inboxId: string,
+  folder: 'inbox' | 'drafts' | 'sent'
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, READ_ROLES);
+  await limitAdmin(actor.uid);
+  return listAgentInboxFolderMessages({ orgId, agentId, inboxId, folder, limit: 25 });
+}
+
+export async function approveAgentDraftAction(
+  idToken: string,
+  orgId: string,
+  agentId: string,
+  inboxId: string,
+  draftId: string,
+  stepUp?: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  assertStepUpMfa(actor.uid, stepUp);
+  return approveAndSendAgentDraft({
+    orgId,
+    agentId,
+    inboxId,
+    draftId,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function discardAgentDraftAction(
+  idToken: string,
+  orgId: string,
+  agentId: string,
+  inboxId: string,
+  draftId: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  return discardAgentDraft({
+    orgId,
+    agentId,
+    inboxId,
+    draftId,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
 }

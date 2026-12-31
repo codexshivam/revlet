@@ -1039,6 +1039,61 @@ export async function purgeExpiredMailData(): Promise<{
     );
   }
 
+  // 3. Auto-retire expired ephemeral agent inboxes (ttlExpiresAt <= nowMs)
+  const expiredAgentsSnap = await adminDb
+    .collectionGroup('mailUsers')
+    .where('accountType', '==', 'agent')
+    .where('status', '==', 'active')
+    .where('ttlExpiresAt', '<=', nowMs)
+    .limit(100)
+    .get();
+
+  for (const doc of expiredAgentsSnap.docs) {
+    const d = doc.data();
+    const orgRef = doc.ref.parent.parent;
+    if (!orgRef) continue;
+    const primaryEmail = String(d.primaryEmail || '');
+    const domain = primaryEmail.split('@')[1] || '';
+    if (primaryEmail && domain) {
+      await syncStalwartUserPrincipal({
+        primaryEmail,
+        displayName: String(d.displayName || primaryEmail),
+        orgUnitPath: '/agents',
+        aliases: [],
+        domain,
+        isCatchAllTarget: false,
+        requireExisting: false,
+        expectedPrincipalId: d.stalwartAccountId || null,
+        disabled: true,
+      }).catch(() => {});
+    }
+    await doc.ref.update({ status: 'deleted', deletedAt: nowIso, updatedAt: nowIso }).catch(() => {});
+    await Promise.allSettled([
+      orgRef.collection('agentActivity').doc().set({
+        orgId: orgRef.id,
+        agentId: String(d.agentId || ''),
+        agentName: String(d.firstName || 'Agent'),
+        inboxId: doc.id,
+        inboxEmail: primaryEmail || null,
+        apiKeyId: null,
+        action: 'inbox.retired',
+        status: 'ok',
+        summary: `Auto-retired expired email address ${primaryEmail}`,
+        metadata: { reason: 'ttl_expired', ttlExpiresAt: d.ttlExpiresAt },
+        createdAt: nowMs,
+        expireAt: new Date(nowMs + 90 * 86_400_000),
+      }),
+      logMailAuditEvent({
+        orgId: orgRef.id,
+        actorUid: 'system-cron',
+        action: 'AGENT_INBOX_TTL_EXPIRED',
+        target: primaryEmail || doc.id,
+        metadata: { agentId: String(d.agentId || ''), inboxId: doc.id },
+      }),
+    ]);
+    purgedUsersCount++;
+  }
+
   return {
     purgedOrgsCount,
     purgedUsersCount,

@@ -14,7 +14,7 @@ test('Standard & Pro capability boundaries', () => {
 
   assert.equal(standard.monthlyLimit, 1_000);
   assert.equal(standard.dailyLimit, 100);
-  assert.equal(standard.overagePer1kUsd, null);
+  assert.equal(standard.overagePer1kUsd, 1.5);
   assert.equal(standard.monthlyPriceUsd, 4.99);
   assert.equal(standard.annualPriceUsd, 49.9);
   assert.equal(standard.monthlyPriceInr, 400);
@@ -22,7 +22,7 @@ test('Standard & Pro capability boundaries', () => {
 
   assert.equal(pro.monthlyLimit, 25_000);
   assert.equal(pro.dailyLimit, 2_500);
-  assert.equal(pro.overagePer1kUsd, null);
+  assert.equal(pro.overagePer1kUsd, 1.0);
   assert.equal(pro.monthlyPriceUsd, 44.99);
   assert.equal(pro.annualPriceUsd, 449.9);
   assert.equal(pro.monthlyPriceInr, 3500);

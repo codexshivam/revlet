@@ -11,6 +11,7 @@ import { actionFailure, AppError } from '@/lib/security/api-error';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { encryptToken } from '@/lib/security/encryption';
 import { createMailUser } from '@/lib/email/mailboxes';
+import { REVLET_MAIL_PLANS, resolveOrgPlanTier } from '@/lib/revenuecat-plans';
 import { allowedDomains, permitsBatch, validDocumentId } from '@/lib/migrations/access';
 import {
   assertActiveMailDomainBinding,
@@ -607,6 +608,14 @@ export async function createAndLaunchMigrationBatchAction(
     }
 
     const nowIso = new Date().toISOString();
+    const planSpec = REVLET_MAIL_PLANS[resolveOrgPlanTier(orgData)];
+    if (!planSpec.migrationEnabled) {
+      throw new AppError(
+        'PLAN_UPGRADE_REQUIRED',
+        403,
+        'Email migration is included on Standard and Pro plans. Upgrade your plan to migrate mailboxes.'
+      );
+    }
     const batchRef = orgRef.collection('migrationBatches').doc();
     const batchId = batchRef.id;
 

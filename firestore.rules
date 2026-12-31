@@ -59,7 +59,12 @@ service cloud.firestore {
       // using Firebase Admin SDK so passwordHash and internal routing state are never exposed to client SDKs)
       match /mailMcpSettings/{docId} { allow read, write: if false; }
 
-      match /agents/{agentId} { allow read, write: if false; }
+      match /mailAgentSettings/{docId} { allow read, write: if false; }
+
+      match /agents/{agentId} {
+        allow read, write: if false;
+        match /dailyUsage/{dayKey} { allow read, write: if false; }
+      }
 
       match /agentActivity/{eventId} { allow read, write: if false; }
 

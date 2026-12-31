@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   AGENT_SCOPES,
+  AgentError,
   effectiveAgentScopes,
+  extractVerificationCodes,
+  isOrgEligibleForAgents,
   isRecipientAllowed,
   isValidAgentKeyFormat,
   matchesActivityFilter,
   slugifyAgentName,
+  todayUtcKey,
 } from '../src/lib/agent-inboxes-policy';
 import { emailSlugToTab, emailTabToSlug } from '../src/lib/org-routes';
 
@@ -72,4 +76,30 @@ test('org-routes maps agent-inboxes slug and agents tab bidirectionally', () => 
   assert.equal(emailSlugToTab('agent-inboxes'), 'agents');
   assert.equal(emailSlugToTab('agents'), 'agents');
   assert.equal(emailTabToSlug('agents'), 'agent-inboxes');
+});
+
+test('extractVerificationCodes pulls OTP codes and verification links without AI', () => {
+  const sample = [
+    'Your verification code is 849201.',
+    'Or click https://app.example.com/verify?token=abc123 to continue.',
+    'Manage preferences: https://app.example.com/unsubscribe?id=1',
+  ].join('\n');
+  const result = extractVerificationCodes(sample);
+  assert.deepEqual(result.codes, ['849201']);
+  assert.deepEqual(result.links, ['https://app.example.com/verify?token=abc123']);
+});
+
+test('isOrgEligibleForAgents fails closed for inactive, suspended, or expired orgs', () => {
+  assert.equal(isOrgEligibleForAgents(undefined), false);
+  assert.equal(isOrgEligibleForAgents({ mailServiceActive: false }), false);
+  assert.equal(isOrgEligibleForAgents({ mailServiceActive: true, status: 'suspended' }), false);
+  assert.equal(isOrgEligibleForAgents({ mailServiceActive: true, status: 'pending deletion' }), false);
+  assert.equal(isOrgEligibleForAgents({ mailServiceActive: true, status: 'active' }), true);
+});
+
+test('AgentError preserves status/code and todayUtcKey formats YYYY-MM-DD', () => {
+  const err = new AgentError(429, 'DAILY_LIMIT_REACHED', 'Limit hit');
+  assert.equal(err.status, 429);
+  assert.equal(err.code, 'DAILY_LIMIT_REACHED');
+  assert.match(todayUtcKey(Date.UTC(2026, 11, 31, 12, 0, 0)), /^2026-12-31$/);
 });

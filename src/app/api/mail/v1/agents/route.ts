@@ -3,13 +3,16 @@ import { z } from 'zod';
 import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import {
+  AgentError,
   agentActivityActionSchema,
   agentActivityStatusSchema,
 } from '@/lib/agent-inboxes-policy';
 import {
+  checkAndConsumeAgentSend,
   createAgentInbox,
   listAgentInboxes,
   recordAgentActivity,
+  resolveOwnedAgentInbox,
   retireAgentInbox,
   verifyAgentApiKey,
 } from '@/lib/email/agents';
@@ -18,10 +21,12 @@ import { resolveOrgPlanTier, sendingLimits } from '@/lib/revenuecat-plans';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
+const emailAddr = z.email().max(254).toLowerCase();
 
 const schema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('verify'), hash }),
   z.object({ action: z.literal('list_inboxes'), hash }),
+  z.object({ action: z.literal('resolve_inbox'), hash, inboxId: id }),
   z.object({
     action: z.literal('create_inbox'),
     hash,
@@ -33,6 +38,13 @@ const schema = z.discriminatedUnion('action', [
     action: z.literal('retire_inbox'),
     hash,
     inboxId: id,
+  }),
+  z.object({
+    action: z.literal('check_and_consume_send'),
+    hash,
+    inboxId: id,
+    recipients: z.array(emailAddr).min(1).max(50),
+    subject: z.string().max(500).optional(),
   }),
   z.object({
     action: z.literal('record_activity'),
@@ -66,16 +78,28 @@ export async function POST(req: NextRequest) {
     if (!rate.allowed) return reply({ error: 'Rate limit exceeded.' }, 429);
 
     const verified = await verifyAgentApiKey(input.hash);
-    if (!verified) return reply({ error: 'Invalid or revoked agent API key.' }, 401);
-    if (verified.forbidden) return reply({ error: 'Agent policy blocks access.' }, 403);
+    if (!verified) return reply({ error: 'Invalid or revoked access key.' }, 401);
+    if (verified.forbidden) {
+      return reply(
+        {
+          error:
+            verified.reason === 'org_disabled'
+              ? 'Agent access is turned off for this organization.'
+              : 'Agent policy blocks access.',
+        },
+        403
+      );
+    }
 
     if (input.action === 'verify') {
-      const [usage, limits] = [
-        await calculateRollingQuota(verified.orgData),
-        sendingLimits(verified.orgData),
-      ];
+      const [usage, limits, inboxes] = await Promise.all([
+        calculateRollingQuota(verified.orgData),
+        Promise.resolve(sendingLimits(verified.orgData)),
+        listAgentInboxes(verified.orgId, verified.agentId),
+      ]);
       return reply({
         orgId: verified.orgId,
+        orgEnabled: verified.orgEnabled,
         agentId: verified.agentId,
         agentName: verified.agentName,
         apiKeyId: verified.apiKeyId,
@@ -83,7 +107,9 @@ export async function POST(req: NextRequest) {
         scopes: verified.scopes,
         allowedRecipientDomains: verified.allowedRecipientDomains,
         maxInboxes: verified.maxInboxes,
+        activeInboxes: inboxes.filter((i) => i.status === 'active').length,
         dailySendLimit: verified.dailySendLimit,
+        dailySentToday: verified.dailySentToday,
         quota: {
           plan: resolveOrgPlanTier(verified.orgData),
           dailyRemaining: Math.max(0, limits.dailyLimit - usage.dailySentCount),
@@ -94,15 +120,20 @@ export async function POST(req: NextRequest) {
 
     if (input.action === 'list_inboxes') {
       if (!verified.scopes.includes('agent:inboxes') && !verified.scopes.includes('agent:read')) {
-        return reply({ error: 'Missing agent:inboxes scope.' }, 403);
+        return reply({ error: 'Missing permission to list email addresses.' }, 403);
       }
       const inboxes = await listAgentInboxes(verified.orgId, verified.agentId);
       return reply({ inboxes: inboxes.filter((i) => i.status === 'active') });
     }
 
+    if (input.action === 'resolve_inbox') {
+      const inbox = await resolveOwnedAgentInbox(verified.orgId, verified.agentId, input.inboxId);
+      return reply({ inbox });
+    }
+
     if (input.action === 'create_inbox') {
       if (!verified.scopes.includes('agent:inboxes')) {
-        return reply({ error: 'Missing agent:inboxes scope.' }, 403);
+        return reply({ error: 'Missing permission to create email addresses.' }, 403);
       }
       const inbox = await createAgentInbox({
         orgId: verified.orgId,
@@ -118,7 +149,7 @@ export async function POST(req: NextRequest) {
 
     if (input.action === 'retire_inbox') {
       if (!verified.scopes.includes('agent:inboxes')) {
-        return reply({ error: 'Missing agent:inboxes scope.' }, 403);
+        return reply({ error: 'Missing permission to retire email addresses.' }, 403);
       }
       await retireAgentInbox({
         orgId: verified.orgId,
@@ -127,6 +158,23 @@ export async function POST(req: NextRequest) {
         apiKeyId: verified.apiKeyId,
       });
       return reply({ ok: true });
+    }
+
+    if (input.action === 'check_and_consume_send') {
+      const result = await checkAndConsumeAgentSend({
+        orgId: verified.orgId,
+        agentId: verified.agentId,
+        agentName: verified.agentName,
+        apiKeyId: verified.apiKeyId,
+        policy: verified.policy,
+        scopes: verified.scopes,
+        allowedRecipientDomains: verified.allowedRecipientDomains,
+        dailySendLimit: verified.dailySendLimit,
+        inboxId: input.inboxId,
+        recipients: input.recipients,
+        subject: input.subject,
+      });
+      return reply(result);
     }
 
     const event = await recordAgentActivity({
@@ -143,9 +191,9 @@ export async function POST(req: NextRequest) {
     });
     return reply({ id: event.id }, 201);
   } catch (err) {
-    return reply(
-      { error: err instanceof Error ? err.message : 'Agent control plane unavailable.' },
-      500
-    );
+    if (err instanceof AgentError) {
+      return reply({ error: err.message, code: err.code }, err.status);
+    }
+    return reply({ error: 'Agent service is temporarily unavailable.' }, 503);
   }
 }

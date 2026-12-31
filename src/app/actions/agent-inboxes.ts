@@ -1,6 +1,6 @@
 'use server';
 
-import { verifyUserOrgAccess, assertStepUpMfa } from './auth-helper';
+import { verifyUserOrgAccess, assertStepUpMfa, hasOrgPermission } from './auth-helper';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import {
   agentActivityActionSchema,
@@ -23,6 +23,7 @@ import {
   listAgentActivity,
   retireAgentInbox,
   revokeAgentApiKey,
+  setAgentOrgSettings,
   updateAgent,
 } from '@/lib/email/agents';
 
@@ -35,14 +36,39 @@ function assertOrgId(orgId: string) {
 
 async function limitAdmin(uid: string) {
   const rate = await enforceRateLimit({ bucket: 'agentAdmin', key: uid, limit: 40, windowSec: 60 });
-  if (!rate.allowed) throw new Error('Please wait before trying again.');
+  if (!rate.allowed) throw new Error('Please wait a moment before trying again.');
 }
 
 export async function getAgentInboxesOverviewAction(idToken: string, orgId: string) {
   assertOrgId(orgId);
   const actor = await verifyUserOrgAccess(idToken, orgId, undefined, READ_ROLES);
   await limitAdmin(actor.uid);
-  return getAgentInboxesOverview(orgId);
+  const overview = await getAgentInboxesOverview(orgId);
+  return {
+    ...overview,
+    capabilities: {
+      canManageAgents: hasOrgPermission(actor.permissions, WRITE_ROLES),
+    },
+  };
+}
+
+export async function updateAgentOrgSettingsAction(
+  idToken: string,
+  orgId: string,
+  input: { enabled: boolean; defaultPolicy: AgentPolicy },
+  stepUp?: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  assertStepUpMfa(actor.uid, stepUp);
+  return setAgentOrgSettings({
+    orgId,
+    enabled: Boolean(input.enabled),
+    defaultPolicy: agentPolicySchema.parse(input.defaultPolicy),
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
 }
 
 export async function listAgentActivityAction(
@@ -75,7 +101,7 @@ export async function listAgentActivityAction(
       endMs: typeof filter.endMs === 'number' ? filter.endMs : undefined,
       query: filter.query || undefined,
     },
-    filter.limit ?? 100
+    filter.limit ?? 120
   );
 }
 
@@ -125,7 +151,12 @@ export async function updateAgentAction(
   assertOrgId(orgId);
   const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
   await limitAdmin(actor.uid);
-  if (input.policy !== undefined || input.allowedRecipientDomains !== undefined) {
+  if (
+    input.policy !== undefined ||
+    input.allowedRecipientDomains !== undefined ||
+    input.maxInboxes !== undefined ||
+    input.dailySendLimit !== undefined
+  ) {
     assertStepUpMfa(actor.uid, stepUp);
   }
   return updateAgent({

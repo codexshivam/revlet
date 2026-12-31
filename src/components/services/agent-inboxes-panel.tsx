@@ -26,14 +26,16 @@ import {
   Inbox,
   XCircle,
   CheckCircle2,
-  Activity,
+  Code2,
 } from "lucide-react"
 import { useUser } from "@/firebase"
 import { toast } from "@/hooks/use-toast"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import { Skeleton } from "@/components/ui/skeleton"
+import { FeatureErrorBoundary } from "@/components/ui/feature-error-boundary"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Dialog,
@@ -43,6 +45,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import {
   Select,
   SelectContent,
@@ -68,75 +80,105 @@ import {
   retireAgentInboxAction,
   revokeAgentApiKeyAction,
   updateAgentAction,
+  updateAgentOrgSettingsAction,
 } from "@/app/actions/agent-inboxes"
 import type {
   AgentActivityRecord,
   AgentApiKeyRecord,
   AgentInboxRecord,
+  AgentOrgSettings,
   AgentRecord,
 } from "@/lib/email/agents"
 import { cn } from "@/lib/utils"
 
-const POLICY_LABELS: Record<AgentPolicy, string> = {
-  "draft-only": "Draft-Only",
-  allow: "Allow All",
-  disabled: "Disabled",
+const POLICY_COPY: Record<AgentPolicy, { label: string; detail: string }> = {
+  "draft-only": {
+    label: "Drafts only (safe mode)",
+    detail: "Can read messages and prepare drafts for review. Cannot send emails.",
+  },
+  allow: {
+    label: "Can send & manage",
+    detail: "Can perform every allowed action, within approved domains and daily limits.",
+  },
+  disabled: {
+    label: "Turned off",
+    detail: "All access keys for this assistant are paused immediately.",
+  },
 }
 
-const SCOPE_DESCRIPTIONS: Record<AgentScope, string> = {
-  "agent:inboxes": "Create, list, and retire agent email addresses",
-  "agent:read": "Read messages and threads in owned inboxes",
-  "agent:draft": "Create reply and compose drafts",
-  "agent:send": "Send emails (subject to policy & domain allowlist)",
-  "agent:write": "Update message flags, archive, or move",
+const PERMISSION_COPY: Record<AgentScope, { title: string; detail: string }> = {
+  "agent:inboxes": {
+    title: "Create & retire email addresses",
+    detail: "Open new addresses on your domain and remove old ones when finished.",
+  },
+  "agent:read": {
+    title: "Read messages",
+    detail: "Search and open emails inside this assistant’s own addresses.",
+  },
+  "agent:draft": {
+    title: "Save drafts for review",
+    detail: "Prepare replies for a teammate to check before sending.",
+  },
+  "agent:send": {
+    title: "Send emails",
+    detail: "Send messages automatically when sending is enabled for this assistant.",
+  },
+  "agent:write": {
+    title: "Organize mail",
+    detail: "Mark messages read, archive, or move them between folders.",
+  },
 }
 
 const ACTION_OPTIONS: { value: AgentActivityAction; label: string }[] = [
-  { value: "inbox.created", label: "Inbox created" },
-  { value: "inbox.retired", label: "Inbox retired" },
+  { value: "inbox.created", label: "Address created" },
+  { value: "inbox.retired", label: "Address retired" },
   { value: "email.sent", label: "Email sent" },
-  { value: "email.drafted", label: "Draft created" },
+  { value: "email.drafted", label: "Draft saved" },
   { value: "email.received", label: "Email received" },
-  { value: "email.read", label: "Email read" },
-  { value: "key.created", label: "API key created" },
-  { value: "key.revoked", label: "API key revoked" },
-  { value: "policy.blocked", label: "Policy blocked" },
-  { value: "agent.created", label: "Agent created" },
-  { value: "agent.updated", label: "Agent updated" },
-  { value: "agent.paused", label: "Agent paused" },
-  { value: "agent.resumed", label: "Agent resumed" },
-  { value: "agent.deleted", label: "Agent deleted" },
+  { value: "email.read", label: "Email opened" },
+  { value: "key.created", label: "Access key created" },
+  { value: "key.revoked", label: "Access key revoked" },
+  { value: "policy.blocked", label: "Action blocked" },
+  { value: "agent.created", label: "Assistant created" },
+  { value: "agent.updated", label: "Settings updated" },
+  { value: "agent.paused", label: "Assistant paused" },
+  { value: "agent.resumed", label: "Assistant resumed" },
+  { value: "agent.deleted", label: "Assistant removed" },
 ]
 
-function actionMeta(action: AgentActivityAction) {
+function actionIcon(action: AgentActivityAction) {
   switch (action) {
     case "inbox.created":
-      return { icon: Inbox, label: "Inbox created", tone: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10" }
+      return Inbox
     case "inbox.retired":
-      return { icon: Trash2, label: "Inbox retired", tone: "text-amber-600 dark:text-amber-400 bg-amber-500/10" }
+      return Trash2
     case "email.sent":
-      return { icon: Send, label: "Email sent", tone: "text-blue-600 dark:text-blue-400 bg-blue-500/10" }
+      return Send
     case "email.drafted":
-      return { icon: FileEdit, label: "Draft created", tone: "text-indigo-600 dark:text-indigo-400 bg-indigo-500/10" }
+      return FileEdit
     case "email.received":
-      return { icon: Mail, label: "Email received", tone: "text-sky-600 dark:text-sky-400 bg-sky-500/10" }
+      return Mail
     case "email.read":
-      return { icon: Eye, label: "Email read", tone: "text-muted-foreground bg-muted" }
+      return Eye
     case "key.created":
-      return { icon: KeyRound, label: "Key created", tone: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10" }
+      return KeyRound
     case "key.revoked":
-      return { icon: Ban, label: "Key revoked", tone: "text-rose-600 dark:text-rose-400 bg-rose-500/10" }
+      return Ban
     case "policy.blocked":
-      return { icon: ShieldAlert, label: "Policy blocked", tone: "text-rose-600 dark:text-rose-400 bg-rose-500/10" }
+      return ShieldAlert
     case "agent.paused":
-      return { icon: Pause, label: "Agent paused", tone: "text-amber-600 dark:text-amber-400 bg-amber-500/10" }
+      return Pause
     case "agent.resumed":
-      return { icon: Play, label: "Agent resumed", tone: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10" }
+      return Play
     case "agent.deleted":
-      return { icon: Trash2, label: "Agent deleted", tone: "text-rose-600 dark:text-rose-400 bg-rose-500/10" }
+      return Trash2
     default:
-      return { icon: Bot, label: "Agent updated", tone: "text-foreground bg-muted" }
+      return Bot
   }
+}
+
+function actionLabel(action: AgentActivityAction) {
+  return ACTION_OPTIONS.find((o) => o.value === action)?.label || "Activity"
 }
 
 function formatDayHeading(ms: number) {
@@ -149,7 +191,7 @@ function formatDayHeading(ms: number) {
 }
 
 function formatRelativeTime(ms: number | null | undefined) {
-  if (!ms) return "Never"
+  if (!ms) return "Never used"
   const diff = Date.now() - ms
   if (diff < 60_000) return "Just now"
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
@@ -158,15 +200,31 @@ function formatRelativeTime(ms: number | null | undefined) {
 }
 
 type PendingStepUp =
+  | { type: "toggle_org"; enabled: boolean; defaultPolicy: AgentPolicy }
   | { type: "create_key"; agentId: string; name: string; scopes: AgentScope[]; days: 30 | 90 | 365 | null }
   | { type: "revoke_key"; keyId: string }
   | { type: "update_policy"; agentId: string; policy: AgentPolicy; allowedRecipientDomains: string[]; maxInboxes: number; dailySendLimit: number }
   | { type: "delete_agent"; agentId: string }
 
-export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: string }) {
+export function AgentInboxesPanel(props: { orgId: string; domain: string }) {
+  return (
+    <FeatureErrorBoundary key={props.orgId} label="Agent inboxes">
+      <AgentInboxesContent {...props} />
+    </FeatureErrorBoundary>
+  )
+}
+
+function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string }) {
   const { user } = useUser()
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [canManage, setCanManage] = useState(false)
+  const [orgSettings, setOrgSettings] = useState<AgentOrgSettings>({
+    enabled: true,
+    defaultPolicy: "draft-only",
+    updatedAt: null,
+    updatedBy: null,
+  })
   const [agents, setAgents] = useState<AgentRecord[]>([])
   const [keys, setKeys] = useState<AgentApiKeyRecord[]>([])
   const [inboxes, setInboxes] = useState<AgentInboxRecord[]>([])
@@ -186,6 +244,8 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
   const [loadingTimeline, setLoadingTimeline] = useState(false)
 
   // Dialog states
+  const [connectOpen, setConnectOpen] = useState(false)
+  const [copiedEndpoint, setCopiedEndpoint] = useState(false)
   const [newAgentOpen, setNewAgentOpen] = useState(false)
   const [agentName, setAgentName] = useState("")
   const [agentDesc, setAgentDesc] = useState("")
@@ -198,6 +258,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
   const [inboxPrefix, setInboxPrefix] = useState("")
   const [inboxDisplayName, setInboxDisplayName] = useState("")
   const [inboxTtl, setInboxTtl] = useState("none")
+  const [retiringInbox, setRetiringInbox] = useState<AgentInboxRecord | null>(null)
 
   const [newKeyOpen, setNewKeyOpen] = useState(false)
   const [keyName, setKeyName] = useState("")
@@ -239,9 +300,11 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
       setInboxes(data.inboxes)
       setEvents(data.events)
       setSummary(data.summary)
+      setOrgSettings(data.orgSettings)
+      setCanManage(Boolean(data.capabilities?.canManageAgents))
     } catch (err) {
       toast({
-        title: "Failed to load agent inboxes",
+        title: "Could not load agent inboxes",
         description: err instanceof Error ? err.message : "Please try again.",
         variant: "destructive",
       })
@@ -289,7 +352,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
         setEvents(res.events)
       } catch (err) {
         toast({
-          title: "Could not refresh activity timeline",
+          title: "Could not refresh activity",
           description: err instanceof Error ? err.message : "Please try again.",
           variant: "destructive",
         })
@@ -302,6 +365,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
 
   const handleSelectAgent = (id: string) => {
     setSelectedAgentId(id)
+    if (id === "all" && detailTab === "policy") setDetailTab("timeline")
     void refreshTimeline({ agentId: id })
   }
 
@@ -318,7 +382,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
         maxInboxes: Number(agentMaxInboxes) || 10,
         dailySendLimit: Number(agentDailyCap) || 100,
       })
-      toast({ title: "Agent created", description: `"${created.name}" is ready for API keys and inboxes.` })
+      toast({ title: "Assistant created", description: `"${created.name}" is ready to use.` })
       setNewAgentOpen(false)
       setAgentName("")
       setAgentDesc("")
@@ -327,7 +391,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
       setSelectedAgentId(created.id)
     } catch (err) {
       toast({
-        title: "Failed to create agent",
+        title: "Could not create assistant",
         description: err instanceof Error ? err.message : "Please try again.",
         variant: "destructive",
       })
@@ -342,7 +406,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
     try {
       const nextStatus = agent.status === "active" ? "paused" : "active"
       await updateAgentAction(await user.getIdToken(), orgId, agent.id, { status: nextStatus })
-      toast({ title: nextStatus === "paused" ? "Agent paused" : "Agent resumed" })
+      toast({ title: nextStatus === "paused" ? "Assistant paused" : "Assistant resumed" })
       await loadOverview()
     } catch (err) {
       toast({
@@ -365,7 +429,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
         displayName: inboxDisplayName.trim() || undefined,
         ttlDays: inboxTtl === "none" ? null : Number(inboxTtl),
       })
-      toast({ title: "Inbox created", description: created.primaryEmail })
+      toast({ title: "Email address created", description: created.primaryEmail })
       setNewInboxOpen(false)
       setInboxPrefix("")
       setInboxDisplayName("")
@@ -373,7 +437,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
       await loadOverview()
     } catch (err) {
       toast({
-        title: "Failed to create inbox",
+        title: "Could not create email address",
         description: err instanceof Error ? err.message : "Please try again.",
         variant: "destructive",
       })
@@ -382,16 +446,18 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
     }
   }
 
-  const handleRetireInbox = async (inbox: AgentInboxRecord) => {
-    if (!user) return
+  const handleRetireInbox = async () => {
+    if (!user || !retiringInbox) return
+    const target = retiringInbox
+    setRetiringInbox(null)
     setBusy(true)
     try {
-      await retireAgentInboxAction(await user.getIdToken(), orgId, inbox.agentId, inbox.id)
-      toast({ title: "Inbox retired", description: inbox.primaryEmail })
+      await retireAgentInboxAction(await user.getIdToken(), orgId, target.agentId, target.id)
+      toast({ title: "Email address retired", description: target.primaryEmail })
       await loadOverview()
     } catch (err) {
       toast({
-        title: "Failed to retire inbox",
+        title: "Could not retire email address",
         description: err instanceof Error ? err.message : "Please try again.",
         variant: "destructive",
       })
@@ -407,7 +473,20 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
     setBusy(true)
     try {
       const idToken = await user.getIdToken()
-      if (task.type === "create_key") {
+      if (task.type === "toggle_org") {
+        await updateAgentOrgSettingsAction(
+          idToken,
+          orgId,
+          { enabled: task.enabled, defaultPolicy: task.defaultPolicy },
+          stepUpToken
+        )
+        toast({
+          title: task.enabled ? "Agent access turned on" : "Agent access turned off",
+          description: task.enabled
+            ? "Active assistants can use their email addresses again."
+            : "All automated assistant access keys are now blocked.",
+        })
+      } else if (task.type === "create_key") {
         const res = await createAgentApiKeyAction(
           idToken,
           orgId,
@@ -417,10 +496,10 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
         setRevealedKey(res.key)
         setNewKeyOpen(false)
         setKeyName("")
-        toast({ title: "API key created", description: "Copy it now—it will not be shown again." })
+        toast({ title: "Access key created", description: "Copy it now—it will not be shown again." })
       } else if (task.type === "revoke_key") {
         await revokeAgentApiKeyAction(idToken, orgId, task.keyId, stepUpToken)
-        toast({ title: "API key revoked" })
+        toast({ title: "Access key revoked" })
       } else if (task.type === "update_policy") {
         await updateAgentAction(
           idToken,
@@ -434,17 +513,17 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
           },
           stepUpToken
         )
-        toast({ title: "Agent policy updated" })
+        toast({ title: "Permissions saved" })
       } else if (task.type === "delete_agent") {
         await deleteAgentAction(idToken, orgId, task.agentId, stepUpToken)
-        toast({ title: "Agent deleted" })
+        toast({ title: "Assistant removed" })
         setSelectedAgentId("all")
       }
       await loadOverview()
     } catch (err) {
       toast({
-        title: "Action failed",
-        description: err instanceof Error ? err.message : "Please try again.",
+        title: "Action could not be completed",
+        description: err instanceof Error ? err.message : "Please verify your permissions and try again.",
         variant: "destructive",
       })
     } finally {
@@ -476,94 +555,134 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
     return groups
   }, [events])
 
+  const apiEndpoint = "https://mail.revlet.me/api/agent/v1"
+
   if (loading) {
     return (
-      <div className="space-y-6">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-24 rounded-xl" />
-          ))}
-        </div>
+      <div className="space-y-4">
+        <Skeleton className="h-24 rounded-xl" />
         <Skeleton className="h-96 rounded-xl" />
       </div>
     )
   }
 
   return (
-    <div className="space-y-6 text-sm">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <h2 className="text-lg font-semibold tracking-tight flex items-center gap-2">
-            <Bot className="h-5 w-5 text-primary" />
-            Agent Inboxes
-          </h2>
-          <p className="text-muted-foreground max-w-2xl">
-            Manage autonomous agent identities, scoped API keys, and programmatic inboxes separately from MCP. Inspect every action in a filterable timeline.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Button variant="outline" size="sm" onClick={() => void loadOverview()} disabled={busy}>
-            <RefreshCw className={cn("h-4 w-4 mr-2", busy && "animate-spin")} />
-            Refresh
-          </Button>
-          <Button size="sm" onClick={() => setNewAgentOpen(true)}>
-            <Plus className="h-4 w-4 mr-2" />
-            New agent
-          </Button>
-        </div>
-      </div>
+    <div className="w-full max-w-7xl mx-auto space-y-6 text-sm">
+      {/* Main Header Card — mirrors Shared Inboxes & Email Logs */}
+      <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
+        <div className="p-4 sm:p-5 bg-background/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-foreground tracking-tight">
+              Agent Inboxes
+              <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums">
+                {agents.length}
+              </span>
+            </h2>
+            <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl">
+              Create dedicated email addresses for automated assistants, decide what they can send, and review every action on a timeline. Separate from MCP settings.
+            </p>
+          </div>
 
-      {/* Summary Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: "Active agents", value: summary.activeAgents, icon: Bot },
-          { label: "Active inboxes", value: summary.totalInboxes, icon: Inbox },
-          { label: "Active API keys", value: summary.activeKeys, icon: KeyRound },
-          { label: "Events (24h)", value: summary.events24h, icon: Activity },
-        ].map((stat) => (
-          <div key={stat.label} className="rounded-xl border bg-card p-4 flex items-center justify-between">
-            <div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {canManage && (
+              <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-card px-3 py-1.5">
+                <span className="text-xs font-medium text-foreground">
+                  {orgSettings.enabled ? "Assistants enabled" : "Assistants paused"}
+                </span>
+                <Switch
+                  checked={orgSettings.enabled}
+                  disabled={busy}
+                  aria-label="Toggle organization agent access"
+                  onCheckedChange={(checked) =>
+                    setPendingStepUp({
+                      type: "toggle_org",
+                      enabled: checked,
+                      defaultPolicy: orgSettings.defaultPolicy,
+                    })
+                  }
+                />
+              </div>
+            )}
+            <Button variant="outline" size="sm" onClick={() => setConnectOpen(true)}>
+              <Code2 className="h-4 w-4 mr-1.5" />
+              Connect an app
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void loadOverview()} disabled={busy}>
+              <RefreshCw className={cn("h-4 w-4", busy && "animate-spin")} />
+              <span className="sr-only">Refresh</span>
+            </Button>
+            {canManage && (
+              <Button size="sm" onClick={() => setNewAgentOpen(true)}>
+                <Plus className="h-4 w-4 mr-1.5" />
+                New assistant
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Summary Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 border-t border-border/80 bg-card">
+          {[
+            { label: "Active assistants", value: summary.activeAgents },
+            { label: "Email addresses", value: summary.totalInboxes },
+            { label: "Active access keys", value: summary.activeKeys },
+            { label: "Actions in last 24h", value: summary.events24h },
+          ].map((stat) => (
+            <div key={stat.label} className="px-4 sm:px-5 py-3.5">
               <p className="text-xs text-muted-foreground">{stat.label}</p>
-              <p className="text-2xl font-semibold mt-1 tabular-nums">{stat.value}</p>
+              <p className="text-xl font-semibold text-foreground mt-0.5 tabular-nums">{stat.value}</p>
             </div>
-            <div className="h-9 w-9 rounded-lg bg-muted flex items-center justify-center text-muted-foreground">
-              <stat.icon className="h-4 w-4" />
-            </div>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
 
-      {/* Main Split View */}
-      <div className="grid items-start gap-6 xl:grid-cols-[280px_minmax(0,1fr)]">
-        {/* Left: Agent Directory */}
-        <aside className="rounded-xl border bg-card overflow-hidden">
-          <div className="px-4 py-3 border-b flex items-center justify-between">
-            <span className="font-medium text-xs text-muted-foreground uppercase tracking-wider">Agents</span>
-            <span className="text-xs text-muted-foreground">{agents.length}</span>
+      {!orgSettings.enabled && (
+        <div className="rounded-xl border border-border/80 bg-muted/50 px-4 py-3 flex items-center gap-3 text-xs sm:text-sm text-foreground">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <span>
+            Agent access is currently paused for this organization. No automated assistant can read or send email until you turn it back on.
+          </span>
+        </div>
+      )}
+
+      {!canManage && (
+        <p className="text-xs text-muted-foreground">
+          You have view-only access to Agent Inboxes. Contact an organization or email administrator to make changes.
+        </p>
+      )}
+
+      {/* Split Workspace */}
+      <div className="grid items-start gap-6 xl:grid-cols-[270px_minmax(0,1fr)]">
+        {/* Left: Assistants List */}
+        <aside className="rounded-xl border border-border/80 bg-card overflow-hidden">
+          <div className="px-4 py-3 border-b border-border/80 bg-background/40 flex items-center justify-between">
+            <span className="text-xs font-semibold text-foreground">Assistants</span>
+            <span className="text-xs text-muted-foreground tabular-nums">{agents.length}</span>
           </div>
-          <div className="divide-y">
+          <div className="divide-y divide-border/70">
             <button
               type="button"
               onClick={() => handleSelectAgent("all")}
               className={cn(
-                "w-full text-left px-4 py-3 transition-colors hover:bg-muted/60",
-                selectedAgentId === "all" && "bg-muted/80"
+                "w-full text-left px-4 py-3 transition-colors hover:bg-muted/50",
+                selectedAgentId === "all" && "bg-muted/70"
               )}
             >
               <div className="flex items-center justify-between">
-                <span className="font-medium">All agents</span>
-                <span className="text-xs text-muted-foreground">{summary.totalInboxes} inboxes</span>
+                <span className="font-medium text-foreground">All assistants</span>
+                <span className="text-xs text-muted-foreground tabular-nums">{summary.totalInboxes}</span>
               </div>
-              <p className="text-xs text-muted-foreground mt-0.5">Org-wide activity timeline</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Full organization timeline</p>
             </button>
 
             {agents.length === 0 ? (
-              <div className="p-6 text-center text-xs text-muted-foreground space-y-2">
-                <p>No agents created yet.</p>
-                <Button size="sm" variant="outline" onClick={() => setNewAgentOpen(true)}>
-                  Create first agent
-                </Button>
+              <div className="p-6 text-center text-xs text-muted-foreground space-y-2.5">
+                <p>No assistants yet.</p>
+                {canManage && (
+                  <Button size="sm" variant="outline" onClick={() => setNewAgentOpen(true)}>
+                    Create first assistant
+                  </Button>
+                )}
               </div>
             ) : (
               agents.map((agent) => (
@@ -572,99 +691,81 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                   type="button"
                   onClick={() => handleSelectAgent(agent.id)}
                   className={cn(
-                    "w-full text-left px-4 py-3 transition-colors hover:bg-muted/60",
-                    selectedAgentId === agent.id && "bg-muted/80"
+                    "w-full text-left px-4 py-3 transition-colors hover:bg-muted/50",
+                    selectedAgentId === agent.id && "bg-muted/70"
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium truncate">{agent.name}</span>
-                    <span
-                      className={cn(
-                        "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium",
-                        agent.status === "active"
-                          ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                          : "bg-amber-500/10 text-amber-700 dark:text-amber-400"
-                      )}
-                    >
+                    <span className="font-medium text-foreground truncate">{agent.name}</span>
+                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                       {agent.status === "active" ? "Active" : "Paused"}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 mt-1.5 text-[11px] text-muted-foreground">
-                    <span>{POLICY_LABELS[agent.policy]}</span>
-                    <span>•</span>
-                    <span>{agent.inboxCount ?? 0} inbox</span>
-                    <span>•</span>
-                    <span>{agent.activeKeyCount ?? 0} key</span>
-                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-1 truncate">
+                    {POLICY_COPY[agent.policy].label} · {agent.inboxCount ?? 0} address{(agent.inboxCount ?? 0) === 1 ? "" : "es"}
+                  </p>
                 </button>
               ))
             )}
           </div>
         </aside>
 
-        {/* Right: Detail Tabs */}
-        <section className="rounded-xl border bg-card min-w-0 overflow-hidden">
+        {/* Right: Workspace Tabs */}
+        <section className="rounded-xl border border-border/80 bg-card min-w-0 overflow-hidden">
           {selectedAgent && (
-            <div className="px-4 sm:px-6 py-4 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-semibold">{selectedAgent.name}</h3>
-                {selectedAgent.description && (
-                  <p className="text-xs text-muted-foreground mt-0.5">{selectedAgent.description}</p>
-                )}
+            <div className="px-4 sm:px-5 py-4 border-b border-border/80 bg-background/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold text-foreground truncate">{selectedAgent.name}</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {selectedAgent.description || POLICY_COPY[selectedAgent.policy].detail}
+                </p>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => void handleToggleAgentStatus(selectedAgent)}
-                >
-                  {selectedAgent.status === "active" ? (
-                    <>
-                      <Pause className="h-3.5 w-3.5 mr-1.5" />
-                      Pause
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3.5 w-3.5 mr-1.5" />
-                      Resume
-                    </>
-                  )}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => setNewInboxOpen(true)}
-                >
-                  <Plus className="h-3.5 w-3.5 mr-1.5" />
-                  Create inbox
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => setNewKeyOpen(true)}
-                >
-                  <KeyRound className="h-3.5 w-3.5 mr-1.5" />
-                  Create API key
-                </Button>
-              </div>
+              {canManage && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void handleToggleAgentStatus(selectedAgent)}
+                  >
+                    {selectedAgent.status === "active" ? (
+                      <>
+                        <Pause className="h-3.5 w-3.5 mr-1.5" />
+                        Pause
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5 mr-1.5" />
+                        Resume
+                      </>
+                    )}
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setNewInboxOpen(true)}>
+                    <Plus className="h-3.5 w-3.5 mr-1.5" />
+                    Add email
+                  </Button>
+                  <Button size="sm" disabled={busy} onClick={() => setNewKeyOpen(true)}>
+                    <KeyRound className="h-3.5 w-3.5 mr-1.5" />
+                    New key
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 
           <Tabs value={detailTab} onValueChange={(v) => setDetailTab(v as typeof detailTab)} className="w-full">
-            <div className="px-4 sm:px-6 pt-3 border-b">
-              <TabsList className="bg-transparent p-0 h-auto gap-4">
+            <div className="px-4 sm:px-5 pt-2 border-b border-border/80">
+              <TabsList className="bg-transparent p-0 h-auto gap-5">
                 {[
-                  { id: "timeline", label: "Activity timeline" },
-                  { id: "inboxes", label: `Inboxes (${visibleInboxes.filter((i) => i.status === "active").length})` },
-                  { id: "keys", label: `API keys (${visibleKeys.filter((k) => k.revokedAt === null).length})` },
-                  ...(selectedAgent ? [{ id: "policy", label: "Policy & guardrails" }] : []),
+                  { id: "timeline", label: "Activity" },
+                  { id: "inboxes", label: `Email addresses (${visibleInboxes.filter((i) => i.status === "active").length})` },
+                  { id: "keys", label: `Access keys (${visibleKeys.filter((k) => k.revokedAt === null).length})` },
+                  ...(selectedAgent ? [{ id: "policy", label: "Permissions & limits" }] : []),
                 ].map((t) => (
                   <TabsTrigger
                     key={t.id}
                     value={t.id}
-                    className="rounded-none border-b-2 border-transparent px-1 pb-2.5 pt-1 text-sm data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+                    className="rounded-none border-b-2 border-transparent px-0.5 pb-2.5 pt-1.5 text-sm data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none"
                   >
                     {t.label}
                   </TabsTrigger>
@@ -672,23 +773,22 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
               </TabsList>
             </div>
 
-            {/* Timeline Tab */}
-            <TabsContent value="timeline" className="mt-0 p-4 sm:p-6 space-y-5">
-              {/* Filter Bar */}
+            {/* Activity Timeline */}
+            <TabsContent value="timeline" className="mt-0 p-4 sm:p-5 space-y-5">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                 <div className="lg:col-span-2 relative">
                   <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
                   <Input
                     value={filterQuery}
                     onChange={(e) => setFilterQuery(e.target.value)}
-                    placeholder="Search email, recipient, subject…"
+                    placeholder="Search person, subject, or action…"
                     className="pl-8 h-9 text-xs"
                   />
                 </div>
                 <Input
                   value={filterInbox}
                   onChange={(e) => setFilterInbox(e.target.value)}
-                  placeholder="Filter by inbox address"
+                  placeholder="Email address"
                   className="h-9 text-xs"
                 />
                 <Select
@@ -696,10 +796,10 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                   onValueChange={(v) => setFilterAction(v === "all" ? "" : (v as AgentActivityAction))}
                 >
                   <SelectTrigger className="h-9 text-xs">
-                    <SelectValue placeholder="All events" />
+                    <SelectValue placeholder="All actions" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All events</SelectItem>
+                    <SelectItem value="all">All actions</SelectItem>
                     {ACTION_OPTIONS.map((opt) => (
                       <SelectItem key={opt.value} value={opt.value}>
                         {opt.label}
@@ -712,24 +812,21 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                   onValueChange={(v) => setFilterStatus(v === "all" ? "" : (v as AgentActivityStatus))}
                 >
                   <SelectTrigger className="h-9 text-xs">
-                    <SelectValue placeholder="All outcomes" />
+                    <SelectValue placeholder="All results" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All outcomes</SelectItem>
-                    <SelectItem value="ok">OK</SelectItem>
+                    <SelectItem value="all">All results</SelectItem>
+                    <SelectItem value="ok">Completed</SelectItem>
                     <SelectItem value="blocked">Blocked</SelectItem>
-                    <SelectItem value="error">Error</SelectItem>
+                    <SelectItem value="error">Failed</SelectItem>
                   </SelectContent>
                 </Select>
-                <Select
-                  value={filterWindow}
-                  onValueChange={(v) => setFilterWindow(v as typeof filterWindow)}
-                >
+                <Select value={filterWindow} onValueChange={(v) => setFilterWindow(v as typeof filterWindow)}>
                   <SelectTrigger className="h-9 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="24h">Last 24h</SelectItem>
+                    <SelectItem value="24h">Last 24 hours</SelectItem>
                     <SelectItem value="7d">Last 7 days</SelectItem>
                     <SelectItem value="30d">Last 30 days</SelectItem>
                     <SelectItem value="all">All time</SelectItem>
@@ -750,13 +847,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                     setFilterStatus("")
                     setFilterWindow("7d")
                     setFilterQuery("")
-                    void refreshTimeline({
-                      inboxEmail: "",
-                      action: "",
-                      status: "",
-                      window: "7d",
-                      query: "",
-                    })
+                    void refreshTimeline({ inboxEmail: "", action: "", status: "", window: "7d", query: "" })
                   }}
                 >
                   <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
@@ -764,53 +855,45 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                 </Button>
               </div>
 
-              {/* Timeline Feed */}
               {groupedEvents.length === 0 ? (
                 <div className="rounded-lg border border-dashed py-12 text-center text-muted-foreground space-y-1">
                   <Clock className="h-6 w-6 mx-auto opacity-50" />
-                  <p className="font-medium text-foreground">No matching activity</p>
-                  <p className="text-xs">Agent inbox creations, API key events, and sent emails appear here in real time.</p>
+                  <p className="font-medium text-foreground">No activity yet</p>
+                  <p className="text-xs">Created addresses, access keys, drafts, and sent emails appear here automatically.</p>
                 </div>
               ) : (
                 <div className="space-y-6">
                   {groupedEvents.map((group) => (
                     <div key={group.label} className="space-y-3">
-                      <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                        {group.label}
-                      </h4>
-                      <div className="relative pl-6 space-y-3 before:absolute before:left-[11px] before:top-2 before:bottom-2 before:w-px before:bg-border">
+                      <h4 className="text-xs font-semibold text-muted-foreground">{group.label}</h4>
+                      <div className="relative pl-6 space-y-2.5 before:absolute before:left-[11px] before:top-2 before:bottom-2 before:w-px before:bg-border">
                         {group.items.map((ev) => {
-                          const meta = actionMeta(ev.action)
-                          const Icon = meta.icon
+                          const Icon = actionIcon(ev.action)
                           const expanded = expandedEventId === ev.id
+                          const toValue = Array.isArray(ev.metadata?.to)
+                            ? ev.metadata.to.join(", ")
+                            : typeof ev.metadata?.to === "string"
+                              ? ev.metadata.to
+                              : null
                           return (
                             <div key={ev.id} className="relative">
-                              <span
-                                className={cn(
-                                  "absolute -left-6 top-2 h-6 w-6 rounded-full flex items-center justify-center ring-4 ring-card",
-                                  meta.tone
-                                )}
-                              >
+                              <span className="absolute -left-6 top-2.5 h-6 w-6 rounded-full border border-border bg-card flex items-center justify-center text-muted-foreground ring-4 ring-card">
                                 <Icon className="h-3 w-3" />
                               </span>
-                              <div className="rounded-lg border bg-background p-3">
+                              <div className="rounded-lg border border-border/80 bg-background p-3">
                                 <button
                                   type="button"
                                   onClick={() => setExpandedEventId(expanded ? null : ev.id)}
                                   className="w-full text-left flex items-start justify-between gap-3"
                                 >
                                   <div className="min-w-0 space-y-1">
-                                    <p className="text-sm font-medium text-foreground break-words">
-                                      {ev.summary}
-                                    </p>
+                                    <p className="text-sm font-medium text-foreground break-words">{ev.summary}</p>
                                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                                      <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-foreground">
-                                        {ev.agentName}
+                                      <span className="font-medium text-foreground">{ev.agentName}</span>
+                                      {ev.inboxEmail && <span>{ev.inboxEmail}</span>}
+                                      <span className="tabular-nums">
+                                        {new Date(ev.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                                       </span>
-                                      {ev.inboxEmail && (
-                                        <span className="font-mono text-[11px]">{ev.inboxEmail}</span>
-                                      )}
-                                      <span>{new Date(ev.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-2 shrink-0">
@@ -818,7 +901,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                                       className={cn(
                                         "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
                                         ev.status === "ok"
-                                          ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                          ? "bg-muted text-foreground"
                                           : ev.status === "blocked"
                                             ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
                                             : "bg-rose-500/10 text-rose-700 dark:text-rose-400"
@@ -829,7 +912,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                                       ) : (
                                         <XCircle className="h-3 w-3" />
                                       )}
-                                      {ev.status === "ok" ? "OK" : ev.status === "blocked" ? "Blocked" : "Error"}
+                                      {ev.status === "ok" ? "Completed" : ev.status === "blocked" ? "Blocked" : "Failed"}
                                     </span>
                                     {expanded ? (
                                       <ChevronDown className="h-4 w-4 text-muted-foreground" />
@@ -839,20 +922,31 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                                   </div>
                                 </button>
                                 {expanded && (
-                                  <pre className="mt-3 rounded-md bg-muted p-3 text-[11px] font-mono overflow-x-auto text-muted-foreground">
-                                    {JSON.stringify(
-                                      {
-                                        id: ev.id,
-                                        action: ev.action,
-                                        agentId: ev.agentId,
-                                        apiKeyId: ev.apiKeyId,
-                                        actorEmail: ev.actorEmail,
-                                        metadata: ev.metadata,
-                                      },
-                                      null,
-                                      2
+                                  <div className="mt-3 pt-3 border-t border-border/70 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
+                                    <div><span className="text-muted-foreground">Action:</span> <span className="font-medium">{actionLabel(ev.action)}</span></div>
+                                    <div><span className="text-muted-foreground">Assistant:</span> <span className="font-medium">{ev.agentName}</span></div>
+                                    {ev.inboxEmail && (
+                                      <div><span className="text-muted-foreground">Email address:</span> <span className="font-medium">{ev.inboxEmail}</span></div>
                                     )}
-                                  </pre>
+                                    {toValue && (
+                                      <div><span className="text-muted-foreground">Recipient:</span> <span className="font-medium break-all">{toValue}</span></div>
+                                    )}
+                                    {typeof ev.metadata?.subject === "string" && ev.metadata.subject && (
+                                      <div className="sm:col-span-2"><span className="text-muted-foreground">Subject:</span> <span className="font-medium">{ev.metadata.subject}</span></div>
+                                    )}
+                                    {ev.actorEmail && (
+                                      <div><span className="text-muted-foreground">Performed by:</span> <span className="font-medium">{ev.actorEmail}</span></div>
+                                    )}
+                                    {typeof ev.metadata?.reason === "string" && (
+                                      <div><span className="text-muted-foreground">Reason:</span> <span className="font-medium">{ev.metadata.reason.replaceAll("_", " ")}</span></div>
+                                    )}
+                                    <details className="sm:col-span-2 mt-1">
+                                      <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Show technical IDs</summary>
+                                      <pre className="mt-2 rounded-md bg-muted p-2.5 text-[11px] font-mono overflow-x-auto text-muted-foreground">
+                                        {JSON.stringify({ eventId: ev.id, agentId: ev.agentId, apiKeyId: ev.apiKeyId, metadata: ev.metadata }, null, 2)}
+                                      </pre>
+                                    </details>
+                                  </div>
                                 )}
                               </div>
                             </div>
@@ -865,43 +959,31 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
               )}
             </TabsContent>
 
-            {/* Inboxes Tab */}
-            <TabsContent value="inboxes" className="mt-0 p-4 sm:p-6 space-y-4">
+            {/* Email Addresses Tab */}
+            <TabsContent value="inboxes" className="mt-0 p-4 sm:p-5 space-y-4">
               {visibleInboxes.length === 0 ? (
                 <div className="rounded-lg border border-dashed py-12 text-center text-muted-foreground space-y-2">
                   <Inbox className="h-6 w-6 mx-auto opacity-50" />
-                  <p className="font-medium text-foreground">No agent inboxes yet</p>
-                  <p className="text-xs">Select an agent and create a dedicated email address, or provision them via API.</p>
+                  <p className="font-medium text-foreground">No email addresses yet</p>
+                  <p className="text-xs">Select an assistant and add an address like onboarding@{domain || "your-domain.com"}.</p>
                 </div>
               ) : (
-                <div className="divide-y rounded-lg border">
+                <div className="divide-y divide-border/70 rounded-lg border border-border/80">
                   {visibleInboxes.map((inbox) => (
                     <div key={inbox.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="font-mono text-sm font-medium truncate">{inbox.primaryEmail}</p>
+                        <p className="font-medium text-foreground truncate">{inbox.primaryEmail}</p>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                          {inbox.displayName} • Created {new Date(inbox.createdAt).toLocaleDateString()}
-                          {inbox.ttlExpiresAt ? ` • Expires ${new Date(inbox.ttlExpiresAt).toLocaleDateString()}` : ""}
+                          {inbox.displayName} · Created {new Date(inbox.createdAt).toLocaleDateString()}
+                          {inbox.ttlExpiresAt ? ` · Auto-deletes ${new Date(inbox.ttlExpiresAt).toLocaleDateString()}` : " · Kept indefinitely"}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span
-                          className={cn(
-                            "rounded-full px-2 py-0.5 text-[11px] font-medium",
-                            inbox.status === "active"
-                              ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                              : "bg-muted text-muted-foreground"
-                          )}
-                        >
+                        <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-foreground">
                           {inbox.status === "active" ? "Active" : "Retired"}
                         </span>
-                        {inbox.status === "active" && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busy}
-                            onClick={() => void handleRetireInbox(inbox)}
-                          >
+                        {canManage && inbox.status === "active" && (
+                          <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRetiringInbox(inbox)}>
                             <Trash2 className="h-3.5 w-3.5 mr-1.5" />
                             Retire
                           </Button>
@@ -913,50 +995,46 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
               )}
             </TabsContent>
 
-            {/* API Keys Tab */}
-            <TabsContent value="keys" className="mt-0 p-4 sm:p-6 space-y-4">
+            {/* Access Keys Tab */}
+            <TabsContent value="keys" className="mt-0 p-4 sm:p-5 space-y-4">
               {visibleKeys.length === 0 ? (
                 <div className="rounded-lg border border-dashed py-12 text-center text-muted-foreground space-y-2">
                   <KeyRound className="h-6 w-6 mx-auto opacity-50" />
-                  <p className="font-medium text-foreground">No API keys created</p>
-                  <p className="text-xs">Select an agent to generate a scoped <code className="font-mono">rv_ag_</code> bearer key.</p>
+                  <p className="font-medium text-foreground">No access keys yet</p>
+                  <p className="text-xs">Select an assistant to create a key so your app or automation can connect safely.</p>
                 </div>
               ) : (
-                <div className="divide-y rounded-lg border">
+                <div className="divide-y divide-border/70 rounded-lg border border-border/80">
                   {visibleKeys.map((k) => {
                     const revoked = k.revokedAt !== null
                     const expired = k.expiresAt !== null && k.expiresAt <= Date.now()
                     return (
                       <div key={k.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="min-w-0 space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium">{k.name}</span>
-                            <code className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono">{k.keyPrefix}</code>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {k.scopes.map((s) => (
-                              <span key={s} className="rounded bg-muted/80 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
-                                {s}
-                              </span>
-                            ))}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-foreground">{k.name}</span>
+                            <code className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-mono text-muted-foreground">{k.keyPrefix}</code>
                           </div>
                           <p className="text-xs text-muted-foreground">
-                            Last used: {formatRelativeTime(k.lastUsedAt)} • Created {new Date(k.createdAt).toLocaleDateString()}
-                            {k.expiresAt ? ` • Expires ${new Date(k.expiresAt).toLocaleDateString()}` : " • No expiry"}
+                            {k.scopes.map((s) => PERMISSION_COPY[s]?.title || s).join(" · ")}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Last used: {formatRelativeTime(k.lastUsedAt)} · Created {new Date(k.createdAt).toLocaleDateString()}
+                            {k.expiresAt ? ` · Expires ${new Date(k.expiresAt).toLocaleDateString()}` : " · No expiration"}
                           </p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span
                             className={cn(
-                              "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                              "rounded-full px-2.5 py-0.5 text-[11px] font-medium",
                               revoked || expired
                                 ? "bg-rose-500/10 text-rose-700 dark:text-rose-400"
-                                : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                                : "bg-muted text-foreground"
                             )}
                           >
                             {revoked ? "Revoked" : expired ? "Expired" : "Active"}
                           </span>
-                          {!revoked && (
+                          {canManage && !revoked && (
                             <Button
                               size="sm"
                               variant="ghost"
@@ -974,12 +1052,12 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
               )}
             </TabsContent>
 
-            {/* Policy & Guardrails Tab */}
+            {/* Permissions & Limits Tab */}
             {selectedAgent && (
-              <TabsContent value="policy" className="mt-0 p-4 sm:p-6 space-y-6 max-w-2xl">
-                <div className="space-y-3">
-                  <Label className="text-sm font-medium">Execution policy</Label>
-                  <div className="divide-y rounded-lg border">
+              <TabsContent value="policy" className="mt-0 p-4 sm:p-5 space-y-6 max-w-2xl">
+                <div className="space-y-2.5">
+                  <Label className="text-sm font-medium">What this assistant can do</Label>
+                  <fieldset disabled={!canManage} className="divide-y divide-border/70 rounded-lg border border-border/80">
                     {(["draft-only", "allow", "disabled"] as const).map((mode) => (
                       <label key={mode} className="flex items-start gap-3 p-3.5 cursor-pointer">
                         <input
@@ -991,38 +1069,34 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                           className="mt-1 accent-foreground"
                         />
                         <span>
-                          <span className="font-medium">{POLICY_LABELS[mode]}</span>
-                          <span className="block text-xs text-muted-foreground mt-0.5">
-                            {mode === "draft-only"
-                              ? "Allow reading and creating drafts. Block outbound sends and mailbox writes."
-                              : mode === "allow"
-                                ? "Allow all scopes granted to each API key, subject to recipient allowlists and send caps."
-                                : "Block all API key access for this agent immediately."}
-                          </span>
+                          <span className="font-medium text-foreground">{POLICY_COPY[mode].label}</span>
+                          <span className="block text-xs text-muted-foreground mt-0.5">{POLICY_COPY[mode].detail}</span>
                         </span>
                       </label>
                     ))}
-                  </div>
+                  </fieldset>
                 </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="agent-allowlist">Allowed recipient domains (optional)</Label>
+                <div className="space-y-1.5">
+                  <Label htmlFor="agent-allowlist">Approved recipient domains (optional)</Label>
                   <Input
                     id="agent-allowlist"
+                    disabled={!canManage}
                     value={editDomains}
                     onChange={(e) => setEditDomains(e.target.value)}
-                    placeholder="acme.com, partner.io"
+                    placeholder="acme.com, partner.org"
                   />
                   <p className="text-xs text-muted-foreground">
-                    Leave blank to allow all external domains. Comma-separated exact domains only.
+                    Leave blank to allow sending to any domain. Add comma-separated domains to restrict outgoing mail.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="agent-max-inboxes">Max active inboxes</Label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="agent-max-inboxes">Maximum email addresses</Label>
                     <Input
                       id="agent-max-inboxes"
+                      disabled={!canManage}
                       type="number"
                       min={1}
                       max={500}
@@ -1030,10 +1104,11 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                       onChange={(e) => setEditMaxInboxes(e.target.value)}
                     />
                   </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="agent-daily-cap">Daily send cap</Label>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="agent-daily-cap">Daily sending limit</Label>
                     <Input
                       id="agent-daily-cap"
+                      disabled={!canManage}
                       type="number"
                       min={0}
                       max={5000}
@@ -1043,142 +1118,189 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t">
-                  <Button
-                    disabled={busy}
-                    onClick={() =>
-                      setPendingStepUp({
-                        type: "update_policy",
-                        agentId: selectedAgent.id,
-                        policy: editPolicy,
-                        allowedRecipientDomains: editDomains.split(",").map((d) => d.trim()).filter(Boolean),
-                        maxInboxes: Number(editMaxInboxes) || 10,
-                        dailySendLimit: Number(editDailyCap) || 100,
-                      })
-                    }
-                  >
-                    <ShieldCheck className="h-4 w-4 mr-2" />
-                    Save policy
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    disabled={busy}
-                    onClick={() => setPendingStepUp({ type: "delete_agent", agentId: selectedAgent.id })}
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Delete agent
-                  </Button>
-                </div>
+                {canManage && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-border/80">
+                    <Button
+                      disabled={busy}
+                      onClick={() =>
+                        setPendingStepUp({
+                          type: "update_policy",
+                          agentId: selectedAgent.id,
+                          policy: editPolicy,
+                          allowedRecipientDomains: editDomains.split(",").map((d) => d.trim()).filter(Boolean),
+                          maxInboxes: Number(editMaxInboxes) || 10,
+                          dailySendLimit: Number(editDailyCap) || 100,
+                        })
+                      }
+                    >
+                      <ShieldCheck className="h-4 w-4 mr-1.5" />
+                      Save changes
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      disabled={busy}
+                      onClick={() => setPendingStepUp({ type: "delete_agent", agentId: selectedAgent.id })}
+                    >
+                      <Trash2 className="h-4 w-4 mr-1.5" />
+                      Remove assistant
+                    </Button>
+                  </div>
+                )}
               </TabsContent>
             )}
           </Tabs>
         </section>
       </div>
 
-      {/* Create Agent Dialog */}
+      {/* Connect an app (Developer quickstart tucked cleanly away) */}
+      <Dialog open={connectOpen} onOpenChange={setConnectOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Connect an app or automation</DialogTitle>
+            <DialogDescription>
+              Share these details with your developer to create email addresses, read replies, and send mail using an assistant’s access key.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 text-xs">
+            <div className="space-y-1.5">
+              <p className="font-medium text-foreground">Base URL</p>
+              <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2">
+                <code className="flex-1 break-all font-mono">{apiEndpoint}</code>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Copy base URL"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(apiEndpoint)
+                    setCopiedEndpoint(true)
+                    setTimeout(() => setCopiedEndpoint(false), 2000)
+                  }}
+                >
+                  {copiedEndpoint ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                </Button>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <p className="font-medium text-foreground">Example: create an email address</p>
+              <pre className="rounded-lg bg-muted p-3 font-mono overflow-x-auto leading-relaxed">
+{`curl -X POST ${apiEndpoint}/inboxes \\
+  -H "Authorization: Bearer rv_ag_YOUR_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"emailPrefix":"onboarding","ttlDays":30}'`}
+              </pre>
+            </div>
+            <p className="text-muted-foreground">
+              Available endpoints: <code className="font-mono">/inboxes</code>, <code className="font-mono">/inboxes/:id/messages?extract=codes</code>, <code className="font-mono">/inboxes/:id/threads/:threadId</code>, <code className="font-mono">/inboxes/:id/drafts</code>, and <code className="font-mono">/inboxes/:id/send</code>.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button onClick={() => setConnectOpen(false)}>Done</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Create Assistant Dialog */}
       <Dialog open={newAgentOpen} onOpenChange={setNewAgentOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create agent</DialogTitle>
+            <DialogTitle>New assistant</DialogTitle>
             <DialogDescription>
-              Each agent gets its own API keys, email inboxes, policy guardrails, and activity timeline.
+              Set up a named profile to group email addresses, access keys, safety rules, and activity logs.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="new-agent-name">Agent name</Label>
+              <Label htmlFor="new-agent-name">Name</Label>
               <Input
                 id="new-agent-name"
                 value={agentName}
                 onChange={(e) => setAgentName(e.target.value)}
-                placeholder="e.g. Onboarding Bot"
+                placeholder="e.g. Onboarding Assistant"
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="new-agent-desc">Description (optional)</Label>
+              <Label htmlFor="new-agent-desc">What it’s used for (optional)</Label>
               <Input
                 id="new-agent-desc"
                 value={agentDesc}
                 onChange={(e) => setAgentDesc(e.target.value)}
-                placeholder="Handles signup verification and welcome drafts"
+                placeholder="Handles signup codes and prepares welcome replies"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label>Default policy</Label>
+                <Label>Default permission</Label>
                 <Select value={agentPolicy} onValueChange={(v) => setAgentPolicy(v as AgentPolicy)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="draft-only">Draft-Only</SelectItem>
-                    <SelectItem value="allow">Allow All</SelectItem>
-                    <SelectItem value="disabled">Disabled</SelectItem>
+                    <SelectItem value="draft-only">Drafts only (safe mode)</SelectItem>
+                    <SelectItem value="allow">Can send &amp; manage</SelectItem>
+                    <SelectItem value="disabled">Turned off</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="new-agent-max">Max inboxes</Label>
+                <Label htmlFor="new-agent-max">Max email addresses</Label>
                 <Input id="new-agent-max" type="number" min={1} max={500} value={agentMaxInboxes} onChange={(e) => setAgentMaxInboxes(e.target.value)} />
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="new-agent-cap">Daily send cap</Label>
+                <Label htmlFor="new-agent-cap">Daily sending limit</Label>
                 <Input id="new-agent-cap" type="number" min={0} max={5000} value={agentDailyCap} onChange={(e) => setAgentDailyCap(e.target.value)} />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="new-agent-domains">Allowed domains</Label>
-                <Input id="new-agent-domains" value={agentDomains} onChange={(e) => setAgentDomains(e.target.value)} placeholder="Optional CSV" />
+                <Label htmlFor="new-agent-domains">Approved domains (optional)</Label>
+                <Input id="new-agent-domains" value={agentDomains} onChange={(e) => setAgentDomains(e.target.value)} placeholder="acme.com, partner.org" />
               </div>
             </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setNewAgentOpen(false)}>Cancel</Button>
             <Button onClick={() => void handleCreateAgent()} disabled={busy || !agentName.trim()}>
-              Create agent
+              Create assistant
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Create Inbox Dialog */}
+      {/* Add Email Address Dialog */}
       <Dialog open={newInboxOpen} onOpenChange={setNewInboxOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create agent inbox</DialogTitle>
+            <DialogTitle>Add email address</DialogTitle>
             <DialogDescription>
-              Provision a dedicated email address on {domain || "your verified domain"} for {selectedAgent?.name}.
+              Create a dedicated address on {domain || "your verified domain"} for {selectedAgent?.name}.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="inbox-prefix">Address prefix</Label>
+              <Label htmlFor="inbox-prefix">Address</Label>
               <div className="flex items-center gap-2">
                 <Input
                   id="inbox-prefix"
                   value={inboxPrefix}
                   onChange={(e) => setInboxPrefix(e.target.value)}
-                  placeholder="ops-bot"
+                  placeholder="onboarding"
                 />
-                <span className="text-xs font-mono text-muted-foreground shrink-0">@{domain || "domain.com"}</span>
+                <span className="text-xs text-muted-foreground shrink-0">@{domain || "domain.com"}</span>
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="inbox-display">Display name (optional)</Label>
+              <Label htmlFor="inbox-display">Sender name (optional)</Label>
               <Input
                 id="inbox-display"
                 value={inboxDisplayName}
                 onChange={(e) => setInboxDisplayName(e.target.value)}
-                placeholder="Onboarding Bot"
+                placeholder="Onboarding Assistant"
               />
             </div>
             <div className="space-y-1.5">
-              <Label>Auto-expire (TTL)</Label>
+              <Label>Auto-delete after</Label>
               <Select value={inboxTtl} onValueChange={setInboxTtl}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">Never</SelectItem>
+                  <SelectItem value="none">Keep forever</SelectItem>
                   <SelectItem value="7">7 days</SelectItem>
                   <SelectItem value="30">30 days</SelectItem>
                   <SelectItem value="90">90 days</SelectItem>
@@ -1189,34 +1311,34 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
           <DialogFooter>
             <Button variant="outline" onClick={() => setNewInboxOpen(false)}>Cancel</Button>
             <Button onClick={() => void handleCreateInbox()} disabled={busy || !inboxPrefix.trim()}>
-              Create inbox
+              Create address
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Create API Key Dialog */}
+      {/* Create Access Key Dialog */}
       <Dialog open={newKeyOpen} onOpenChange={setNewKeyOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create API key</DialogTitle>
+            <DialogTitle>New access key</DialogTitle>
             <DialogDescription>
-              Scoped bearer key for {selectedAgent?.name}. You will verify MFA before the key is issued.
+              Choose what {selectedAgent?.name} can do with this key. You will confirm with MFA before it is created.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="key-name">Key label</Label>
+              <Label htmlFor="key-name">Label</Label>
               <Input
                 id="key-name"
                 value={keyName}
                 onChange={(e) => setKeyName(e.target.value)}
-                placeholder="Production worker"
+                placeholder="e.g. Live website signup helper"
               />
             </div>
             <div className="space-y-2">
-              <Label>Scopes</Label>
-              <div className="space-y-2 rounded-lg border p-3">
+              <Label>Permissions</Label>
+              <div className="space-y-2.5 rounded-lg border border-border/80 p-3">
                 {AGENT_SCOPES.map((scope) => {
                   const checked = keyScopes.includes(scope)
                   return (
@@ -1232,8 +1354,8 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
                         className="mt-0.5 accent-foreground"
                       />
                       <span>
-                        <span className="font-mono font-medium">{scope}</span>
-                        <span className="block text-muted-foreground">{SCOPE_DESCRIPTIONS[scope]}</span>
+                        <span className="font-medium text-foreground">{PERMISSION_COPY[scope].title}</span>
+                        <span className="block text-muted-foreground">{PERMISSION_COPY[scope].detail}</span>
                       </span>
                     </label>
                   )
@@ -1241,7 +1363,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label>Expiration</Label>
+              <Label>Expires after</Label>
               <Select value={keyDays} onValueChange={(v) => setKeyDays(v as typeof keyDays)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -1274,13 +1396,13 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
         </DialogContent>
       </Dialog>
 
-      {/* Reveal Key Dialog (shown once) */}
+      {/* Reveal Key Dialog */}
       <Dialog open={Boolean(revealedKey)} onOpenChange={(o) => { if (!o) { setRevealedKey(null); setCopiedKey(false) } }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Copy your new API key</DialogTitle>
+            <DialogTitle>Save your access key</DialogTitle>
             <DialogDescription>
-              This key will only be shown once. Store it securely in your secret manager.
+              This key is only shown once. Store it somewhere safe and never share it in public code or chat.
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center gap-2 rounded-lg bg-muted p-3">
@@ -1288,6 +1410,7 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
             <Button
               size="icon-sm"
               variant="ghost"
+              aria-label="Copy access key"
               onClick={async () => {
                 if (!revealedKey) return
                 await navigator.clipboard.writeText(revealedKey)
@@ -1304,17 +1427,37 @@ export function AgentInboxesPanel({ orgId, domain }: { orgId: string; domain: st
         </DialogContent>
       </Dialog>
 
+      {/* Confirm Retire Inbox */}
+      <AlertDialog open={Boolean(retiringInbox)} onOpenChange={(o) => { if (!o) setRetiringInbox(null) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Retire {retiringInbox?.primaryEmail}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This email address will stop receiving and sending mail right away. Activity history remains in your timeline.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleRetireInbox()}>Retire address</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <StepUpMfaDialog
         open={Boolean(pendingStepUp)}
         onOpenChange={(open) => { if (!open) setPendingStepUp(null) }}
         actionLabel={
-          pendingStepUp?.type === "create_key"
-            ? "Create agent API key"
-            : pendingStepUp?.type === "revoke_key"
-              ? "Revoke agent API key"
-              : pendingStepUp?.type === "delete_agent"
-                ? "Delete agent"
-                : "Update agent policy"
+          pendingStepUp?.type === "toggle_org"
+            ? pendingStepUp.enabled
+              ? "Turn on organization agent access"
+              : "Turn off organization agent access"
+            : pendingStepUp?.type === "create_key"
+              ? "Create access key"
+              : pendingStepUp?.type === "revoke_key"
+                ? "Revoke access key"
+                : pendingStepUp?.type === "delete_agent"
+                  ? "Remove assistant"
+                  : "Save assistant permissions"
         }
         onVerified={(token) => void executeStepUp(token)}
       />

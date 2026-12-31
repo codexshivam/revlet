@@ -1,4 +1,55 @@
 import { z } from 'zod';
+import { hasMailAccess } from './revenuecat-plans';
+
+export class AgentError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string
+  ) {
+    super(message);
+    this.name = 'AgentError';
+  }
+}
+
+export function todayUtcKey(now = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+export function isOrgEligibleForAgents(orgData: Record<string, unknown> | undefined): boolean {
+  if (!orgData) return false;
+  const status = String(orgData.status || '').toLowerCase();
+  if (status === 'suspended' || status === 'pending deletion') return false;
+  return orgData.mailServiceActive === true && hasMailAccess(orgData);
+}
+
+const CODE_CONTEXT_RE =
+  /(?:code|otp|pin|passcode|verification|verify|token|security)\D{0,24}\b([0-9]{4,8})\b/gi;
+const URL_RE = /https:\/\/[^\s<>"')\]}]+/gi;
+const VERIFY_LINK_RE = /(?:verify|confirm|login|signin|sign-in|magic|auth|reset|activate|token|code)/i;
+const IGNORED_LINK_RE = /(?:unsubscribe|privacy|terms|mailto:|preferences|help\.|support\.)/i;
+
+export function extractVerificationCodes(text: string): { codes: string[]; links: string[] } {
+  const input = (text || '').slice(0, 20_000);
+  const codes = new Set<string>();
+  const links = new Set<string>();
+
+  for (const match of input.matchAll(CODE_CONTEXT_RE)) {
+    const candidate = match[1];
+    if (candidate && codes.size < 5) {
+      codes.add(candidate);
+    }
+  }
+
+  for (const match of input.matchAll(URL_RE)) {
+    const raw = match[0].replace(/[.,;:!?]+$/, '');
+    if (VERIFY_LINK_RE.test(raw) && !IGNORED_LINK_RE.test(raw) && links.size < 5) {
+      links.add(raw);
+    }
+  }
+
+  return { codes: [...codes], links: [...links] };
+}
 
 export const AGENT_SCOPES = [
   'agent:inboxes',

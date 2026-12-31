@@ -2,10 +2,14 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { adminDb } from '@/firebase/admin';
 import {
   AGENT_KEY_PREFIX,
+  AgentError,
   effectiveAgentScopes,
+  isOrgEligibleForAgents,
+  isRecipientAllowed,
   matchesActivityFilter,
   normalizeAllowedDomains,
   slugifyAgentName,
+  todayUtcKey,
   type AgentActivityAction,
   type AgentActivityFilter,
   type AgentActivityStatus,
@@ -22,6 +26,16 @@ import {
 } from '@/lib/mail-internal';
 import { hashMailPasswordAsync } from '@/lib/security/mail-crypto';
 import { validateEmailLocalPart } from '@/lib/email/shared';
+
+const ACTIVITY_TTL_MS = 90 * 86_400_000;
+const USAGE_TTL_MS = 7 * 86_400_000;
+
+export interface AgentOrgSettings {
+  enabled: boolean;
+  defaultPolicy: AgentPolicy;
+  updatedAt: number | null;
+  updatedBy: string | null;
+}
 
 export interface AgentRecord {
   id: string;
@@ -92,6 +106,10 @@ function agentsCol(orgId: string) {
   return orgRef(orgId).collection('agents');
 }
 
+function settingsRef(orgId: string) {
+  return orgRef(orgId).collection('mailAgentSettings').doc('default');
+}
+
 function activityCol(orgId: string) {
   return orgRef(orgId).collection('agentActivity');
 }
@@ -102,6 +120,53 @@ function keysCol() {
 
 export function hashAgentKey(rawKey: string): string {
   return createHash('sha256').update(rawKey).digest('hex');
+}
+
+export async function getAgentOrgSettings(orgId: string): Promise<AgentOrgSettings> {
+  const snap = await settingsRef(orgId).get();
+  if (!snap.exists) {
+    return {
+      enabled: true,
+      defaultPolicy: 'draft-only',
+      updatedAt: null,
+      updatedBy: null,
+    };
+  }
+  const d = snap.data()!;
+  return {
+    enabled: d.enabled !== false,
+    defaultPolicy: (['allow', 'draft-only', 'disabled'].includes(String(d.defaultPolicy))
+      ? d.defaultPolicy
+      : 'draft-only') as AgentPolicy,
+    updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : null,
+    updatedBy: d.updatedBy ? String(d.updatedBy) : null,
+  };
+}
+
+export async function setAgentOrgSettings(params: {
+  orgId: string;
+  enabled: boolean;
+  defaultPolicy: AgentPolicy;
+  actorUid: string;
+  actorEmail: string;
+}): Promise<AgentOrgSettings> {
+  const now = Date.now();
+  const payload = {
+    enabled: Boolean(params.enabled),
+    defaultPolicy: params.defaultPolicy,
+    updatedAt: now,
+    updatedBy: params.actorUid,
+  };
+  await settingsRef(params.orgId).set(payload, { merge: true });
+  await logMailAuditEvent({
+    orgId: params.orgId,
+    actorUid: params.actorUid,
+    actorEmail: params.actorEmail,
+    action: 'AGENT_ORG_POLICY_UPDATED',
+    target: 'mailAgentSettings',
+    metadata: { enabled: payload.enabled, defaultPolicy: payload.defaultPolicy },
+  });
+  return payload;
 }
 
 export async function recordAgentActivity(params: {
@@ -141,7 +206,10 @@ export async function recordAgentActivity(params: {
     actorUid: params.actorUid ?? null,
     actorEmail: params.actorEmail ?? null,
   };
-  await docRef.set(record);
+  await docRef.set({
+    ...record,
+    expireAt: new Date(now + ACTIVITY_TTL_MS),
+  });
   return record;
 }
 
@@ -221,11 +289,12 @@ export async function listAgentInboxes(orgId: string, agentId?: string): Promise
 }
 
 export async function getAgentInboxesOverview(orgId: string) {
-  const [agents, keys, inboxes, recentActivity] = await Promise.all([
+  const [agents, keys, inboxes, recentActivity, orgSettings] = await Promise.all([
     listAgents(orgId),
     listAgentApiKeys(orgId),
     listAgentInboxes(orgId),
-    listAgentActivity(orgId, {}, 100),
+    listAgentActivity(orgId, {}, 120),
+    getAgentOrgSettings(orgId),
   ]);
 
   const now = Date.now();
@@ -249,6 +318,7 @@ export async function getAgentInboxesOverview(orgId: string) {
   });
 
   return {
+    orgSettings,
     agents: enrichedAgents,
     keys,
     inboxes,
@@ -277,7 +347,7 @@ export async function createAgent(params: {
 }): Promise<AgentRecord> {
   const now = Date.now();
   const cleanName = params.name.trim().slice(0, 80);
-  if (!cleanName) throw new Error('Agent name is required.');
+  if (!cleanName) throw new AgentError(400, 'INVALID_NAME', 'Agent name is required.');
   const slug = slugifyAgentName(cleanName);
   const docRef = agentsCol(params.orgId).doc();
   const record: AgentRecord = {
@@ -302,7 +372,7 @@ export async function createAgent(params: {
     agentName: record.name,
     action: 'agent.created',
     status: 'ok',
-    summary: `Created agent "${record.name}" (${record.policy})`,
+    summary: `Created assistant "${record.name}"`,
     metadata: {
       policy: record.policy,
       maxInboxes: record.maxInboxes,
@@ -337,14 +407,14 @@ export async function updateAgent(params: {
 }): Promise<AgentRecord> {
   const ref = agentsCol(params.orgId).doc(params.agentId);
   const snap = await ref.get();
-  if (!snap.exists) throw new Error('Agent not found.');
+  if (!snap.exists) throw new AgentError(404, 'AGENT_NOT_FOUND', 'Agent not found.');
   const existing = snap.data()!;
   const now = Date.now();
   const patch: Record<string, unknown> = { updatedAt: now };
 
   if (params.name !== undefined) {
     const clean = params.name.trim().slice(0, 80);
-    if (!clean) throw new Error('Agent name cannot be empty.');
+    if (!clean) throw new AgentError(400, 'INVALID_NAME', 'Agent name cannot be empty.');
     patch.name = clean;
     patch.slug = slugifyAgentName(clean);
   }
@@ -381,10 +451,10 @@ export async function updateAgent(params: {
 
   const summary =
     action === 'agent.paused'
-      ? `Paused agent "${merged.name}"`
+      ? `Paused assistant "${merged.name}"`
       : action === 'agent.resumed'
-        ? `Resumed agent "${merged.name}"`
-        : `Updated policy/settings for "${merged.name}" (${merged.policy})`;
+        ? `Resumed assistant "${merged.name}"`
+        : `Updated permissions for "${merged.name}"`;
 
   await recordAgentActivity({
     orgId: params.orgId,
@@ -396,6 +466,14 @@ export async function updateAgent(params: {
     metadata: patch,
     actorUid: params.actorUid,
     actorEmail: params.actorEmail,
+  });
+  await logMailAuditEvent({
+    orgId: params.orgId,
+    actorUid: params.actorUid,
+    actorEmail: params.actorEmail,
+    action: 'AGENT_UPDATED',
+    target: merged.name,
+    metadata: { agentId: merged.id, changedFields: Object.keys(patch) },
   });
 
   return merged;
@@ -409,26 +487,27 @@ export async function deleteAgent(params: {
 }): Promise<{ ok: true }> {
   const ref = agentsCol(params.orgId).doc(params.agentId);
   const snap = await ref.get();
-  if (!snap.exists) throw new Error('Agent not found.');
+  if (!snap.exists) throw new AgentError(404, 'AGENT_NOT_FOUND', 'Agent not found.');
   const name = String(snap.get('name') || params.agentId);
   const now = Date.now();
 
-  // Revoke all API keys belonging to this agent
   const keySnap = await keysCol()
     .where('orgId', '==', params.orgId)
     .where('agentId', '==', params.agentId)
     .get();
   const batch = adminDb.batch();
+  let revokedKeys = 0;
   for (const k of keySnap.docs) {
     if (k.get('revokedAt') == null) {
-      batch.update(k.ref, { revokedAt: now });
+      batch.update(k.ref, { revokedAt: now, expireAt: new Date(now + 86_400_000) });
+      revokedKeys += 1;
     }
   }
   batch.delete(ref);
   await batch.commit();
 
-  // Retire active agent inboxes best-effort
   const inboxes = await listAgentInboxes(params.orgId, params.agentId);
+  let retiredInboxes = 0;
   for (const inbox of inboxes) {
     if (inbox.status === 'active') {
       await retireAgentInbox({
@@ -439,6 +518,7 @@ export async function deleteAgent(params: {
         actorEmail: params.actorEmail,
         silentActivity: true,
       }).catch(() => {});
+      retiredInboxes += 1;
     }
   }
 
@@ -448,10 +528,18 @@ export async function deleteAgent(params: {
     agentName: name,
     action: 'agent.deleted',
     status: 'ok',
-    summary: `Deleted agent "${name}", revoked ${keySnap.size} key(s), retired ${inboxes.filter((i) => i.status === 'active').length} inbox(es)`,
-    metadata: { keysRevoked: keySnap.size, inboxesCount: inboxes.length },
+    summary: `Removed assistant "${name}", disabled ${revokedKeys} key(s) and retired ${retiredInboxes} inbox(es)`,
+    metadata: { keysRevoked: revokedKeys, inboxesRetired: retiredInboxes },
     actorUid: params.actorUid,
     actorEmail: params.actorEmail,
+  });
+  await logMailAuditEvent({
+    orgId: params.orgId,
+    actorUid: params.actorUid,
+    actorEmail: params.actorEmail,
+    action: 'AGENT_DELETED',
+    target: name,
+    metadata: { agentId: params.agentId, keysRevoked: revokedKeys, inboxesRetired: retiredInboxes },
   });
 
   return { ok: true };
@@ -467,11 +555,11 @@ export async function createAgentApiKey(params: {
   actorEmail: string;
 }): Promise<{ key: string; record: AgentApiKeyRecord }> {
   const agentSnap = await agentsCol(params.orgId).doc(params.agentId).get();
-  if (!agentSnap.exists) throw new Error('Agent not found.');
+  if (!agentSnap.exists) throw new AgentError(404, 'AGENT_NOT_FOUND', 'Agent not found.');
   const agentName = String(agentSnap.get('name') || params.agentId);
 
   const cleanName = params.name.trim().slice(0, 80);
-  if (!cleanName) throw new Error('API key name is required.');
+  if (!cleanName) throw new AgentError(400, 'INVALID_NAME', 'Access key label is required.');
 
   const existing = await listAgentApiKeys(params.orgId, params.agentId);
   const now = Date.now();
@@ -479,7 +567,7 @@ export async function createAgentApiKey(params: {
     (k) => k.revokedAt === null && (k.expiresAt === null || k.expiresAt > now)
   ).length;
   if (activeCount >= 20) {
-    throw new Error('Maximum of 20 active API keys per agent reached.');
+    throw new AgentError(409, 'KEY_LIMIT_REACHED', 'Maximum of 20 active access keys per assistant reached.');
   }
 
   const rawKey = AGENT_KEY_PREFIX + randomBytes(32).toString('base64url');
@@ -514,10 +602,18 @@ export async function createAgentApiKey(params: {
     apiKeyId: keyId,
     action: 'key.created',
     status: 'ok',
-    summary: `Created API key "${cleanName}" (${keyPrefix})`,
+    summary: `Created access key "${cleanName}"`,
     metadata: { keyId, keyPrefix, scopes: record.scopes, expiresAt },
     actorUid: params.actorUid,
     actorEmail: params.actorEmail,
+  });
+  await logMailAuditEvent({
+    orgId: params.orgId,
+    actorUid: params.actorUid,
+    actorEmail: params.actorEmail,
+    action: 'AGENT_KEY_CREATED',
+    target: agentName,
+    metadata: { agentId: params.agentId, keyId, keyPrefix, scopes: record.scopes },
   });
 
   return { key: rawKey, record };
@@ -534,11 +630,11 @@ export async function revokeAgentApiKey(params: {
     .where('id', '==', params.keyId)
     .limit(1)
     .get();
-  if (snap.empty) throw new Error('API key not found.');
+  if (snap.empty) throw new AgentError(404, 'KEY_NOT_FOUND', 'Access key not found.');
   const doc = snap.docs[0];
   const d = doc.data();
   const now = Date.now();
-  await doc.ref.update({ revokedAt: now });
+  await doc.ref.update({ revokedAt: now, expireAt: new Date(now + 86_400_000) });
 
   await recordAgentActivity({
     orgId: params.orgId,
@@ -546,10 +642,18 @@ export async function revokeAgentApiKey(params: {
     apiKeyId: params.keyId,
     action: 'key.revoked',
     status: 'ok',
-    summary: `Revoked API key "${String(d.name || params.keyId)}" (${String(d.keyPrefix || AGENT_KEY_PREFIX)})`,
-    metadata: { keyId: params.keyId },
+    summary: `Revoked access key "${String(d.name || params.keyId)}"`,
+    metadata: { keyId: params.keyId, keyPrefix: String(d.keyPrefix || '') },
     actorUid: params.actorUid,
     actorEmail: params.actorEmail,
+  });
+  await logMailAuditEvent({
+    orgId: params.orgId,
+    actorUid: params.actorUid,
+    actorEmail: params.actorEmail,
+    action: 'AGENT_KEY_REVOKED',
+    target: String(d.name || params.keyId),
+    metadata: { agentId: String(d.agentId || ''), keyId: params.keyId },
   });
 
   return { ok: true };
@@ -566,22 +670,26 @@ export async function createAgentInbox(params: {
   actorEmail?: string | null;
   apiKeyId?: string | null;
 }): Promise<AgentInboxRecord> {
-  const agentSnap = await agentsCol(params.orgId).doc(params.agentId).get();
-  if (!agentSnap.exists) throw new Error('Agent not found.');
-  const agentData = agentSnap.data()!;
-  if (agentData.status === 'revoked') throw new Error('Agent has been revoked.');
+  if (!isOrgEligibleForAgents(params.orgData)) {
+    throw new AgentError(403, 'ORG_MAIL_INACTIVE', 'Email service is inactive or billing requires attention.');
+  }
 
-  const existingInboxes = await listAgentInboxes(params.orgId, params.agentId);
-  const activeCount = existingInboxes.filter((i) => i.status === 'active').length;
-  const maxInboxes = Number(agentData.maxInboxes ?? 10);
-  if (activeCount >= maxInboxes) {
-    throw new Error(`Agent inbox limit reached (${maxInboxes}).`);
+  const orgSettings = await getAgentOrgSettings(params.orgId);
+  if (!orgSettings.enabled) {
+    throw new AgentError(403, 'AGENTS_DISABLED', 'Agent access is turned off for this organization.');
+  }
+
+  const agentSnap = await agentsCol(params.orgId).doc(params.agentId).get();
+  if (!agentSnap.exists) throw new AgentError(404, 'AGENT_NOT_FOUND', 'Agent not found.');
+  const agentData = agentSnap.data()!;
+  if (agentData.status !== 'active') {
+    throw new AgentError(403, 'AGENT_PAUSED', 'This assistant is paused or removed.');
   }
 
   const domain = await assertActiveMailDomainBinding(params.orgId, params.orgData);
-  const prefixCheck = validateEmailLocalPart(params.emailPrefix, 'Inbox prefix');
+  const prefixCheck = validateEmailLocalPart(params.emailPrefix, 'Email prefix');
   if (!prefixCheck.valid) {
-    throw new Error(prefixCheck.error || 'Invalid inbox address.');
+    throw new AgentError(400, 'INVALID_ADDRESS', prefixCheck.error || 'Invalid email address.');
   }
 
   const primaryEmail = `${prefixCheck.prefix}@${domain}`;
@@ -589,11 +697,23 @@ export async function createAgentInbox(params: {
     .trim()
     .slice(0, 120);
 
+  if (params.ttlDays != null && (params.ttlDays < 1 || params.ttlDays > 365)) {
+    throw new AgentError(400, 'INVALID_TTL', 'Auto-delete window must be between 1 and 365 days.');
+  }
+
   const releaseRouting = await reserveMailRoutingChange(params.orgId, [primaryEmail]);
   try {
+    // Re-check inbox limit inside the routing lock to prevent concurrent limit bypass.
+    const existingInboxes = await listAgentInboxes(params.orgId, params.agentId);
+    const activeCount = existingInboxes.filter((i) => i.status === 'active').length;
+    const maxInboxes = Number(agentData.maxInboxes ?? 10);
+    if (activeCount >= maxInboxes) {
+      throw new AgentError(409, 'INBOX_LIMIT_REACHED', `This assistant has reached its limit of ${maxInboxes} email addresses.`);
+    }
+
     const conflictError = await isEmailAddressTakenInOrg(params.orgId, primaryEmail);
     if (conflictError) {
-      throw new Error(conflictError);
+      throw new AgentError(409, 'ADDRESS_TAKEN', conflictError);
     }
 
     const stalwartAccountId = await syncStalwartUserPrincipal({
@@ -610,10 +730,9 @@ export async function createAgentInbox(params: {
     const nowMs = Date.now();
     const ttlExpiresAt =
       typeof params.ttlDays === 'number' && params.ttlDays > 0
-        ? nowMs + Math.min(365, Math.floor(params.ttlDays)) * 86_400_000
+        ? nowMs + Math.floor(params.ttlDays) * 86_400_000
         : null;
 
-    // Strong random internal password — agent authenticates via scoped API key, never password login
     const internalSecret = randomBytes(32).toString('base64url');
     const docRef = await orgRef(params.orgId)
       .collection('mailUsers')
@@ -645,11 +764,21 @@ export async function createAgentInbox(params: {
       apiKeyId: params.apiKeyId ?? null,
       action: 'inbox.created',
       status: 'ok',
-      summary: `Created inbox ${primaryEmail}`,
+      summary: `Created email address ${primaryEmail}`,
       metadata: { displayName, ttlExpiresAt },
       actorUid: params.actorUid ?? null,
       actorEmail: params.actorEmail ?? null,
     });
+    if (params.actorUid) {
+      await logMailAuditEvent({
+        orgId: params.orgId,
+        actorUid: params.actorUid,
+        actorEmail: params.actorEmail || '',
+        action: 'AGENT_INBOX_CREATED',
+        target: primaryEmail,
+        metadata: { agentId: params.agentId, inboxId: docRef.id, ttlExpiresAt },
+      });
+    }
 
     return {
       id: docRef.id,
@@ -678,10 +807,10 @@ export async function retireAgentInbox(params: {
 }): Promise<{ ok: true }> {
   const ref = orgRef(params.orgId).collection('mailUsers').doc(params.inboxId);
   const snap = await ref.get();
-  if (!snap.exists) throw new Error('Agent inbox not found.');
+  if (!snap.exists) throw new AgentError(404, 'INBOX_NOT_FOUND', 'Agent email address not found.');
   const d = snap.data()!;
   if (d.accountType !== 'agent' || d.agentId !== params.agentId) {
-    throw new Error('Inbox does not belong to this agent.');
+    throw new AgentError(403, 'INBOX_FORBIDDEN', 'This email address does not belong to this assistant.');
   }
 
   const primaryEmail = String(d.primaryEmail || '');
@@ -716,14 +845,152 @@ export async function retireAgentInbox(params: {
       apiKeyId: params.apiKeyId ?? null,
       action: 'inbox.retired',
       status: 'ok',
-      summary: `Retired inbox ${primaryEmail}`,
+      summary: `Retired email address ${primaryEmail}`,
       metadata: {},
       actorUid: params.actorUid ?? null,
       actorEmail: params.actorEmail ?? null,
     });
+    if (params.actorUid) {
+      await logMailAuditEvent({
+        orgId: params.orgId,
+        actorUid: params.actorUid,
+        actorEmail: params.actorEmail || '',
+        action: 'AGENT_INBOX_RETIRED',
+        target: primaryEmail,
+        metadata: { agentId: params.agentId, inboxId: params.inboxId },
+      });
+    }
   }
 
   return { ok: true };
+}
+
+export async function resolveOwnedAgentInbox(orgId: string, agentId: string, inboxId: string) {
+  const snap = await orgRef(orgId).collection('mailUsers').doc(inboxId).get();
+  if (!snap.exists) throw new AgentError(404, 'INBOX_NOT_FOUND', 'Email address not found.');
+  const d = snap.data()!;
+  if (d.accountType !== 'agent' || d.agentId !== agentId || d.status !== 'active') {
+    throw new AgentError(403, 'INBOX_FORBIDDEN', 'Email address is unavailable for this assistant.');
+  }
+  return {
+    inboxId: snap.id,
+    primaryEmail: String(d.primaryEmail || ''),
+    displayName: String(d.displayName || ''),
+    stalwartAccountId: d.stalwartAccountId ? String(d.stalwartAccountId) : null,
+  };
+}
+
+export async function consumeAgentDailySend(params: {
+  orgId: string;
+  agentId: string;
+  dailySendLimit: number;
+  recipientCount: number;
+}): Promise<{ allowed: boolean; remaining: number; limit: number; used: number }> {
+  const count = Math.max(1, Math.floor(params.recipientCount));
+  const limit = Math.max(0, Math.floor(params.dailySendLimit));
+  const dayKey = todayUtcKey();
+  const usageRef = agentsCol(params.orgId).doc(params.agentId).collection('dailyUsage').doc(dayKey);
+
+  return adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(usageRef);
+    const current = Number(snap.get('count') || 0);
+    if (current + count > limit) {
+      return { allowed: false, remaining: Math.max(0, limit - current), limit, used: current };
+    }
+    const next = current + count;
+    tx.set(
+      usageRef,
+      {
+        dayKey,
+        count: next,
+        updatedAt: Date.now(),
+        expireAt: new Date(Date.now() + USAGE_TTL_MS),
+      },
+      { merge: true }
+    );
+    return { allowed: true, remaining: Math.max(0, limit - next), limit, used: next };
+  });
+}
+
+export async function checkAndConsumeAgentSend(params: {
+  orgId: string;
+  agentId: string;
+  agentName: string;
+  apiKeyId: string;
+  policy: AgentPolicy;
+  scopes: AgentScope[];
+  allowedRecipientDomains: string[];
+  dailySendLimit: number;
+  inboxId: string;
+  recipients: string[];
+  subject?: string;
+}) {
+  const inbox = await resolveOwnedAgentInbox(params.orgId, params.agentId, params.inboxId);
+  if (params.policy !== 'allow' || !params.scopes.includes('agent:send')) {
+    await recordAgentActivity({
+      orgId: params.orgId,
+      agentId: params.agentId,
+      agentName: params.agentName,
+      inboxId: inbox.inboxId,
+      inboxEmail: inbox.primaryEmail,
+      apiKeyId: params.apiKeyId,
+      action: 'policy.blocked',
+      status: 'blocked',
+      summary: `Blocked send from ${inbox.primaryEmail} (drafts only policy)`,
+      metadata: { to: params.recipients, subject: params.subject || '', reason: 'draft_only_policy' },
+    });
+    throw new AgentError(403, 'SEND_POLICY_BLOCKED', 'This assistant is restricted to drafts only.');
+  }
+
+  const disallowed = params.recipients.filter(
+    (email) => !isRecipientAllowed(email, params.allowedRecipientDomains)
+  );
+  if (disallowed.length > 0) {
+    await recordAgentActivity({
+      orgId: params.orgId,
+      agentId: params.agentId,
+      agentName: params.agentName,
+      inboxId: inbox.inboxId,
+      inboxEmail: inbox.primaryEmail,
+      apiKeyId: params.apiKeyId,
+      action: 'policy.blocked',
+      status: 'blocked',
+      summary: `Blocked send to unapproved domain (${disallowed[0]})`,
+      metadata: { to: disallowed, subject: params.subject || '', reason: 'recipient_domain_blocked' },
+    });
+    throw new AgentError(403, 'RECIPIENT_BLOCKED', `Recipient domain not approved: ${disallowed[0]}`);
+  }
+
+  const quota = await consumeAgentDailySend({
+    orgId: params.orgId,
+    agentId: params.agentId,
+    dailySendLimit: params.dailySendLimit,
+    recipientCount: params.recipients.length,
+  });
+  if (!quota.allowed) {
+    await recordAgentActivity({
+      orgId: params.orgId,
+      agentId: params.agentId,
+      agentName: params.agentName,
+      inboxId: inbox.inboxId,
+      inboxEmail: inbox.primaryEmail,
+      apiKeyId: params.apiKeyId,
+      action: 'policy.blocked',
+      status: 'blocked',
+      summary: `Blocked send from ${inbox.primaryEmail} (daily send limit reached)`,
+      metadata: { to: params.recipients, subject: params.subject || '', reason: 'daily_limit_reached', limit: quota.limit },
+    });
+    throw new AgentError(429, 'DAILY_LIMIT_REACHED', `Daily send limit reached (${quota.limit}).`);
+  }
+
+  return {
+    allowed: true as const,
+    inboxId: inbox.inboxId,
+    inboxEmail: inbox.primaryEmail,
+    displayName: inbox.displayName,
+    stalwartAccountId: inbox.stalwartAccountId,
+    remainingDaily: quota.remaining,
+  };
 }
 
 export async function listAgentActivity(
@@ -782,27 +1049,38 @@ export async function verifyAgentApiKey(hash: string) {
   const agentId = String(d.agentId || '');
   if (!orgId || !agentId) return null;
 
-  const [orgSnap, agentSnap] = await Promise.all([
+  const [orgSnap, agentSnap, orgSettings] = await Promise.all([
     orgRef(orgId).get(),
     agentsCol(orgId).doc(agentId).get(),
+    getAgentOrgSettings(orgId),
   ]);
   if (!orgSnap.exists || !agentSnap.exists) return null;
   const orgData = orgSnap.data()!;
   const agentData = agentSnap.data()!;
-  if (orgData.mailServiceActive !== true) return null;
+
+  if (!isOrgEligibleForAgents(orgData)) return null;
+  if (!orgSettings.enabled) return { forbidden: true as const, policy: 'disabled' as AgentPolicy, reason: 'org_disabled' };
   if (agentData.status !== 'active') return null;
 
   const policy = (agentData.policy || 'draft-only') as AgentPolicy;
   const scopes = effectiveAgentScopes(Array.isArray(d.scopes) ? d.scopes : [], policy);
-  if (scopes.length === 0) return { forbidden: true as const, policy };
+  if (scopes.length === 0) return { forbidden: true as const, policy, reason: 'policy_disabled' };
 
-  // Update lastUsedAt asynchronously (non-blocking)
+  const usageSnap = await agentsCol(orgId)
+    .doc(agentId)
+    .collection('dailyUsage')
+    .doc(todayUtcKey(now))
+    .get()
+    .catch(() => null);
+  const dailySentToday = Number(usageSnap?.get('count') || 0);
+
   void doc.ref.update({ lastUsedAt: now }).catch(() => {});
 
   return {
     forbidden: false as const,
     orgId,
     orgData,
+    orgEnabled: orgSettings.enabled,
     agentId,
     agentName: String(agentData.name || agentId),
     apiKeyId: String(d.id || doc.id),
@@ -813,5 +1091,6 @@ export async function verifyAgentApiKey(hash: string) {
       : [],
     maxInboxes: Number(agentData.maxInboxes ?? 10),
     dailySendLimit: Number(agentData.dailySendLimit ?? 100),
+    dailySentToday,
   };
 }

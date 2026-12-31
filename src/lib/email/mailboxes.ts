@@ -26,6 +26,9 @@ export async function listMailUsers(idToken: string, orgId: string) {
     // a directory read. Permanent deletion is handled exclusively by the legal-hold-aware purge worker.
     for (const doc of snap.docs) {
       const d = doc.data();
+      if (d.accountType === 'agent') {
+        continue;
+      }
       if (d.status === 'deleted' && d.recoverableUntil) {
         const expiryMs = new Date(d.recoverableUntil).getTime();
         if (!Number.isNaN(expiryMs) && expiryMs <= nowMs) {

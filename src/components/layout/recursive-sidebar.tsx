@@ -12,6 +12,7 @@ import {
   ExternalLink,
   LifeBuoy,
   Inbox,
+  Bot,
   Ban,
   ShieldCheck,
   CreditCard,
@@ -112,6 +113,13 @@ export function RecursiveSidebar({
             href: "/services/email/shared-mailboxes",
             matchPrefixes: ["/services/email/shared-mailboxes"],
             sectionKey: "shared",
+          },
+          {
+            title: "Agent Inboxes",
+            icon: Bot,
+            href: "/services/email/agent-inboxes",
+            matchPrefixes: ["/services/email/agent-inboxes"],
+            sectionKey: "agents",
           },
           {
             title: "Paused & Deleted",

@@ -141,6 +141,10 @@ function getDaysRemaining(recoverableUntil: string | null): number {
 }
 
 const MailApiTools = dynamic(() => import("@/components/services/mail-api-tools").then(m => m.MailApiTools))
+const AgentInboxesPanel = dynamic(
+  () => import("@/components/services/agent-inboxes-panel").then((m) => m.AgentInboxesPanel),
+  { ssr: false }
+)
 
 const EMAIL_SECTIONS = [
   { value: "users", label: "Users & Alias", icon: Mail },
@@ -3371,6 +3375,12 @@ export default function EmailServiceAdminPage() {
           <TabsContent value="shared" className="mt-0">
             {selectedOrgId && (
               <EmailGovernancePanel key={selectedOrgId} orgId={selectedOrgId} domain={selectedOrg?.domain || ""} mode="shared" />
+            )}
+          </TabsContent>
+
+          <TabsContent value="agents" className="mt-0">
+            {selectedOrgId && (
+              <AgentInboxesPanel key={selectedOrgId} orgId={selectedOrgId} domain={selectedOrg?.domain || ""} />
             )}
           </TabsContent>
 

@@ -1,0 +1,249 @@
+'use server';
+
+import { verifyUserOrgAccess, assertStepUpMfa } from './auth-helper';
+import { enforceRateLimit } from '@/lib/security/rate-limit';
+import {
+  agentActivityActionSchema,
+  agentActivityStatusSchema,
+  agentPolicySchema,
+  agentScopesSchema,
+  agentStatusSchema,
+  type AgentActivityAction,
+  type AgentActivityStatus,
+  type AgentPolicy,
+  type AgentScope,
+  type AgentStatus,
+} from '@/lib/agent-inboxes-policy';
+import {
+  createAgent,
+  createAgentApiKey,
+  createAgentInbox,
+  deleteAgent,
+  getAgentInboxesOverview,
+  listAgentActivity,
+  retireAgentInbox,
+  revokeAgentApiKey,
+  updateAgent,
+} from '@/lib/email/agents';
+
+const READ_ROLES = ['Email: Read', 'Email: Add', 'Email: Admin', 'Security: Admin', 'Org: Admin'];
+const WRITE_ROLES = ['Email: Admin', 'Security: Admin', 'Org: Admin'];
+
+function assertOrgId(orgId: string) {
+  if (!/^[\w-]{1,128}$/.test(orgId)) throw new Error('Invalid organization.');
+}
+
+async function limitAdmin(uid: string) {
+  const rate = await enforceRateLimit({ bucket: 'agentAdmin', key: uid, limit: 40, windowSec: 60 });
+  if (!rate.allowed) throw new Error('Please wait before trying again.');
+}
+
+export async function getAgentInboxesOverviewAction(idToken: string, orgId: string) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, READ_ROLES);
+  await limitAdmin(actor.uid);
+  return getAgentInboxesOverview(orgId);
+}
+
+export async function listAgentActivityAction(
+  idToken: string,
+  orgId: string,
+  filter: {
+    agentId?: string;
+    inboxEmail?: string;
+    action?: AgentActivityAction | '';
+    status?: AgentActivityStatus | '';
+    startMs?: number;
+    endMs?: number;
+    query?: string;
+    limit?: number;
+  }
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, READ_ROLES);
+  await limitAdmin(actor.uid);
+  const parsedAction = filter.action ? agentActivityActionSchema.parse(filter.action) : '';
+  const parsedStatus = filter.status ? agentActivityStatusSchema.parse(filter.status) : '';
+  return listAgentActivity(
+    orgId,
+    {
+      agentId: filter.agentId || undefined,
+      inboxEmail: filter.inboxEmail || undefined,
+      action: parsedAction,
+      status: parsedStatus,
+      startMs: typeof filter.startMs === 'number' ? filter.startMs : undefined,
+      endMs: typeof filter.endMs === 'number' ? filter.endMs : undefined,
+      query: filter.query || undefined,
+    },
+    filter.limit ?? 100
+  );
+}
+
+export async function createAgentAction(
+  idToken: string,
+  orgId: string,
+  input: {
+    name: string;
+    description?: string;
+    policy?: AgentPolicy;
+    allowedRecipientDomains?: string[];
+    maxInboxes?: number;
+    dailySendLimit?: number;
+  }
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  return createAgent({
+    orgId,
+    name: input.name,
+    description: input.description,
+    policy: input.policy ? agentPolicySchema.parse(input.policy) : 'draft-only',
+    allowedRecipientDomains: input.allowedRecipientDomains,
+    maxInboxes: input.maxInboxes,
+    dailySendLimit: input.dailySendLimit,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function updateAgentAction(
+  idToken: string,
+  orgId: string,
+  agentId: string,
+  input: {
+    name?: string;
+    description?: string;
+    status?: AgentStatus;
+    policy?: AgentPolicy;
+    allowedRecipientDomains?: string[];
+    maxInboxes?: number;
+    dailySendLimit?: number;
+  },
+  stepUp?: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  if (input.policy !== undefined || input.allowedRecipientDomains !== undefined) {
+    assertStepUpMfa(actor.uid, stepUp);
+  }
+  return updateAgent({
+    orgId,
+    agentId,
+    name: input.name,
+    description: input.description,
+    status: input.status ? agentStatusSchema.parse(input.status) : undefined,
+    policy: input.policy ? agentPolicySchema.parse(input.policy) : undefined,
+    allowedRecipientDomains: input.allowedRecipientDomains,
+    maxInboxes: input.maxInboxes,
+    dailySendLimit: input.dailySendLimit,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function deleteAgentAction(
+  idToken: string,
+  orgId: string,
+  agentId: string,
+  stepUp?: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  assertStepUpMfa(actor.uid, stepUp);
+  return deleteAgent({
+    orgId,
+    agentId,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function createAgentApiKeyAction(
+  idToken: string,
+  orgId: string,
+  input: {
+    agentId: string;
+    name: string;
+    scopes: AgentScope[];
+    days: 30 | 90 | 365 | null;
+  },
+  stepUp?: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  assertStepUpMfa(actor.uid, stepUp);
+  return createAgentApiKey({
+    orgId,
+    agentId: input.agentId,
+    name: input.name,
+    scopes: agentScopesSchema.parse(input.scopes),
+    days: input.days,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function revokeAgentApiKeyAction(
+  idToken: string,
+  orgId: string,
+  keyId: string,
+  stepUp?: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  assertStepUpMfa(actor.uid, stepUp);
+  return revokeAgentApiKey({
+    orgId,
+    keyId,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function createAgentInboxAction(
+  idToken: string,
+  orgId: string,
+  input: {
+    agentId: string;
+    emailPrefix: string;
+    displayName?: string;
+    ttlDays?: number | null;
+  }
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  return createAgentInbox({
+    orgId,
+    orgData: actor.orgData,
+    agentId: input.agentId,
+    emailPrefix: input.emailPrefix,
+    displayName: input.displayName,
+    ttlDays: input.ttlDays,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function retireAgentInboxAction(
+  idToken: string,
+  orgId: string,
+  agentId: string,
+  inboxId: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  return retireAgentInbox({
+    orgId,
+    agentId,
+    inboxId,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}

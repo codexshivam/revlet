@@ -1,0 +1,151 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { verifyMailInternalSecret } from '@/lib/security/mail-internal-auth';
+import { enforceRateLimit } from '@/lib/security/rate-limit';
+import {
+  agentActivityActionSchema,
+  agentActivityStatusSchema,
+} from '@/lib/agent-inboxes-policy';
+import {
+  createAgentInbox,
+  listAgentInboxes,
+  recordAgentActivity,
+  retireAgentInbox,
+  verifyAgentApiKey,
+} from '@/lib/email/agents';
+import { calculateRollingQuota } from '@/lib/mail-internal';
+import { resolveOrgPlanTier, sendingLimits } from '@/lib/revenuecat-plans';
+
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
+
+const schema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('verify'), hash }),
+  z.object({ action: z.literal('list_inboxes'), hash }),
+  z.object({
+    action: z.literal('create_inbox'),
+    hash,
+    emailPrefix: z.string().trim().min(1).max(64),
+    displayName: z.string().trim().max(120).optional(),
+    ttlDays: z.number().int().min(1).max(365).nullable().optional(),
+  }),
+  z.object({
+    action: z.literal('retire_inbox'),
+    hash,
+    inboxId: id,
+  }),
+  z.object({
+    action: z.literal('record_activity'),
+    hash,
+    eventAction: agentActivityActionSchema,
+    status: agentActivityStatusSchema.default('ok'),
+    summary: z.string().trim().min(1).max(500),
+    inboxId: id.nullable().optional(),
+    inboxEmail: z.string().trim().max(254).nullable().optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
+  }),
+]);
+
+function reply(data: object, status = 200) {
+  return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function POST(req: NextRequest) {
+  if (!(await verifyMailInternalSecret(req))) return reply({}, 401);
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return reply({ error: 'Invalid request.' }, 400);
+  const input = parsed.data;
+
+  try {
+    const rate = await enforceRateLimit({
+      bucket: 'agentControl',
+      key: input.hash,
+      limit: input.action === 'verify' ? 180 : 60,
+      windowSec: 60,
+    });
+    if (!rate.allowed) return reply({ error: 'Rate limit exceeded.' }, 429);
+
+    const verified = await verifyAgentApiKey(input.hash);
+    if (!verified) return reply({ error: 'Invalid or revoked agent API key.' }, 401);
+    if (verified.forbidden) return reply({ error: 'Agent policy blocks access.' }, 403);
+
+    if (input.action === 'verify') {
+      const [usage, limits] = [
+        await calculateRollingQuota(verified.orgData),
+        sendingLimits(verified.orgData),
+      ];
+      return reply({
+        orgId: verified.orgId,
+        agentId: verified.agentId,
+        agentName: verified.agentName,
+        apiKeyId: verified.apiKeyId,
+        policy: verified.policy,
+        scopes: verified.scopes,
+        allowedRecipientDomains: verified.allowedRecipientDomains,
+        maxInboxes: verified.maxInboxes,
+        dailySendLimit: verified.dailySendLimit,
+        quota: {
+          plan: resolveOrgPlanTier(verified.orgData),
+          dailyRemaining: Math.max(0, limits.dailyLimit - usage.dailySentCount),
+          monthlyRemaining: Math.max(0, limits.monthlyLimit - usage.monthlySentCount),
+        },
+      });
+    }
+
+    if (input.action === 'list_inboxes') {
+      if (!verified.scopes.includes('agent:inboxes') && !verified.scopes.includes('agent:read')) {
+        return reply({ error: 'Missing agent:inboxes scope.' }, 403);
+      }
+      const inboxes = await listAgentInboxes(verified.orgId, verified.agentId);
+      return reply({ inboxes: inboxes.filter((i) => i.status === 'active') });
+    }
+
+    if (input.action === 'create_inbox') {
+      if (!verified.scopes.includes('agent:inboxes')) {
+        return reply({ error: 'Missing agent:inboxes scope.' }, 403);
+      }
+      const inbox = await createAgentInbox({
+        orgId: verified.orgId,
+        orgData: verified.orgData,
+        agentId: verified.agentId,
+        emailPrefix: input.emailPrefix,
+        displayName: input.displayName,
+        ttlDays: input.ttlDays ?? null,
+        apiKeyId: verified.apiKeyId,
+      });
+      return reply({ inbox }, 201);
+    }
+
+    if (input.action === 'retire_inbox') {
+      if (!verified.scopes.includes('agent:inboxes')) {
+        return reply({ error: 'Missing agent:inboxes scope.' }, 403);
+      }
+      await retireAgentInbox({
+        orgId: verified.orgId,
+        agentId: verified.agentId,
+        inboxId: input.inboxId,
+        apiKeyId: verified.apiKeyId,
+      });
+      return reply({ ok: true });
+    }
+
+    const event = await recordAgentActivity({
+      orgId: verified.orgId,
+      agentId: verified.agentId,
+      agentName: verified.agentName,
+      apiKeyId: verified.apiKeyId,
+      inboxId: input.inboxId ?? null,
+      inboxEmail: input.inboxEmail ?? null,
+      action: input.eventAction,
+      status: input.status,
+      summary: input.summary,
+      metadata: input.metadata ?? {},
+    });
+    return reply({ id: event.id }, 201);
+  } catch (err) {
+    return reply(
+      { error: err instanceof Error ? err.message : 'Agent control plane unavailable.' },
+      500
+    );
+  }
+}

@@ -16,11 +16,54 @@ export function todayUtcKey(now = Date.now()): string {
   return new Date(now).toISOString().slice(0, 10);
 }
 
+export const AGENT_SANDBOX_DOMAIN = 'agents.revlet.me';
+export const AGENT_SANDBOX_MAX_INBOXES = 3;
+export const AGENT_SANDBOX_DAILY_SEND_CAP = 100;
+
+export function isSandboxAgentEmail(email: string): boolean {
+  return email.trim().toLowerCase().endsWith(`@${AGENT_SANDBOX_DOMAIN}`);
+}
+
+export function evaluateAgentReputation(params: {
+  sentCount: number;
+  bounceCount: number;
+  complaintCount: number;
+}): {
+  bounceRate: number;
+  complaintRate: number;
+  shouldAutoPause: boolean;
+  reason: string | null;
+} {
+  const baseline = Math.max(20, params.sentCount);
+  const bounceRate = Number(((params.bounceCount / baseline) * 100).toFixed(2));
+  const complaintRate = Number(((params.complaintCount / baseline) * 100).toFixed(2));
+  if (params.complaintCount >= 2 && complaintRate > 0.1) {
+    return {
+      bounceRate,
+      complaintRate,
+      shouldAutoPause: true,
+      reason: `Complaint rate (${complaintRate}%) exceeded 0.1%`,
+    };
+  }
+  if (params.bounceCount >= 5 && bounceRate > 5.0) {
+    return {
+      bounceRate,
+      complaintRate,
+      shouldAutoPause: true,
+      reason: `Hard bounce rate (${bounceRate}%) exceeded 5.0%`,
+    };
+  }
+  return { bounceRate, complaintRate, shouldAutoPause: false, reason: null };
+}
+
 export function isOrgEligibleForAgents(orgData: Record<string, unknown> | undefined): boolean {
   if (!orgData) return false;
   const status = String(orgData.status || '').toLowerCase();
   if (status === 'suspended' || status === 'pending deletion') return false;
-  return orgData.mailServiceActive === true && hasMailAccess(orgData);
+  const hasActiveServiceOrBilling =
+    orgData.mailServiceActive === true ||
+    String(orgData.mailBillingStatus || '').toLowerCase() === 'active';
+  return hasActiveServiceOrBilling && hasMailAccess(orgData);
 }
 
 const CODE_CONTEXT_RE =

@@ -20,10 +20,13 @@ import {
 import { calculateRollingQuota } from '@/lib/mail-internal';
 import { resolveOrgPlanTier, sendingLimits } from '@/lib/revenuecat-plans';
 import {
+  AGENT_WEBHOOK_EVENTS,
   agentWebhookEventsSchema,
   createAgentWebhook,
   deleteAgentWebhook,
+  getAgentWebhookDeliveryTarget,
   listAgentWebhooks,
+  recordExternalWebhookDelivery,
 } from '@/lib/agent-webhooks';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -57,6 +60,31 @@ const schema = z.discriminatedUnion('action', [
     action: z.literal('delete_webhook'),
     hash,
     webhookId: id,
+  }),
+  z.object({
+    action: z.literal('poll_events'),
+    hash,
+    cursor: z.number().int().min(0).default(0),
+    lastId: id.optional(),
+    event: z.enum(AGENT_WEBHOOK_EVENTS).optional(),
+    inboxId: id.optional(),
+    limit: z.number().int().min(1).max(100).default(25),
+  }),
+  z.object({
+    action: z.literal('get_webhook_target'),
+    orgId: id,
+    webhookId: id,
+  }),
+  z.object({
+    action: z.literal('record_webhook_delivery'),
+    orgId: id,
+    webhookId: id,
+    deliveryId: id,
+    event: z.string().min(1).max(64),
+    ok: z.boolean(),
+    statusCode: z.number().int().nullable(),
+    error: z.string().max(500).nullable(),
+    payload: z.record(z.string(), z.unknown()).default({}),
   }),
   z.object({
     action: z.literal('check_and_consume_send'),
@@ -93,6 +121,23 @@ export async function POST(req: NextRequest) {
   const input = parsed.data;
 
   try {
+    if (input.action === 'record_webhook_delivery' || input.action === 'get_webhook_target') {
+      const rate = await enforceRateLimit({
+        bucket: 'agentGateway',
+        key: input.orgId,
+        limit: 300,
+        windowSec: 60,
+      });
+      if (!rate.allowed) return reply({ error: 'Rate limit exceeded.' }, 429);
+
+      if (input.action === 'get_webhook_target') {
+        const target = await getAgentWebhookDeliveryTarget(input.orgId, input.webhookId);
+        return reply({ target });
+      }
+      await recordExternalWebhookDelivery(input);
+      return reply({ ok: true });
+    }
+
     const rate = await enforceRateLimit({
       bucket: 'agentControl',
       key: input.hash,
@@ -215,6 +260,59 @@ export async function POST(req: NextRequest) {
         webhookId: input.webhookId,
       });
       return reply({ ok: true });
+    }
+
+    if (input.action === 'poll_events') {
+      if (!verified.scopes.includes('agent:read')) {
+        return reply({ error: 'Missing agent:read permission.' }, 403);
+      }
+      const { adminDb } = await import('@/firebase/admin');
+      const allowedEvents = new Set<string>(AGENT_WEBHOOK_EVENTS);
+      const snap = await adminDb
+        .collection('organizations')
+        .doc(verified.orgId)
+        .collection('agentActivity')
+        .where('agentId', '==', verified.agentId)
+        .where('createdAt', '>=', input.cursor)
+        .orderBy('createdAt', 'asc')
+        .limit(Math.min(200, input.limit * 4))
+        .get();
+      const events: Array<{
+        id: string;
+        event: string;
+        status: string;
+        inboxId: string | null;
+        inboxEmail: string | null;
+        summary: string;
+        data: Record<string, unknown>;
+        createdAt: number;
+      }> = [];
+      for (const doc of snap.docs) {
+        const d = doc.data();
+        const createdAt = Number(d.createdAt || 0);
+        const eventName = String(d.action || '');
+        if (!allowedEvents.has(eventName)) continue;
+        if (input.event && eventName !== input.event) continue;
+        if (input.inboxId && d.inboxId !== input.inboxId) continue;
+        if (createdAt === input.cursor && input.lastId && doc.id <= input.lastId) continue;
+        events.push({
+          id: doc.id,
+          event: eventName,
+          status: String(d.status || 'ok'),
+          inboxId: d.inboxId ? String(d.inboxId) : null,
+          inboxEmail: d.inboxEmail ? String(d.inboxEmail) : null,
+          summary: String(d.summary || ''),
+          data: (d.metadata && typeof d.metadata === 'object' ? d.metadata : {}) as Record<string, unknown>,
+          createdAt,
+        });
+        if (events.length >= input.limit) break;
+      }
+      const last = events.length ? events[events.length - 1] : null;
+      return reply({
+        events,
+        nextCursor: last ? last.createdAt : input.cursor,
+        nextLastId: last ? last.id : (input.lastId ?? null),
+      });
     }
 
     if (input.action === 'check_and_consume_send') {

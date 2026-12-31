@@ -1,7 +1,9 @@
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { z } from 'zod';
+import { Redis } from '@upstash/redis';
 import { adminDb } from '@/firebase/admin';
 import { AgentError } from '@/lib/agent-inboxes-policy';
 import { logMailAuditEvent } from '@/lib/mail-internal';
@@ -373,6 +375,193 @@ async function deliverSingle(
   }
 }
 
+let cachedRedis: Redis | null | undefined;
+let cachedRedisKey: string | null = null;
+
+function getAgentRedis(): Redis | null {
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (!url || !token) return null;
+  const cacheKey = `${url}|${token}`;
+  if (cachedRedis !== undefined && cachedRedisKey === cacheKey) return cachedRedis;
+  cachedRedis = new Redis({ url, token });
+  cachedRedisKey = cacheKey;
+  return cachedRedis;
+}
+
+function hmacSha256(key: Buffer | string, data: string): Buffer {
+  return createHmac('sha256', key).update(data, 'utf8').digest();
+}
+
+function sha256Hex(data: string): string {
+  return createHash('sha256').update(data, 'utf8').digest('hex');
+}
+
+function parseSqsRegion(queueUrl: string): string {
+  try {
+    const host = new URL(queueUrl).hostname;
+    const match = host.match(/^sqs\.([a-z0-9-]+)\.amazonaws\.com$/i);
+    if (match) return match[1];
+  } catch {
+    // Fallback below
+  }
+  return process.env.AWS_REGION?.trim() || 'ap-south-1';
+}
+
+async function enqueueWebhookToSqs(
+  queueUrl: string,
+  job: Record<string, unknown>
+): Promise<boolean> {
+  try {
+    const url = new URL(queueUrl);
+    const region = parseSqsRegion(queueUrl);
+    const creds = await defaultProvider()();
+    const now = new Date();
+    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+    const dateStamp = amzDate.slice(0, 8);
+    const body = `Action=SendMessage&Version=2012-11-05&MessageBody=${encodeURIComponent(
+      JSON.stringify(job)
+    )}`;
+    const payloadHash = sha256Hex(body);
+    const contentType = 'application/x-www-form-urlencoded';
+
+    const headerMap: Record<string, string> = {
+      'content-type': contentType,
+      host: url.host,
+      'x-amz-date': amzDate,
+    };
+    if (creds.sessionToken) {
+      headerMap['x-amz-security-token'] = creds.sessionToken;
+    }
+    const sortedKeys = Object.keys(headerMap).sort();
+    const canonicalHeaders = sortedKeys.map((k) => `${k}:${headerMap[k]}\n`).join('');
+    const signedHeaders = sortedKeys.join(';');
+    const canonicalRequest = [
+      'POST',
+      url.pathname || '/',
+      url.search ? url.search.slice(1) : '',
+      canonicalHeaders,
+      signedHeaders,
+      payloadHash,
+    ].join('\n');
+
+    const credentialScope = `${dateStamp}/${region}/sqs/aws4_request`;
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      credentialScope,
+      sha256Hex(canonicalRequest),
+    ].join('\n');
+
+    const kDate = hmacSha256(`AWS4${creds.secretAccessKey}`, dateStamp);
+    const kRegion = hmacSha256(kDate, region);
+    const kService = hmacSha256(kRegion, 'sqs');
+    const kSigning = hmacSha256(kService, 'aws4_request');
+    const signature = createHmac('sha256', kSigning).update(stringToSign, 'utf8').digest('hex');
+
+    const authHeader = `AWS4-HMAC-SHA256 Credential=${creds.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+    const res = await fetch(url.toString(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': contentType,
+        'X-Amz-Date': amzDate,
+        ...(creds.sessionToken ? { 'X-Amz-Security-Token': creds.sessionToken } : {}),
+        Authorization: authHeader,
+      },
+      body,
+      signal: AbortSignal.timeout(4000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function getAgentWebhookDeliveryTarget(
+  orgId: string,
+  webhookId: string
+): Promise<{ id: string; url: string; signingSecret: string; enabled: boolean } | null> {
+  const snap = await webhooksCol(orgId).doc(webhookId).get();
+  if (!snap.exists) return null;
+  const d = snap.data()!;
+  return {
+    id: snap.id,
+    url: String(d.url || ''),
+    signingSecret: String(d.signingSecret || ''),
+    enabled: d.enabled !== false,
+  };
+}
+
+export async function publishAgentRealtimeEvent(params: {
+  orgId: string;
+  agentId: string;
+  event: AgentWebhookEvent;
+  inboxId?: string | null;
+  inboxEmail?: string | null;
+  data: Record<string, unknown>;
+}): Promise<void> {
+  try {
+    const redis = getAgentRedis();
+    if (!redis) return;
+    const key = `agent:events:${params.orgId}:${params.agentId}`;
+    const payload = JSON.stringify({
+      id: randomUUID(),
+      orgId: params.orgId,
+      agentId: params.agentId,
+      event: params.event,
+      inboxId: params.inboxId ?? null,
+      inboxEmail: params.inboxEmail ?? null,
+      data: params.data,
+      ts: Date.now(),
+    });
+    const pipe = redis.pipeline();
+    pipe.lpush(key, payload);
+    pipe.ltrim(key, 0, 99);
+    pipe.expire(key, 300);
+    await pipe.exec();
+  } catch {
+    // Non-blocking best-effort fanout.
+  }
+}
+
+export async function recordExternalWebhookDelivery(params: {
+  orgId: string;
+  webhookId: string;
+  deliveryId: string;
+  event: string;
+  ok: boolean;
+  statusCode: number | null;
+  error: string | null;
+  payload: Record<string, unknown>;
+}): Promise<void> {
+  const ref = webhooksCol(params.orgId).doc(params.webhookId);
+  const snap = await ref.get();
+  if (!snap.exists) return;
+  const now = Date.now();
+  const prevFailures = Number(snap.get('failureCount') || 0);
+  const nextFailures = params.ok ? 0 : prevFailures + 1;
+  await Promise.allSettled([
+    ref.update({
+      lastDeliveryAt: now,
+      lastStatusCode: params.statusCode,
+      failureCount: nextFailures,
+      ...(nextFailures >= MAX_CONSECUTIVE_FAILURES ? { enabled: false } : {}),
+      updatedAt: now,
+    }),
+    ref.collection('deliveries').doc(params.deliveryId).set({
+      id: params.deliveryId,
+      webhookId: params.webhookId,
+      event: params.event,
+      ok: params.ok,
+      statusCode: params.statusCode,
+      error: params.error,
+      payload: params.payload,
+      createdAt: now,
+      expireAt: new Date(now + DELIVERY_TTL_MS),
+    }),
+  ]);
+}
+
 export async function dispatchAgentWebhooks(params: {
   orgId: string;
   agentId: string;
@@ -381,6 +570,7 @@ export async function dispatchAgentWebhooks(params: {
   inboxEmail?: string | null;
   data: Record<string, unknown>;
 }): Promise<void> {
+  await publishAgentRealtimeEvent(params);
   const snap = await webhooksCol(params.orgId)
     .where('agentId', '==', params.agentId)
     .get()
@@ -393,16 +583,30 @@ export async function dispatchAgentWebhooks(params: {
   });
   if (!targets.length) return;
 
+  const queueUrl = process.env.AGENT_WEBHOOK_SQS_URL?.trim();
+  const payload = {
+    orgId: params.orgId,
+    agentId: params.agentId,
+    inboxId: params.inboxId ?? null,
+    inboxEmail: params.inboxEmail ?? null,
+    data: params.data,
+  };
+
   await Promise.allSettled(
-    targets.map((doc) =>
-      deliverSingle(doc.ref, doc.data(), params.event, {
-        orgId: params.orgId,
-        agentId: params.agentId,
-        inboxId: params.inboxId ?? null,
-        inboxEmail: params.inboxEmail ?? null,
-        data: params.data,
-      })
-    )
+    targets.map(async (doc) => {
+      if (queueUrl) {
+        const queued = await enqueueWebhookToSqs(queueUrl, {
+          deliveryId: randomUUID(),
+          orgId: params.orgId,
+          agentId: params.agentId,
+          webhookId: doc.id,
+          event: params.event,
+          payload,
+        });
+        if (queued) return;
+      }
+      await deliverSingle(doc.ref, doc.data(), params.event, payload);
+    })
   );
 }
 

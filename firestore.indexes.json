@@ -87,6 +87,14 @@
       "collectionGroup": "agentActivity",
       "queryScope": "COLLECTION",
       "fields": [
+        { "fieldPath": "agentId", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "agentActivity",
+      "queryScope": "COLLECTION",
+      "fields": [
         { "fieldPath": "action", "order": "ASCENDING" },
         { "fieldPath": "createdAt", "order": "DESCENDING" }
       ]

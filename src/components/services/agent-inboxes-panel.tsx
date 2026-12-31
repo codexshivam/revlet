@@ -27,6 +27,7 @@ import {
   XCircle,
   CheckCircle2,
   Code2,
+  Webhook,
 } from "lucide-react"
 import { useUser } from "@/firebase"
 import { toast } from "@/hooks/use-toast"
@@ -74,14 +75,19 @@ import {
   createAgentAction,
   createAgentApiKeyAction,
   createAgentInboxAction,
+  createAgentWebhookAction,
   deleteAgentAction,
+  deleteAgentWebhookAction,
   getAgentInboxesOverviewAction,
   listAgentActivityAction,
   retireAgentInboxAction,
   revokeAgentApiKeyAction,
+  testAgentWebhookAction,
+  toggleAgentWebhookAction,
   updateAgentAction,
   updateAgentOrgSettingsAction,
 } from "@/app/actions/agent-inboxes"
+import type { AgentWebhookEvent, AgentWebhookRecord } from "@/lib/agent-webhooks"
 import type {
   AgentActivityRecord,
   AgentApiKeyRecord,
@@ -199,10 +205,21 @@ function formatRelativeTime(ms: number | null | undefined) {
   return new Date(ms).toLocaleDateString()
 }
 
+const WEBHOOK_EVENT_COPY: { value: AgentWebhookEvent; label: string }[] = [
+  { value: "email.received", label: "New email received" },
+  { value: "email.sent", label: "Email sent" },
+  { value: "email.drafted", label: "Draft saved" },
+  { value: "inbox.created", label: "Email address created" },
+  { value: "inbox.retired", label: "Email address retired" },
+  { value: "policy.blocked", label: "Action blocked by policy" },
+]
+
 type PendingStepUp =
   | { type: "toggle_org"; enabled: boolean; defaultPolicy: AgentPolicy }
   | { type: "create_key"; agentId: string; name: string; scopes: AgentScope[]; days: 30 | 90 | 365 | null }
   | { type: "revoke_key"; keyId: string }
+  | { type: "create_webhook"; agentId: string; url: string; events: AgentWebhookEvent[] }
+  | { type: "delete_webhook"; webhookId: string }
   | { type: "update_policy"; agentId: string; policy: AgentPolicy; allowedRecipientDomains: string[]; maxInboxes: number; dailySendLimit: number }
   | { type: "delete_agent"; agentId: string }
 
@@ -228,11 +245,12 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
   const [agents, setAgents] = useState<AgentRecord[]>([])
   const [keys, setKeys] = useState<AgentApiKeyRecord[]>([])
   const [inboxes, setInboxes] = useState<AgentInboxRecord[]>([])
+  const [webhooks, setWebhooks] = useState<AgentWebhookRecord[]>([])
   const [events, setEvents] = useState<AgentActivityRecord[]>([])
   const [summary, setSummary] = useState({ activeAgents: 0, totalInboxes: 0, activeKeys: 0, events24h: 0 })
 
   const [selectedAgentId, setSelectedAgentId] = useState<string>("all")
-  const [detailTab, setDetailTab] = useState<"timeline" | "inboxes" | "keys" | "policy">("timeline")
+  const [detailTab, setDetailTab] = useState<"timeline" | "inboxes" | "keys" | "webhooks" | "policy">("timeline")
 
   // Timeline filters
   const [filterInbox, setFilterInbox] = useState("")
@@ -267,6 +285,12 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
   const [revealedKey, setRevealedKey] = useState<string | null>(null)
   const [copiedKey, setCopiedKey] = useState(false)
 
+  const [newWebhookOpen, setNewWebhookOpen] = useState(false)
+  const [webhookUrl, setWebhookUrl] = useState("")
+  const [webhookEvents, setWebhookEvents] = useState<AgentWebhookEvent[]>(["email.received", "policy.blocked"])
+  const [revealedWebhookSecret, setRevealedWebhookSecret] = useState<string | null>(null)
+  const [copiedSecret, setCopiedSecret] = useState(false)
+
   // Policy edit state
   const [editPolicy, setEditPolicy] = useState<AgentPolicy>("draft-only")
   const [editDomains, setEditDomains] = useState("")
@@ -298,6 +322,7 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
       setAgents(data.agents)
       setKeys(data.keys)
       setInboxes(data.inboxes)
+      setWebhooks(data.webhooks || [])
       setEvents(data.events)
       setSummary(data.summary)
       setOrgSettings(data.orgSettings)
@@ -500,6 +525,20 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
       } else if (task.type === "revoke_key") {
         await revokeAgentApiKeyAction(idToken, orgId, task.keyId, stepUpToken)
         toast({ title: "Access key revoked" })
+      } else if (task.type === "create_webhook") {
+        const res = await createAgentWebhookAction(
+          idToken,
+          orgId,
+          { agentId: task.agentId, url: task.url, events: task.events },
+          stepUpToken
+        )
+        setRevealedWebhookSecret(res.secret)
+        setNewWebhookOpen(false)
+        setWebhookUrl("")
+        toast({ title: "Webhook added", description: "Save the signing secret—it is shown only once." })
+      } else if (task.type === "delete_webhook") {
+        await deleteAgentWebhookAction(idToken, orgId, task.webhookId, stepUpToken)
+        toast({ title: "Webhook removed" })
       } else if (task.type === "update_policy") {
         await updateAgentAction(
           idToken,
@@ -539,6 +578,11 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
   const visibleKeys = useMemo(
     () => (selectedAgent ? keys.filter((k) => k.agentId === selectedAgent.id) : keys),
     [keys, selectedAgent]
+  )
+
+  const visibleWebhooks = useMemo(
+    () => (selectedAgent ? webhooks.filter((w) => w.agentId === selectedAgent.id) : webhooks),
+    [webhooks, selectedAgent]
   )
 
   const groupedEvents = useMemo(() => {
@@ -760,6 +804,7 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
                   { id: "timeline", label: "Activity" },
                   { id: "inboxes", label: `Email addresses (${visibleInboxes.filter((i) => i.status === "active").length})` },
                   { id: "keys", label: `Access keys (${visibleKeys.filter((k) => k.revokedAt === null).length})` },
+                  { id: "webhooks", label: `Webhooks (${visibleWebhooks.length})` },
                   ...(selectedAgent ? [{ id: "policy", label: "Permissions & limits" }] : []),
                 ].map((t) => (
                   <TabsTrigger
@@ -1048,6 +1093,106 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
                       </div>
                     )
                   })}
+                </div>
+              )}
+            </TabsContent>
+
+            {/* Webhooks Tab */}
+            <TabsContent value="webhooks" className="mt-0 p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <p className="text-xs text-muted-foreground">
+                  Get instant HTTPS notifications whenever an assistant receives mail, sends a message, or hits a safety rule.
+                </p>
+                {canManage && selectedAgent && (
+                  <Button size="sm" variant="outline" onClick={() => setNewWebhookOpen(true)}>
+                    <Plus className="h-3.5 w-3.5 mr-1.5" />
+                    Add webhook
+                  </Button>
+                )}
+              </div>
+              {visibleWebhooks.length === 0 ? (
+                <div className="rounded-lg border border-dashed py-12 text-center text-muted-foreground space-y-2">
+                  <Webhook className="h-6 w-6 mx-auto opacity-50" />
+                  <p className="font-medium text-foreground">No webhooks yet</p>
+                  <p className="text-xs">
+                    {selectedAgent
+                      ? "Add an HTTPS endpoint to receive real-time alerts."
+                      : "Select an assistant first to add a webhook endpoint."}
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-border/70 rounded-lg border border-border/80">
+                  {visibleWebhooks.map((wh) => (
+                    <div key={wh.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <p className="font-medium text-foreground break-all">{wh.url}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {wh.events.map((ev) => WEBHOOK_EVENT_COPY.find((e) => e.value === ev)?.label || ev).join(" · ")}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Secret <code className="font-mono">{wh.secretPrefix}</code>
+                          {wh.lastDeliveryAt ? ` · Last delivery ${formatRelativeTime(wh.lastDeliveryAt)} (${wh.lastStatusCode ?? "failed"})` : " · No deliveries yet"}
+                          {wh.failureCount > 0 ? ` · ${wh.failureCount} failed` : ""}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-foreground">
+                          {wh.enabled ? "Active" : "Paused"}
+                        </span>
+                        {canManage && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={async () => {
+                                if (!user) return
+                                setBusy(true)
+                                try {
+                                  const res = await testAgentWebhookAction(await user.getIdToken(), orgId, wh.id)
+                                  toast({
+                                    title: res.ok ? "Test delivered" : "Test delivery failed",
+                                    description: res.ok ? `Endpoint responded with ${res.statusCode}.` : (res.error || `Status ${res.statusCode ?? "unreachable"}.`),
+                                    variant: res.ok ? "default" : "destructive",
+                                  })
+                                  await loadOverview()
+                                } finally {
+                                  setBusy(false)
+                                }
+                              }}
+                            >
+                              Send test
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy}
+                              onClick={async () => {
+                                if (!user) return
+                                setBusy(true)
+                                try {
+                                  await toggleAgentWebhookAction(await user.getIdToken(), orgId, wh.id, !wh.enabled)
+                                  await loadOverview()
+                                } finally {
+                                  setBusy(false)
+                                }
+                              }}
+                            >
+                              {wh.enabled ? "Pause" : "Resume"}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={busy}
+                              onClick={() => setPendingStepUp({ type: "delete_webhook", webhookId: wh.id })}
+                            >
+                              Remove
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </TabsContent>
@@ -1427,6 +1572,100 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
         </DialogContent>
       </Dialog>
 
+      {/* Add Webhook Dialog */}
+      <Dialog open={newWebhookOpen} onOpenChange={setNewWebhookOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add webhook</DialogTitle>
+            <DialogDescription>
+              Send signed HTTPS notifications for {selectedAgent?.name}. You will confirm with MFA before saving.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="webhook-url">HTTPS endpoint URL</Label>
+              <Input
+                id="webhook-url"
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+                placeholder="https://yourapp.com/webhooks/revlet"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Events to notify</Label>
+              <div className="space-y-2 rounded-lg border border-border/80 p-3">
+                {WEBHOOK_EVENT_COPY.map((ev) => {
+                  const checked = webhookEvents.includes(ev.value)
+                  return (
+                    <label key={ev.value} className="flex items-center gap-2.5 cursor-pointer text-xs">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setWebhookEvents((prev) =>
+                            checked ? prev.filter((x) => x !== ev.value) : [...prev, ev.value]
+                          )
+                        }
+                        className="accent-foreground"
+                      />
+                      <span className="font-medium text-foreground">{ev.label}</span>
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNewWebhookOpen(false)}>Cancel</Button>
+            <Button
+              disabled={busy || !webhookUrl.trim() || webhookEvents.length === 0 || !selectedAgent}
+              onClick={() =>
+                selectedAgent &&
+                setPendingStepUp({
+                  type: "create_webhook",
+                  agentId: selectedAgent.id,
+                  url: webhookUrl.trim(),
+                  events: webhookEvents,
+                })
+              }
+            >
+              Continue with MFA
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Reveal Webhook Secret Dialog */}
+      <Dialog open={Boolean(revealedWebhookSecret)} onOpenChange={(o) => { if (!o) { setRevealedWebhookSecret(null); setCopiedSecret(false) } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Save your webhook signing secret</DialogTitle>
+            <DialogDescription>
+              Use this secret to verify the <code className="font-mono">X-Revlet-Signature</code> header on incoming deliveries. It is shown only once.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex items-center gap-2 rounded-lg bg-muted p-3">
+            <code className="text-xs font-mono break-all flex-1">{revealedWebhookSecret}</code>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Copy signing secret"
+              onClick={async () => {
+                if (!revealedWebhookSecret) return
+                await navigator.clipboard.writeText(revealedWebhookSecret)
+                setCopiedSecret(true)
+                setTimeout(() => setCopiedSecret(false), 2000)
+              }}
+            >
+              {copiedSecret ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            </Button>
+          </div>
+          <DialogFooter>
+            <Button onClick={() => { setRevealedWebhookSecret(null); setCopiedSecret(false) }}>Done</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Confirm Retire Inbox */}
       <AlertDialog open={Boolean(retiringInbox)} onOpenChange={(o) => { if (!o) setRetiringInbox(null) }}>
         <AlertDialogContent>
@@ -1455,9 +1694,13 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
               ? "Create access key"
               : pendingStepUp?.type === "revoke_key"
                 ? "Revoke access key"
-                : pendingStepUp?.type === "delete_agent"
-                  ? "Remove assistant"
-                  : "Save assistant permissions"
+                : pendingStepUp?.type === "create_webhook"
+                  ? "Add webhook"
+                  : pendingStepUp?.type === "delete_webhook"
+                    ? "Remove webhook"
+                    : pendingStepUp?.type === "delete_agent"
+                      ? "Remove assistant"
+                      : "Save assistant permissions"
         }
         onVerified={(token) => void executeStepUp(token)}
       />

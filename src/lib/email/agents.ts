@@ -26,6 +26,11 @@ import {
 } from '@/lib/mail-internal';
 import { hashMailPasswordAsync } from '@/lib/security/mail-crypto';
 import { validateEmailLocalPart } from '@/lib/email/shared';
+import {
+  AGENT_WEBHOOK_EVENTS,
+  dispatchAgentWebhooks,
+  type AgentWebhookEvent,
+} from '@/lib/agent-webhooks';
 
 const ACTIVITY_TTL_MS = 90 * 86_400_000;
 const USAGE_TTL_MS = 7 * 86_400_000;
@@ -210,6 +215,24 @@ export async function recordAgentActivity(params: {
     ...record,
     expireAt: new Date(now + ACTIVITY_TTL_MS),
   });
+  if (
+    params.action !== 'email.received' &&
+    (AGENT_WEBHOOK_EVENTS as readonly string[]).includes(params.action)
+  ) {
+    void dispatchAgentWebhooks({
+      orgId: params.orgId,
+      agentId: params.agentId,
+      event: params.action as AgentWebhookEvent,
+      inboxId: record.inboxId,
+      inboxEmail: record.inboxEmail,
+      data: {
+        eventId: record.id,
+        status: record.status,
+        summary: record.summary,
+        ...record.metadata,
+      },
+    }).catch(() => {});
+  }
   return record;
 }
 

@@ -5,6 +5,8 @@ import { ingestReference, localEvidence, matchesDocument } from '@/lib/stalwart-
 import { storeEvent } from '@/lib/mail-event-store';
 import { validDocumentId } from '@/lib/migrations/access';
 import { createHmac } from 'node:crypto';
+import { dispatchAgentWebhooks } from '@/lib/agent-webhooks';
+import { recordAgentActivity } from '@/lib/email/agents';
 
 export const maxDuration=60;
 async function project(input:unknown) {
@@ -38,6 +40,38 @@ async function project(input:unknown) {
   if (message?.id!==id) return false;
   const data=localEvidence(ref,address,message);
   if (data) await storeEvent(orgId,data);
+  const userDoc = users.docs[0];
+  if (!ref.spam && userDoc.get('accountType') === 'agent' && userDoc.get('agentId')) {
+    const agentId = String(userDoc.get('agentId'));
+    const senderEmail = message.from?.[0]?.email || '';
+    const subject = message.subject || '';
+    void recordAgentActivity({
+      orgId,
+      agentId,
+      inboxId: userDoc.id,
+      inboxEmail: address,
+      action: 'email.received',
+      status: 'ok',
+      summary: `Received email in ${address}${senderEmail ? ` from ${senderEmail}` : ''}`,
+      metadata: { from: senderEmail, subject, emailId: id, threadId: message.threadId || id },
+    }).catch(() => {});
+    void dispatchAgentWebhooks({
+      orgId,
+      agentId,
+      event: 'email.received',
+      inboxId: userDoc.id,
+      inboxEmail: address,
+      data: {
+        emailId: id,
+        threadId: message.threadId || id,
+        from: senderEmail,
+        fromName: message.from?.[0]?.name || '',
+        subject,
+        preview: message.preview || '',
+        receivedAt: message.receivedAt || at,
+      },
+    }).catch(() => {});
+  }
   // Notify only after verifying the actual mailbox and its inbox membership.
   // This also covers Bcc delivery, which has no visible recipient header.
   if (!ref.spam && !message.keywords?.['$seen'] && process.env.MAIL_DELIVERY_WEBHOOK_SECRET) {

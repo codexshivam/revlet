@@ -26,6 +26,15 @@ import {
   setAgentOrgSettings,
   updateAgent,
 } from '@/lib/email/agents';
+import {
+  agentWebhookEventsSchema,
+  createAgentWebhook,
+  deleteAgentWebhook,
+  listAgentWebhooks,
+  sendTestAgentWebhook,
+  toggleAgentWebhook,
+  type AgentWebhookEvent,
+} from '@/lib/agent-webhooks';
 
 const READ_ROLES = ['Email: Read', 'Email: Add', 'Email: Admin', 'Security: Admin', 'Org: Admin'];
 const WRITE_ROLES = ['Email: Admin', 'Security: Admin', 'Org: Admin'];
@@ -43,9 +52,13 @@ export async function getAgentInboxesOverviewAction(idToken: string, orgId: stri
   assertOrgId(orgId);
   const actor = await verifyUserOrgAccess(idToken, orgId, undefined, READ_ROLES);
   await limitAdmin(actor.uid);
-  const overview = await getAgentInboxesOverview(orgId);
+  const [overview, webhooks] = await Promise.all([
+    getAgentInboxesOverview(orgId),
+    listAgentWebhooks(orgId),
+  ]);
   return {
     ...overview,
+    webhooks,
     capabilities: {
       canManageAgents: hasOrgPermission(actor.permissions, WRITE_ROLES),
     },
@@ -277,4 +290,71 @@ export async function retireAgentInboxAction(
     actorUid: actor.uid,
     actorEmail: actor.email || '',
   });
+}
+
+export async function createAgentWebhookAction(
+  idToken: string,
+  orgId: string,
+  input: { agentId: string; url: string; events: AgentWebhookEvent[] },
+  stepUp?: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  assertStepUpMfa(actor.uid, stepUp);
+  return createAgentWebhook({
+    orgId,
+    agentId: input.agentId,
+    url: input.url,
+    events: agentWebhookEventsSchema.parse(input.events),
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function toggleAgentWebhookAction(
+  idToken: string,
+  orgId: string,
+  webhookId: string,
+  enabled: boolean
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  return toggleAgentWebhook({
+    orgId,
+    webhookId,
+    enabled: Boolean(enabled),
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function deleteAgentWebhookAction(
+  idToken: string,
+  orgId: string,
+  webhookId: string,
+  stepUp?: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  assertStepUpMfa(actor.uid, stepUp);
+  return deleteAgentWebhook({
+    orgId,
+    webhookId,
+    actorUid: actor.uid,
+    actorEmail: actor.email || '',
+  });
+}
+
+export async function testAgentWebhookAction(
+  idToken: string,
+  orgId: string,
+  webhookId: string
+) {
+  assertOrgId(orgId);
+  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, WRITE_ROLES);
+  await limitAdmin(actor.uid);
+  return sendTestAgentWebhook({ orgId, webhookId });
 }

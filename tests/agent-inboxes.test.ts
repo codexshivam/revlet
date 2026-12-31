@@ -12,6 +12,11 @@ import {
   slugifyAgentName,
   todayUtcKey,
 } from '../src/lib/agent-inboxes-policy';
+import {
+  signWebhookPayload,
+  validateWebhookUrl,
+  verifyWebhookSignature,
+} from '../src/lib/agent-webhooks';
 import { emailSlugToTab, emailTabToSlug } from '../src/lib/org-routes';
 
 test('effectiveAgentScopes respects agent policy', () => {
@@ -102,4 +107,25 @@ test('AgentError preserves status/code and todayUtcKey formats YYYY-MM-DD', () =
   assert.equal(err.status, 429);
   assert.equal(err.code, 'DAILY_LIMIT_REACHED');
   assert.match(todayUtcKey(Date.UTC(2026, 11, 31, 12, 0, 0)), /^2026-12-31$/);
+});
+
+test('validateWebhookUrl blocks HTTP, localhost, credentials, and private IPs', () => {
+  assert.equal(validateWebhookUrl('https://hooks.example.com/revlet').hostname, 'hooks.example.com');
+  assert.throws(() => validateWebhookUrl('http://hooks.example.com/revlet'));
+  assert.throws(() => validateWebhookUrl('https://localhost/hook'));
+  assert.throws(() => validateWebhookUrl('https://127.0.0.1/hook'));
+  assert.throws(() => validateWebhookUrl('https://169.254.169.254/latest/meta-data'));
+  assert.throws(() => validateWebhookUrl('https://10.0.0.5/hook'));
+  assert.throws(() => validateWebhookUrl('https://user:pass@hooks.example.com/hook'));
+});
+
+test('verifyWebhookSignature validates fresh HMAC signatures and rejects tampering/replay', () => {
+  const secret = 'whsec_test_123456';
+  const ts = '1700000000';
+  const body = JSON.stringify({ event: 'email.received' });
+  const sig = signWebhookPayload(secret, ts, body);
+
+  assert.equal(verifyWebhookSignature(secret, ts, body, sig, 300, 1_700_000_060_000), true);
+  assert.equal(verifyWebhookSignature(secret, ts, body + 'x', sig, 300, 1_700_000_060_000), false);
+  assert.equal(verifyWebhookSignature(secret, ts, body, sig, 300, 1_700_000_400_000), false);
 });

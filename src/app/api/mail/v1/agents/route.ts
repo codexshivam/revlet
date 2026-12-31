@@ -18,6 +18,12 @@ import {
 } from '@/lib/email/agents';
 import { calculateRollingQuota } from '@/lib/mail-internal';
 import { resolveOrgPlanTier, sendingLimits } from '@/lib/revenuecat-plans';
+import {
+  agentWebhookEventsSchema,
+  createAgentWebhook,
+  deleteAgentWebhook,
+  listAgentWebhooks,
+} from '@/lib/agent-webhooks';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -38,6 +44,18 @@ const schema = z.discriminatedUnion('action', [
     action: z.literal('retire_inbox'),
     hash,
     inboxId: id,
+  }),
+  z.object({ action: z.literal('list_webhooks'), hash }),
+  z.object({
+    action: z.literal('create_webhook'),
+    hash,
+    url: z.string().trim().min(8).max(2048),
+    events: agentWebhookEventsSchema,
+  }),
+  z.object({
+    action: z.literal('delete_webhook'),
+    hash,
+    webhookId: id,
   }),
   z.object({
     action: z.literal('check_and_consume_send'),
@@ -156,6 +174,39 @@ export async function POST(req: NextRequest) {
         agentId: verified.agentId,
         inboxId: input.inboxId,
         apiKeyId: verified.apiKeyId,
+      });
+      return reply({ ok: true });
+    }
+
+    if (input.action === 'list_webhooks') {
+      if (!verified.scopes.includes('agent:inboxes') && !verified.scopes.includes('agent:read')) {
+        return reply({ error: 'Missing permission to list webhooks.' }, 403);
+      }
+      const webhooks = await listAgentWebhooks(verified.orgId, verified.agentId);
+      return reply({ webhooks });
+    }
+
+    if (input.action === 'create_webhook') {
+      if (!verified.scopes.includes('agent:inboxes')) {
+        return reply({ error: 'Missing permission to create webhooks.' }, 403);
+      }
+      const created = await createAgentWebhook({
+        orgId: verified.orgId,
+        agentId: verified.agentId,
+        url: input.url,
+        events: input.events,
+      });
+      return reply({ webhook: created.record, secret: created.secret }, 201);
+    }
+
+    if (input.action === 'delete_webhook') {
+      if (!verified.scopes.includes('agent:inboxes')) {
+        return reply({ error: 'Missing permission to delete webhooks.' }, 403);
+      }
+      await deleteAgentWebhook({
+        orgId: verified.orgId,
+        agentId: verified.agentId,
+        webhookId: input.webhookId,
       });
       return reply({ ok: true });
     }

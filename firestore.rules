@@ -68,6 +68,8 @@ service cloud.firestore {
 
       match /agentActivity/{eventId} { allow read, write: if false; }
 
+      match /agentWebhooks/{webhookId} { allow read, write: if false; }
+
       match /mailUsers/{mailUserId} {
         allow read, write: if false;
       }

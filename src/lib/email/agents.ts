@@ -39,6 +39,7 @@ import {
   dispatchAgentWebhooks,
   type AgentWebhookEvent,
 } from '@/lib/agent-webhooks';
+import { assertPodExists, listAgentPods } from '@/lib/email/agent-pods';
 
 const ACTIVITY_TTL_MS = 90 * 86_400_000;
 const USAGE_TTL_MS = 7 * 86_400_000;
@@ -53,6 +54,7 @@ export interface AgentOrgSettings {
 export interface AgentRecord {
   id: string;
   orgId: string;
+  podId?: string | null;
   name: string;
   slug: string;
   description: string;
@@ -93,6 +95,7 @@ export interface AgentApiKeyRecord {
 export interface AgentInboxRecord {
   id: string;
   agentId: string;
+  podId?: string | null;
   primaryEmail: string;
   displayName: string;
   status: 'active' | 'suspended' | 'deleted';
@@ -259,6 +262,7 @@ export async function listAgents(orgId: string): Promise<AgentRecord[]> {
     return {
       id: doc.id,
       orgId,
+      podId: d.podId ? String(d.podId) : null,
       name: String(d.name || ''),
       slug: String(d.slug || doc.id),
       description: String(d.description || ''),
@@ -309,7 +313,11 @@ export async function listAgentApiKeys(orgId: string, agentId?: string): Promise
   return items;
 }
 
-export async function listAgentInboxes(orgId: string, agentId?: string): Promise<AgentInboxRecord[]> {
+export async function listAgentInboxes(
+  orgId: string,
+  agentId?: string,
+  podId?: string
+): Promise<AgentInboxRecord[]> {
   let query: FirebaseFirestore.Query = orgRef(orgId)
     .collection('mailUsers')
     .where('accountType', '==', 'agent');
@@ -317,31 +325,35 @@ export async function listAgentInboxes(orgId: string, agentId?: string): Promise
     query = query.where('agentId', '==', agentId);
   }
   const snap = await query.get();
-  const items: AgentInboxRecord[] = snap.docs.map((doc) => {
-    const d = doc.data();
-    return {
-      id: doc.id,
-      agentId: String(d.agentId || ''),
-      primaryEmail: String(d.primaryEmail || ''),
-      displayName: String(d.displayName || ''),
-      status: (d.status || 'active') as 'active' | 'suspended' | 'deleted',
-      createdAt: typeof d.createdAt === 'string' ? d.createdAt : new Date(d.createdAt || 0).toISOString(),
-      updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : new Date(d.updatedAt || 0).toISOString(),
-      ttlExpiresAt: typeof d.ttlExpiresAt === 'number' ? d.ttlExpiresAt : null,
-      stalwartAccountId: d.stalwartAccountId ? String(d.stalwartAccountId) : null,
-    };
-  });
+  const items: AgentInboxRecord[] = snap.docs
+    .filter((doc) => !podId || String(doc.data()?.podId || '') === podId)
+    .map((doc) => {
+      const d = doc.data();
+      return {
+        id: doc.id,
+        agentId: String(d.agentId || ''),
+        podId: d.podId ? String(d.podId) : null,
+        primaryEmail: String(d.primaryEmail || ''),
+        displayName: String(d.displayName || ''),
+        status: (d.status || 'active') as 'active' | 'suspended' | 'deleted',
+        createdAt: typeof d.createdAt === 'string' ? d.createdAt : new Date(d.createdAt || 0).toISOString(),
+        updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : new Date(d.updatedAt || 0).toISOString(),
+        ttlExpiresAt: typeof d.ttlExpiresAt === 'number' ? d.ttlExpiresAt : null,
+        stalwartAccountId: d.stalwartAccountId ? String(d.stalwartAccountId) : null,
+      };
+    });
   items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return items;
 }
 
 export async function getAgentInboxesOverview(orgId: string) {
-  const [agents, keys, inboxes, recentActivity, orgSettings] = await Promise.all([
+  const [agents, keys, inboxes, recentActivity, orgSettings, pods] = await Promise.all([
     listAgents(orgId),
     listAgentApiKeys(orgId),
     listAgentInboxes(orgId),
     listAgentActivity(orgId, {}, 120),
     getAgentOrgSettings(orgId),
+    listAgentPods(orgId).catch(() => []),
   ]);
 
   const now = Date.now();
@@ -364,8 +376,15 @@ export async function getAgentInboxesOverview(orgId: string) {
     };
   });
 
+  const enrichedPods = pods.map((pod) => ({
+    ...pod,
+    agentCount: enrichedAgents.filter((a) => a.podId === pod.id).length,
+    inboxCount: inboxes.filter((i) => i.podId === pod.id && i.status === 'active').length,
+  }));
+
   return {
     orgSettings,
+    pods: enrichedPods,
     agents: enrichedAgents,
     keys,
     inboxes,
@@ -383,6 +402,7 @@ export async function getAgentInboxesOverview(orgId: string) {
 
 export async function createAgent(params: {
   orgId: string;
+  podId?: string | null;
   name: string;
   description?: string;
   policy?: AgentPolicy;
@@ -395,11 +415,13 @@ export async function createAgent(params: {
   const now = Date.now();
   const cleanName = params.name.trim().slice(0, 80);
   if (!cleanName) throw new AgentError(400, 'INVALID_NAME', 'Agent name is required.');
+  if (params.podId) await assertPodExists(params.orgId, params.podId);
   const slug = slugifyAgentName(cleanName);
   const docRef = agentsCol(params.orgId).doc();
   const record: AgentRecord = {
     id: docRef.id,
     orgId: params.orgId,
+    podId: params.podId || null,
     name: cleanName,
     slug,
     description: (params.description || '').trim().slice(0, 300),
@@ -442,6 +464,7 @@ export async function createAgent(params: {
 export async function updateAgent(params: {
   orgId: string;
   agentId: string;
+  podId?: string | null;
   name?: string;
   description?: string;
   status?: AgentStatus;
@@ -458,6 +481,11 @@ export async function updateAgent(params: {
   const existing = snap.data()!;
   const now = Date.now();
   const patch: Record<string, unknown> = { updatedAt: now };
+
+  if (params.podId !== undefined) {
+    if (params.podId) await assertPodExists(params.orgId, params.podId);
+    patch.podId = params.podId || null;
+  }
 
   if (params.name !== undefined) {
     const clean = params.name.trim().slice(0, 80);
@@ -710,6 +738,7 @@ export async function createAgentInbox(params: {
   orgId: string;
   orgData: FirebaseFirestore.DocumentData;
   agentId: string;
+  podId?: string | null;
   emailPrefix: string;
   displayName?: string;
   ttlDays?: number | null;
@@ -733,6 +762,8 @@ export async function createAgentInbox(params: {
   if (agentData.status !== 'active') {
     throw new AgentError(403, 'AGENT_PAUSED', 'This assistant is paused or removed.');
   }
+  const resolvedPodId = params.podId !== undefined ? params.podId : (agentData.podId ? String(agentData.podId) : null);
+  if (resolvedPodId) await assertPodExists(params.orgId, resolvedPodId);
 
   let domain: string;
   if (params.useSandbox === true) {
@@ -872,6 +903,7 @@ export async function createAgentInbox(params: {
       .add({
         accountType: 'agent',
         agentId: params.agentId,
+        podId: resolvedPodId,
         isSandbox,
         firstName: String(agentData.name || 'Agent').slice(0, 64),
         lastName: prefixCheck.prefix.slice(0, 64),
@@ -917,6 +949,7 @@ export async function createAgentInbox(params: {
     return {
       id: docRef.id,
       agentId: params.agentId,
+      podId: resolvedPodId,
       primaryEmail,
       displayName,
       status: 'active',

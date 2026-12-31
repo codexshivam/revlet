@@ -288,6 +288,7 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
   const [inboxPrefix, setInboxPrefix] = useState("")
   const [inboxDisplayName, setInboxDisplayName] = useState("")
   const [inboxTtl, setInboxTtl] = useState("none")
+  const [inboxUseSandbox, setInboxUseSandbox] = useState(() => !domain)
   const [retiringInbox, setRetiringInbox] = useState<AgentInboxRecord | null>(null)
 
   const [newKeyOpen, setNewKeyOpen] = useState(false)
@@ -476,6 +477,7 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
         emailPrefix: inboxPrefix.trim(),
         displayName: inboxDisplayName.trim() || undefined,
         ttlDays: inboxTtl === "none" ? null : Number(inboxTtl),
+        useSandbox: !domain || inboxUseSandbox,
       })
       toast({ title: "Email address created", description: created.primaryEmail })
       setNewInboxOpen(false)
@@ -1275,6 +1277,16 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
             {/* Permissions & Limits Tab */}
             {selectedAgent && (
               <TabsContent value="policy" className="mt-0 p-4 sm:p-5 space-y-6 max-w-2xl">
+                {selectedAgent.autoPausedReason && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-sm text-amber-200 space-y-1">
+                    <p className="font-medium">Assistant auto-paused for deliverability protection</p>
+                    <p className="text-xs text-amber-200/90">
+                      {selectedAgent.autoPausedReason}. Monthly stats:{" "}
+                      {selectedAgent.reputation?.bounceRate ?? 0}% bounce ({selectedAgent.reputation?.bounces ?? 0}),{" "}
+                      {selectedAgent.reputation?.complaintRate ?? 0}% complaint ({selectedAgent.reputation?.complaints ?? 0}).
+                    </p>
+                  </div>
+                )}
                 <div className="space-y-2.5">
                   <Label className="text-sm font-medium">What this assistant can do</Label>
                   <fieldset disabled={!canManage} className="divide-y divide-border/70 rounded-lg border border-border/80">
@@ -1493,10 +1505,25 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
           <DialogHeader>
             <DialogTitle>Add email address</DialogTitle>
             <DialogDescription>
-              Create a dedicated address on {domain || "your verified domain"} for {selectedAgent?.name}.
+              Create a dedicated address for {selectedAgent?.name}. Use the instant sandbox without DNS, or your verified custom domain.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Domain</Label>
+              <Select
+                value={!domain || inboxUseSandbox ? "sandbox" : "custom"}
+                onValueChange={(v) => setInboxUseSandbox(v === "sandbox")}
+              >
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {domain && (
+                    <SelectItem value="custom">@{domain} (Custom domain)</SelectItem>
+                  )}
+                  <SelectItem value="sandbox">@agents.revlet.me (Instant sandbox · up to 3 addresses, 100/day)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
             <div className="space-y-1.5">
               <Label htmlFor="inbox-prefix">Address</Label>
               <div className="flex items-center gap-2">
@@ -1506,7 +1533,9 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
                   onChange={(e) => setInboxPrefix(e.target.value)}
                   placeholder="onboarding"
                 />
-                <span className="text-xs text-muted-foreground shrink-0">@{domain || "domain.com"}</span>
+                <span className="text-xs text-muted-foreground shrink-0">
+                  @{!domain || inboxUseSandbox ? "agents.revlet.me" : domain}
+                </span>
               </div>
             </div>
             <div className="space-y-1.5">

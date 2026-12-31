@@ -262,6 +262,7 @@ export async function createAgentInboxAction(
     emailPrefix: string;
     displayName?: string;
     ttlDays?: number | null;
+    useSandbox?: boolean;
   }
 ) {
   assertOrgId(orgId);
@@ -274,6 +275,7 @@ export async function createAgentInboxAction(
     emailPrefix: input.emailPrefix,
     displayName: input.displayName,
     ttlDays: input.ttlDays,
+    useSandbox: input.useSandbox,
     actorUid: actor.uid,
     actorEmail: actor.email || '',
   });

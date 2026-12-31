@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  AGENT_SANDBOX_DAILY_SEND_CAP,
+  AGENT_SANDBOX_DOMAIN,
+  AGENT_SANDBOX_MAX_INBOXES,
   AGENT_SCOPES,
   AgentError,
   effectiveAgentScopes,
+  evaluateAgentReputation,
   extractVerificationCodes,
   isOrgEligibleForAgents,
   isRecipientAllowed,
+  isSandboxAgentEmail,
   isValidAgentKeyFormat,
   matchesActivityFilter,
   slugifyAgentName,
@@ -172,4 +177,35 @@ test('Free plan is default with 5 combined inboxes, 5 GB storage, 500 sends/mo, 
     resolveOrgPlanTier({ mailBillingProvider: 'try_agents', mailBillingStatus: 'active', mailPlanTier: 'try_agents' }),
     'free'
   );
+});
+
+test('Phase C sandbox eligibility, domain detection, and per-agent reputation auto-pause', () => {
+  assert.equal(AGENT_SANDBOX_DOMAIN, 'agents.revlet.me');
+  assert.equal(AGENT_SANDBOX_MAX_INBOXES, 3);
+  assert.equal(AGENT_SANDBOX_DAILY_SEND_CAP, 100);
+  assert.equal(isSandboxAgentEmail('Bot@AGENTS.REVLET.ME'), true);
+  assert.equal(isSandboxAgentEmail('bot@acme.com'), false);
+
+  // Free signup org with mailServiceActive=false can still use sandbox via active Free billing.
+  assert.equal(
+    isOrgEligibleForAgents({
+      status: 'Active',
+      mailServiceActive: false,
+      mailBillingStatus: 'active',
+      mailBillingProvider: 'free',
+      mailPlanTier: 'free',
+    }),
+    true
+  );
+
+  assert.deepEqual(
+    evaluateAgentReputation({ sentCount: 100, bounceCount: 2, complaintCount: 0 }),
+    { bounceRate: 2, complaintRate: 0, shouldAutoPause: false, reason: null }
+  );
+  const highBounce = evaluateAgentReputation({ sentCount: 50, bounceCount: 5, complaintCount: 0 });
+  assert.equal(highBounce.shouldAutoPause, true);
+  assert.equal(highBounce.bounceRate, 10);
+  const highComplaint = evaluateAgentReputation({ sentCount: 100, bounceCount: 0, complaintCount: 2 });
+  assert.equal(highComplaint.shouldAutoPause, true);
+  assert.equal(highComplaint.complaintRate, 2);
 });

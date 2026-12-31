@@ -2,10 +2,15 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { adminDb } from '@/firebase/admin';
 import {
   AGENT_KEY_PREFIX,
+  AGENT_SANDBOX_DAILY_SEND_CAP,
+  AGENT_SANDBOX_DOMAIN,
+  AGENT_SANDBOX_MAX_INBOXES,
   AgentError,
   effectiveAgentScopes,
+  evaluateAgentReputation,
   isOrgEligibleForAgents,
   isRecipientAllowed,
+  isSandboxAgentEmail,
   matchesActivityFilter,
   normalizeAllowedDomains,
   slugifyAgentName,
@@ -62,6 +67,14 @@ export interface AgentRecord {
   inboxCount?: number;
   activeKeyCount?: number;
   lastActivityAt?: number | null;
+  autoPausedAt?: number | null;
+  autoPausedReason?: string | null;
+  reputation?: {
+    bounceRate: number;
+    complaintRate: number;
+    bounces: number;
+    complaints: number;
+  };
 }
 
 export interface AgentApiKeyRecord {
@@ -259,6 +272,14 @@ export async function listAgents(orgId: string): Promise<AgentRecord[]> {
       createdAt: Number(d.createdAt || 0),
       updatedAt: Number(d.updatedAt || 0),
       createdBy: String(d.createdBy || ''),
+      autoPausedAt: typeof d.autoPausedAt === 'number' ? d.autoPausedAt : null,
+      autoPausedReason: d.autoPausedReason ? String(d.autoPausedReason) : null,
+      reputation: {
+        bounceRate: Number(d.reputationBounceRate || 0),
+        complaintRate: Number(d.reputationComplaintRate || 0),
+        bounces: Number(d.reputationBounces || 0),
+        complaints: Number(d.reputationComplaints || 0),
+      },
     };
   });
 }
@@ -692,6 +713,7 @@ export async function createAgentInbox(params: {
   emailPrefix: string;
   displayName?: string;
   ttlDays?: number | null;
+  useSandbox?: boolean;
   actorUid?: string | null;
   actorEmail?: string | null;
   apiKeyId?: string | null;
@@ -712,7 +734,18 @@ export async function createAgentInbox(params: {
     throw new AgentError(403, 'AGENT_PAUSED', 'This assistant is paused or removed.');
   }
 
-  const domain = await assertActiveMailDomainBinding(params.orgId, params.orgData);
+  let domain: string;
+  if (params.useSandbox === true) {
+    domain = AGENT_SANDBOX_DOMAIN;
+  } else {
+    try {
+      domain = await assertActiveMailDomainBinding(params.orgId, params.orgData);
+    } catch (err) {
+      if (params.useSandbox === false) throw err;
+      domain = AGENT_SANDBOX_DOMAIN;
+    }
+  }
+  const isSandbox = domain === AGENT_SANDBOX_DOMAIN;
   const prefixCheck = validateEmailLocalPart(params.emailPrefix, 'Email prefix');
   if (!prefixCheck.valid) {
     throw new AgentError(400, 'INVALID_ADDRESS', prefixCheck.error || 'Invalid email address.');
@@ -728,12 +761,25 @@ export async function createAgentInbox(params: {
   }
 
   const releaseRouting = await reserveMailRoutingChange(params.orgId, [primaryEmail]);
+  let sandboxClaimRef: FirebaseFirestore.DocumentReference | null = null;
   try {
-    // Enforce combined org inbox limit (human + agent) on Free plan, and per-agent limit on all plans.
+    // Enforce combined org inbox limit (human + agent) on Free plan, sandbox limit, and per-agent limit on all plans.
     const [existingInboxes, allActiveMailUsersSnap] = await Promise.all([
       listAgentInboxes(params.orgId, params.agentId),
       orgRef(params.orgId).collection('mailUsers').where('status', '==', 'active').get(),
     ]);
+    if (isSandbox) {
+      const sandboxCount = allActiveMailUsersSnap.docs.filter((d) =>
+        isSandboxAgentEmail(String(d.data()?.primaryEmail || ''))
+      ).length;
+      if (sandboxCount >= AGENT_SANDBOX_MAX_INBOXES) {
+        throw new AgentError(
+          409,
+          'SANDBOX_INBOX_LIMIT_REACHED',
+          'Sandbox includes up to 3 @agents.revlet.me addresses per organization. Connect a custom domain for more.'
+        );
+      }
+    }
     const planSpec = REVLET_MAIL_PLANS[resolveOrgPlanTier(params.orgData)];
     if (
       planSpec.combinedInboxLimit !== null &&
@@ -768,15 +814,50 @@ export async function createAgentInbox(params: {
       throw new AgentError(409, 'ADDRESS_TAKEN', conflictError);
     }
 
-    const stalwartAccountId = await syncStalwartUserPrincipal({
-      primaryEmail,
-      displayName,
-      orgUnitPath: '/agents',
-      aliases: [],
-      domain,
-      isCatchAllTarget: false,
-      isCreate: true,
-    });
+    if (isSandbox) {
+      const existingStalwart = await findStalwartAccountByEmail(primaryEmail).catch(() => null);
+      if (existingStalwart?.id) {
+        throw new AgentError(
+          409,
+          'ADDRESS_TAKEN',
+          'That @agents.revlet.me address is already taken. Try another prefix or connect a custom domain.'
+        );
+      }
+      const claimRef = adminDb.collection('agentSandboxAddresses').doc(primaryEmail);
+      try {
+        await claimRef.create({
+          orgId: params.orgId,
+          agentId: params.agentId,
+          createdAt: Date.now(),
+        });
+        sandboxClaimRef = claimRef;
+      } catch {
+        throw new AgentError(
+          409,
+          'ADDRESS_TAKEN',
+          'That @agents.revlet.me address is already taken. Try another prefix or connect a custom domain.'
+        );
+      }
+    }
+
+    let stalwartAccountId: string | null = null;
+    try {
+      stalwartAccountId = await syncStalwartUserPrincipal({
+        primaryEmail,
+        displayName,
+        orgUnitPath: '/agents',
+        aliases: [],
+        domain,
+        isCatchAllTarget: false,
+        isCreate: true,
+      });
+    } catch (err) {
+      if (sandboxClaimRef) {
+        await sandboxClaimRef.delete().catch(() => {});
+        sandboxClaimRef = null;
+      }
+      throw err;
+    }
 
     const nowIso = new Date().toISOString();
     const nowMs = Date.now();
@@ -791,6 +872,7 @@ export async function createAgentInbox(params: {
       .add({
         accountType: 'agent',
         agentId: params.agentId,
+        isSandbox,
         firstName: String(agentData.name || 'Agent').slice(0, 64),
         lastName: prefixCheck.prefix.slice(0, 64),
         displayName,
@@ -887,6 +969,10 @@ export async function retireAgentInbox(params: {
     deletedAt: nowIso,
     updatedAt: nowIso,
   });
+
+  if (primaryEmail && isSandboxAgentEmail(primaryEmail)) {
+    await adminDb.collection('agentSandboxAddresses').doc(primaryEmail).delete().catch(() => {});
+  }
 
   if (!params.silentActivity) {
     await recordAgentActivity({
@@ -1264,10 +1350,14 @@ export async function checkAndConsumeAgentSend(params: {
     throw new AgentError(403, 'RECIPIENT_BLOCKED', `Recipient domain not approved: ${disallowed[0]}`);
   }
 
+  const effectiveDailyLimit = isSandboxAgentEmail(inbox.primaryEmail)
+    ? Math.min(params.dailySendLimit, AGENT_SANDBOX_DAILY_SEND_CAP)
+    : params.dailySendLimit;
+
   const quota = await consumeAgentDailySend({
     orgId: params.orgId,
     agentId: params.agentId,
-    dailySendLimit: params.dailySendLimit,
+    dailySendLimit: effectiveDailyLimit,
     recipientCount: params.recipients.length,
   });
   if (!quota.allowed) {
@@ -1286,6 +1376,30 @@ export async function checkAndConsumeAgentSend(params: {
     throw new AgentError(429, 'DAILY_LIMIT_REACHED', `Daily send limit reached (${quota.limit}).`);
   }
 
+  // Track monthly sent volume per agent for accurate bounce/complaint rate calculations.
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  const agentDocRef = agentsCol(params.orgId).doc(params.agentId);
+  void adminDb
+    .runTransaction(async (tx) => {
+      const snap = await tx.get(agentDocRef);
+      if (!snap.exists) return;
+      const d = snap.data()!;
+      const sameMonth = d.reputationBucket === currentMonthKey;
+      tx.update(agentDocRef, {
+        reputationBucket: currentMonthKey,
+        reputationSent: (sameMonth ? Number(d.reputationSent || 0) : 0) + params.recipients.length,
+        ...(sameMonth
+          ? {}
+          : {
+              reputationBounces: 0,
+              reputationComplaints: 0,
+              reputationBounceRate: 0,
+              reputationComplaintRate: 0,
+            }),
+      });
+    })
+    .catch(() => {});
+
   return {
     allowed: true as const,
     inboxId: inbox.inboxId,
@@ -1294,6 +1408,92 @@ export async function checkAndConsumeAgentSend(params: {
     stalwartAccountId: inbox.stalwartAccountId,
     remainingDaily: quota.remaining,
   };
+}
+
+export async function recordAgentReputationEvent(params: {
+  orgId: string;
+  sourceEmail: string;
+  isPermanentBounce: boolean;
+  isComplaint: boolean;
+  recipientCount: number;
+}): Promise<{ matched: boolean; autoPaused?: boolean; reason?: string | null }> {
+  const email = params.sourceEmail.trim().toLowerCase();
+  if (!email) return { matched: false };
+
+  const mailUserSnap = await orgRef(params.orgId)
+    .collection('mailUsers')
+    .where('primaryEmail', '==', email)
+    .where('accountType', '==', 'agent')
+    .limit(1)
+    .get();
+  if (mailUserSnap.empty) return { matched: false };
+
+  const agentId = String(mailUserSnap.docs[0].data()?.agentId || '');
+  if (!agentId) return { matched: false };
+
+  const agentDocRef = agentsCol(params.orgId).doc(agentId);
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  const txResult = await adminDb.runTransaction(async (tx) => {
+    const snap = await tx.get(agentDocRef);
+    if (!snap.exists) return null;
+    const d = snap.data()!;
+    const sameMonth = d.reputationBucket === currentMonthKey;
+    const sent = sameMonth ? Number(d.reputationSent || 0) : 0;
+    const bounces =
+      (sameMonth ? Number(d.reputationBounces || 0) : 0) +
+      (params.isPermanentBounce ? Math.max(1, params.recipientCount) : 0);
+    const complaints =
+      (sameMonth ? Number(d.reputationComplaints || 0) : 0) +
+      (params.isComplaint ? 1 : 0);
+    const evalResult = evaluateAgentReputation({
+      sentCount: sent,
+      bounceCount: bounces,
+      complaintCount: complaints,
+    });
+    const newlyPaused = evalResult.shouldAutoPause && d.status !== 'paused';
+    const now = Date.now();
+    tx.update(agentDocRef, {
+      reputationBucket: currentMonthKey,
+      reputationSent: sent,
+      reputationBounces: bounces,
+      reputationComplaints: complaints,
+      reputationBounceRate: evalResult.bounceRate,
+      reputationComplaintRate: evalResult.complaintRate,
+      ...(newlyPaused
+        ? {
+            status: 'paused',
+            policy: 'disabled',
+            autoPausedAt: now,
+            autoPausedReason: evalResult.reason,
+            updatedAt: now,
+          }
+        : {}),
+    });
+    return {
+      agentName: String(d.name || agentId),
+      newlyPaused,
+      ...evalResult,
+    };
+  });
+
+  if (!txResult) return { matched: false };
+  if (txResult.newlyPaused) {
+    await recordAgentActivity({
+      orgId: params.orgId,
+      agentId,
+      agentName: txResult.agentName,
+      inboxEmail: email,
+      action: 'policy.blocked',
+      status: 'blocked',
+      summary: `Auto-paused assistant "${txResult.agentName}": ${txResult.reason}`,
+      metadata: {
+        reason: 'reputation_auto_pause',
+        bounceRate: txResult.bounceRate,
+        complaintRate: txResult.complaintRate,
+      },
+    }).catch(() => {});
+  }
+  return { matched: true, autoPaused: txResult.newlyPaused, reason: txResult.reason };
 }
 
 export async function listAgentActivity(

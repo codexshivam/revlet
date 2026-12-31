@@ -76,8 +76,10 @@ import {
   createAgentAction,
   createAgentApiKeyAction,
   createAgentInboxAction,
+  createAgentPodAction,
   createAgentWebhookAction,
   deleteAgentAction,
+  deleteAgentPodAction,
   deleteAgentWebhookAction,
   discardAgentDraftAction,
   getAgentInboxesOverviewAction,
@@ -92,6 +94,7 @@ import {
   updateAgentAction,
   updateAgentOrgSettingsAction,
 } from "@/app/actions/agent-inboxes"
+import type { AgentPodRecord } from "@/lib/email/agent-pods"
 import type {
   AgentWebhookDeliveryRecord,
   AgentWebhookEvent,
@@ -254,6 +257,12 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
     updatedAt: null,
     updatedBy: null,
   })
+  const [pods, setPods] = useState<AgentPodRecord[]>([])
+  const [selectedPodId, setSelectedPodId] = useState<string>("all")
+  const [newPodOpen, setNewPodOpen] = useState(false)
+  const [podName, setPodName] = useState("")
+  const [podDesc, setPodDesc] = useState("")
+  const [agentPodId, setAgentPodId] = useState<string>("none")
   const [agents, setAgents] = useState<AgentRecord[]>([])
   const [keys, setKeys] = useState<AgentApiKeyRecord[]>([])
   const [inboxes, setInboxes] = useState<AgentInboxRecord[]>([])
@@ -343,6 +352,7 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
     try {
       const token = await user.getIdToken()
       const data = await getAgentInboxesOverviewAction(token, orgId)
+      setPods(data.pods || [])
       setAgents(data.agents)
       setKeys(data.keys)
       setInboxes(data.inboxes)
@@ -418,12 +428,57 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
     void refreshTimeline({ agentId: id })
   }
 
+  const handleCreatePod = async () => {
+    if (!user || !podName.trim()) return
+    setBusy(true)
+    try {
+      const created = await createAgentPodAction(await user.getIdToken(), orgId, {
+        name: podName.trim(),
+        description: podDesc.trim() || undefined,
+      })
+      toast({ title: "Pod created", description: created.name })
+      setNewPodOpen(false)
+      setPodName("")
+      setPodDesc("")
+      await loadOverview()
+      setSelectedPodId(created.id)
+    } catch (err) {
+      toast({
+        title: "Could not create pod",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeletePod = async (pod: AgentPodRecord) => {
+    if (!user) return
+    setBusy(true)
+    try {
+      await deleteAgentPodAction(await user.getIdToken(), orgId, pod.id)
+      toast({ title: "Pod deleted", description: pod.name })
+      if (selectedPodId === pod.id) setSelectedPodId("all")
+      await loadOverview()
+    } catch (err) {
+      toast({
+        title: "Could not delete pod",
+        description: err instanceof Error ? err.message : "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleCreateAgent = async () => {
     if (!user || !agentName.trim()) return
     setBusy(true)
     try {
       const token = await user.getIdToken()
       const created = await createAgentAction(token, orgId, {
+        podId: agentPodId === "none" ? null : agentPodId,
         name: agentName.trim(),
         description: agentDesc.trim(),
         policy: agentPolicy,
@@ -436,6 +491,7 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
       setAgentName("")
       setAgentDesc("")
       setAgentDomains("")
+      setAgentPodId("none")
       await loadOverview()
       setSelectedAgentId(created.id)
     } catch (err) {
@@ -761,6 +817,68 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
         <p className="text-xs text-muted-foreground">
           You have view-only access to Agent Inboxes. Contact an organization or email administrator to make changes.
         </p>
+      )}
+
+      {/* Pods Filter Bar */}
+      {(pods.length > 0 || canManage) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-muted-foreground mr-1">Pods</span>
+          <button
+            type="button"
+            onClick={() => setSelectedPodId("all")}
+            className={cn(
+              "rounded-md border px-2.5 py-1 text-xs transition-colors",
+              selectedPodId === "all"
+                ? "border-foreground/30 bg-muted text-foreground font-medium"
+                : "border-border/70 bg-card text-muted-foreground hover:text-foreground"
+            )}
+          >
+            All pods
+          </button>
+          {pods.map((pod) => (
+            <div
+              key={pod.id}
+              className={cn(
+                "inline-flex items-center rounded-md border text-xs transition-colors",
+                selectedPodId === pod.id
+                  ? "border-foreground/30 bg-muted text-foreground font-medium"
+                  : "border-border/70 bg-card text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => setSelectedPodId(pod.id)}
+                className="px-2.5 py-1"
+              >
+                {pod.name}
+                <span className="ml-1.5 text-[11px] opacity-70 tabular-nums">
+                  {pod.agentCount ?? 0}
+                </span>
+              </button>
+              {canManage && (pod.agentCount ?? 0) === 0 && (pod.inboxCount ?? 0) === 0 && (
+                <button
+                  type="button"
+                  title="Delete empty pod"
+                  onClick={() => void handleDeletePod(pod)}
+                  className="pr-2 pl-0.5 py-1 text-muted-foreground hover:text-foreground"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+          {canManage && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+              onClick={() => setNewPodOpen(true)}
+            >
+              <Plus className="h-3.5 w-3.5 mr-1" />
+              New pod
+            </Button>
+          )}
+        </div>
       )}
 
       {/* Split Workspace */}
@@ -1489,11 +1607,63 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
                 <Input id="new-agent-domains" value={agentDomains} onChange={(e) => setAgentDomains(e.target.value)} placeholder="acme.com, partner.org" />
               </div>
             </div>
+            {pods.length > 0 && (
+              <div className="space-y-1.5">
+                <Label>Pod (optional)</Label>
+                <Select value={agentPodId} onValueChange={setAgentPodId}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No pod (org-wide)</SelectItem>
+                    {pods.map((pod) => (
+                      <SelectItem key={pod.id} value={pod.id}>{pod.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setNewAgentOpen(false)}>Cancel</Button>
             <Button onClick={() => void handleCreateAgent()} disabled={busy || !agentName.trim()}>
               Create assistant
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* New Pod Dialog */}
+      <Dialog open={newPodOpen} onOpenChange={setNewPodOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New pod</DialogTitle>
+            <DialogDescription>
+              Group assistants and email addresses by customer, tenant, or environment.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="new-pod-name">Pod name</Label>
+              <Input
+                id="new-pod-name"
+                value={podName}
+                onChange={(e) => setPodName(e.target.value)}
+                placeholder="Acme Tenant"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-pod-desc">Description (optional)</Label>
+              <Input
+                id="new-pod-desc"
+                value={podDesc}
+                onChange={(e) => setPodDesc(e.target.value)}
+                placeholder="Isolated inboxes for Acme Corp"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNewPodOpen(false)}>Cancel</Button>
+            <Button onClick={() => void handleCreatePod()} disabled={busy || !podName.trim()}>
+              Create pod
             </Button>
           </DialogFooter>
         </DialogContent>

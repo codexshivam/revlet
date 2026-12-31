@@ -28,6 +28,7 @@ import {
   listAgentWebhooks,
   recordExternalWebhookDelivery,
 } from '@/lib/agent-webhooks';
+import { createAgentPod, deleteAgentPod, listAgentPods } from '@/lib/email/agent-pods';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
@@ -35,11 +36,21 @@ const emailAddr = z.email().max(254).toLowerCase();
 
 const schema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('verify'), hash }),
-  z.object({ action: z.literal('list_inboxes'), hash }),
+  z.object({ action: z.literal('list_pods'), hash }),
+  z.object({
+    action: z.literal('create_pod'),
+    hash,
+    name: z.string().trim().min(1).max(80),
+    description: z.string().trim().max(300).optional(),
+    metadata: z.record(z.string(), z.string().max(200)).optional(),
+  }),
+  z.object({ action: z.literal('delete_pod'), hash, podId: id }),
+  z.object({ action: z.literal('list_inboxes'), hash, podId: id.optional() }),
   z.object({ action: z.literal('resolve_inbox'), hash, inboxId: id }),
   z.object({
     action: z.literal('create_inbox'),
     hash,
+    podId: id.nullable().optional(),
     emailPrefix: z.string().trim().min(1).max(64),
     displayName: z.string().trim().max(120).optional(),
     ttlDays: z.number().int().min(1).max(365).nullable().optional(),
@@ -188,11 +199,40 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (input.action === 'list_pods') {
+      if (!verified.scopes.includes('agent:inboxes') && !verified.scopes.includes('agent:read')) {
+        return reply({ error: 'Missing permission to list pods.' }, 403);
+      }
+      const pods = await listAgentPods(verified.orgId);
+      return reply({ pods });
+    }
+
+    if (input.action === 'create_pod') {
+      if (!verified.scopes.includes('agent:inboxes')) {
+        return reply({ error: 'Missing permission to create pods.' }, 403);
+      }
+      const pod = await createAgentPod({
+        orgId: verified.orgId,
+        name: input.name,
+        description: input.description,
+        metadata: input.metadata,
+      });
+      return reply({ pod }, 201);
+    }
+
+    if (input.action === 'delete_pod') {
+      if (!verified.scopes.includes('agent:inboxes')) {
+        return reply({ error: 'Missing permission to delete pods.' }, 403);
+      }
+      await deleteAgentPod({ orgId: verified.orgId, podId: input.podId });
+      return reply({ ok: true });
+    }
+
     if (input.action === 'list_inboxes') {
       if (!verified.scopes.includes('agent:inboxes') && !verified.scopes.includes('agent:read')) {
         return reply({ error: 'Missing permission to list email addresses.' }, 403);
       }
-      const inboxes = await listAgentInboxes(verified.orgId, verified.agentId);
+      const inboxes = await listAgentInboxes(verified.orgId, verified.agentId, input.podId);
       return reply({ inboxes: inboxes.filter((i) => i.status === 'active') });
     }
 
@@ -209,6 +249,7 @@ export async function POST(req: NextRequest) {
         orgId: verified.orgId,
         orgData: verified.orgData,
         agentId: verified.agentId,
+        podId: input.podId,
         emailPrefix: input.emailPrefix,
         displayName: input.displayName,
         ttlDays: input.ttlDays ?? null,

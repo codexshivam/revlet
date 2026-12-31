@@ -12,6 +12,8 @@ import {
   sendRevletMailerDaemonEmail,
 } from '@/lib/revlet-alerts';
 import { cache } from '@/lib/cache/upstash';
+import { isSandboxAgentEmail } from '@/lib/agent-inboxes-policy';
+import { recordAgentReputationEvent } from '@/lib/email/agents';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -329,7 +331,11 @@ export async function POST(req: NextRequest) {
       const sentBaseline = Math.max(20, d.mailMonthlyBucket === currentMonthKey ? d.mailMonthlySent ?? 0 : 0);
       const bounceRate = Number(((bounces / sentBaseline) * 100).toFixed(2));
       const complaintRate = Number(((complaints / sentBaseline) * 100).toFixed(2));
-      const shouldAutoPause = hasStats && ((bounces >= 5 && bounceRate > 5.0) || (complaints >= 2 && complaintRate > 0.1));
+      const isAgentTraffic = submission?.channel === 'Agent' || isSandboxAgentEmail(sourceEmail);
+      const shouldAutoPause =
+        !isAgentTraffic &&
+        hasStats &&
+        ((bounces >= 5 && bounceRate > 5.0) || (complaints >= 2 && complaintRate > 0.1));
       const wasAlreadyPaused = Boolean(d.mailOutboundPaused);
       if (shouldAutoPause && !wasAlreadyPaused) {
         tx.create(orgRef.collection('mailSecurityEvents').doc(),{category:'Outbound mail paused',status:'Open',
@@ -421,12 +427,24 @@ export async function POST(req: NextRequest) {
         orgData: d,
         noticeRecipients,
         hasExpandedNotice: groupNotices.length > 0,
+        isAgentTraffic,
+        agentStatsDelta: isAgentTraffic && hasStats ? { statsBounce, statsComplaint, recipientCount: relevantRecipients.length } : null,
       };
     });
 
     if (result.skipped) return NextResponse.json({ ok: true, skipped: 'Submission or organization no longer exists' });
     if (result.duplicate) {
       return NextResponse.json({ ok: true, deduplicated: true });
+    }
+
+    if (result.isAgentTraffic && result.agentStatsDelta) {
+      await recordAgentReputationEvent({
+        orgId: orgRef.id,
+        sourceEmail,
+        isPermanentBounce: result.agentStatsDelta.statsBounce,
+        isComplaint: result.agentStatsDelta.statsComplaint,
+        recipientCount: result.agentStatsDelta.recipientCount,
+      }).catch(() => {});
     }
 
     if (result.trace?.recipients.length) {
@@ -504,7 +522,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { orgData: _orgData, wasAlreadyPaused: _wasAlreadyPaused, ...publicResult } = result;
+    const { orgData: _orgData, wasAlreadyPaused: _wasAlreadyPaused, agentStatsDelta: _agentStatsDelta, ...publicResult } = result;
     return NextResponse.json({ ok: true, ...publicResult });
   } catch (err: any) {
     log('error', '[sns-bounce] Processing error:', { action: 'sns-bounce', error: err });

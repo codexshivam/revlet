@@ -43,6 +43,7 @@ const schema = z.discriminatedUnion('action', [
     emailPrefix: z.string().trim().min(1).max(64),
     displayName: z.string().trim().max(120).optional(),
     ttlDays: z.number().int().min(1).max(365).nullable().optional(),
+    useSandbox: z.boolean().optional(),
   }),
   z.object({
     action: z.literal('retire_inbox'),
@@ -211,6 +212,7 @@ export async function POST(req: NextRequest) {
         emailPrefix: input.emailPrefix,
         displayName: input.displayName,
         ttlDays: input.ttlDays ?? null,
+        useSandbox: input.useSandbox,
         apiKeyId: verified.apiKeyId,
       });
       return reply({ inbox }, 201);

@@ -691,12 +691,21 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
     setViewerLoading(true)
     try {
       const res = await listAgentInboxMessagesAction(await user.getIdToken(), orgId, inbox.agentId, inbox.id, folder)
+      if (!res.ok) {
+        setViewerMessages([])
+        toast({
+          title: "Could not load mailbox",
+          description: res.error,
+          variant: "destructive",
+        })
+        return
+      }
       setViewerMessages(res.messages)
-    } catch (err) {
+    } catch {
       setViewerMessages([])
       toast({
         title: "Could not load mailbox",
-        description: err instanceof Error ? err.message : "Please try again.",
+        description: "This inbox could not be loaded right now. Please try again.",
         variant: "destructive",
       })
     } finally {

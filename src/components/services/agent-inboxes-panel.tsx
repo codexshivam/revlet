@@ -735,66 +735,143 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
   }
 
   return (
-    <div className="w-full max-w-7xl mx-auto space-y-6 text-sm">
-      {/* Main Header Card — mirrors Shared Inboxes & Email Logs */}
+    <div className="w-full space-y-6 text-sm">
+      {/* Main Header Card — matches Users & Alias and Shared Inboxes */}
       <div className="rounded-xl border border-border/80 bg-card overflow-hidden">
-        <div className="p-4 sm:p-5 bg-background/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-3 p-4 sm:p-5">
           <div className="space-y-1">
-            <h2 className="text-base font-semibold text-foreground tracking-tight">
-              Agent Inboxes
-              <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums">
-                {agents.length}
-              </span>
-            </h2>
-            <p className="text-xs sm:text-sm text-muted-foreground max-w-2xl">
-              Create dedicated email addresses for automated assistants, decide what they can send, and review every action on a timeline. Separate from MCP settings.
+            <h2 className="text-base font-semibold text-foreground">Agent Inboxes</h2>
+            <p className="text-sm text-muted-foreground max-w-2xl">
+              Create email addresses for automated assistants, choose what they can send, and follow every action on a timeline.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
-            {canManage && (
-              <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-card px-3 py-1.5">
-                <span className="text-xs font-medium text-foreground">
-                  {orgSettings.enabled ? "Assistants enabled" : "Assistants paused"}
-                </span>
-                <Switch
-                  checked={orgSettings.enabled}
-                  disabled={busy}
-                  aria-label="Toggle organization agent access"
-                  onCheckedChange={(checked) =>
-                    setPendingStepUp({
-                      type: "toggle_org",
-                      enabled: checked,
-                      defaultPolicy: orgSettings.defaultPolicy,
-                    })
-                  }
-                />
-              </div>
-            )}
-            <Button variant="outline" size="sm" onClick={() => setConnectOpen(true)}>
-              <Code2 className="h-4 w-4 mr-1.5" />
+          <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-control-lg px-3 rounded-lg"
+              onClick={() => setConnectOpen(true)}
+            >
+              <Code2 className="h-4 w-4 mr-1.5" strokeWidth={1.5} />
               Connect an app
             </Button>
-            <Button variant="outline" size="sm" onClick={() => void loadOverview()} disabled={busy}>
-              <RefreshCw className={cn("h-4 w-4", busy && "animate-spin")} />
-              <span className="sr-only">Refresh</span>
+            <Button
+              variant="outline"
+              size="icon"
+              className="h-11 w-11 rounded-lg"
+              onClick={() => void loadOverview()}
+              disabled={busy}
+              aria-label="Refresh agent inboxes"
+            >
+              <RefreshCw className={cn("h-4 w-4", busy && "animate-spin")} strokeWidth={1.5} />
             </Button>
             {canManage && (
-              <Button size="sm" onClick={() => setNewAgentOpen(true)}>
-                <Plus className="h-4 w-4 mr-1.5" />
+              <Button
+                className="min-h-control-lg flex-1 sm:flex-none rounded-lg"
+                onClick={() => setNewAgentOpen(true)}
+              >
+                <Plus className="h-4 w-4 mr-2" strokeWidth={1.5} />
                 New assistant
               </Button>
             )}
           </div>
         </div>
 
+        {/* Toolbar row — matches Users & Alias */}
+        <div className="p-4 border-y border-border/80 bg-background/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {(pods.length > 0 || canManage) && (
+              <>
+                <span className="text-xs font-medium text-muted-foreground mr-1">Group</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPodId("all")}
+                  className={cn(
+                    "rounded-lg border px-2.5 py-1.5 text-xs transition-colors",
+                    selectedPodId === "all"
+                      ? "border-foreground/30 bg-card text-foreground font-medium"
+                      : "border-border/70 bg-transparent text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  All
+                </button>
+                {pods.map((pod) => (
+                  <div
+                    key={pod.id}
+                    className={cn(
+                      "inline-flex items-center rounded-lg border text-xs transition-colors",
+                      selectedPodId === pod.id
+                        ? "border-foreground/30 bg-card text-foreground font-medium"
+                        : "border-border/70 bg-transparent text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPodId(pod.id)}
+                      className="px-2.5 py-1.5"
+                    >
+                      {pod.name}
+                      <span className="ml-1.5 text-[11px] opacity-70 tabular-nums">
+                        {pod.agentCount ?? 0}
+                      </span>
+                    </button>
+                    {canManage && (pod.agentCount ?? 0) === 0 && (pod.inboxCount ?? 0) === 0 && (
+                      <button
+                        type="button"
+                        title="Delete empty group"
+                        aria-label={`Delete empty group ${pod.name}`}
+                        onClick={() => void handleDeletePod(pod)}
+                        className="pr-2 pl-0.5 py-1.5 text-muted-foreground hover:text-foreground"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {canManage && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 px-2.5 text-xs rounded-lg bg-card"
+                    onClick={() => setNewPodOpen(true)}
+                  >
+                    <Plus className="h-3.5 w-3.5 mr-1" />
+                    New group
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+
+          {canManage && (
+            <div className="flex items-center gap-2.5 shrink-0">
+              <span className="text-xs font-medium text-foreground">
+                {orgSettings.enabled ? "Assistants enabled" : "Assistants paused"}
+              </span>
+              <Switch
+                checked={orgSettings.enabled}
+                disabled={busy}
+                aria-label="Toggle organization agent access"
+                onCheckedChange={(checked) =>
+                  setPendingStepUp({
+                    type: "toggle_org",
+                    enabled: checked,
+                    defaultPolicy: orgSettings.defaultPolicy,
+                  })
+                }
+              />
+            </div>
+          )}
+        </div>
+
         {/* Summary Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 border-t border-border/80 bg-card">
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 bg-card">
           {[
             { label: "Active assistants", value: summary.activeAgents },
             { label: "Email addresses", value: summary.totalInboxes },
             { label: "Active access keys", value: summary.activeKeys },
-            { label: "Actions in last 24h", value: summary.events24h },
+            { label: "Actions (24h)", value: summary.events24h },
           ].map((stat) => (
             <div key={stat.label} className="px-4 sm:px-5 py-3.5">
               <p className="text-xs text-muted-foreground">{stat.label}</p>
@@ -808,7 +885,7 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
         <div className="rounded-xl border border-border/80 bg-muted/50 px-4 py-3 flex items-center gap-3 text-xs sm:text-sm text-foreground">
           <ShieldAlert className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span>
-            Agent access is currently paused for this organization. No automated assistant can read or send email until you turn it back on.
+            Agent access is paused for this organization. Automated assistants cannot read or send email until you turn it back on.
           </span>
         </div>
       )}
@@ -817,68 +894,6 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
         <p className="text-xs text-muted-foreground">
           You have view-only access to Agent Inboxes. Contact an organization or email administrator to make changes.
         </p>
-      )}
-
-      {/* Pods Filter Bar */}
-      {(pods.length > 0 || canManage) && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-muted-foreground mr-1">Pods</span>
-          <button
-            type="button"
-            onClick={() => setSelectedPodId("all")}
-            className={cn(
-              "rounded-md border px-2.5 py-1 text-xs transition-colors",
-              selectedPodId === "all"
-                ? "border-foreground/30 bg-muted text-foreground font-medium"
-                : "border-border/70 bg-card text-muted-foreground hover:text-foreground"
-            )}
-          >
-            All pods
-          </button>
-          {pods.map((pod) => (
-            <div
-              key={pod.id}
-              className={cn(
-                "inline-flex items-center rounded-md border text-xs transition-colors",
-                selectedPodId === pod.id
-                  ? "border-foreground/30 bg-muted text-foreground font-medium"
-                  : "border-border/70 bg-card text-muted-foreground hover:text-foreground"
-              )}
-            >
-              <button
-                type="button"
-                onClick={() => setSelectedPodId(pod.id)}
-                className="px-2.5 py-1"
-              >
-                {pod.name}
-                <span className="ml-1.5 text-[11px] opacity-70 tabular-nums">
-                  {pod.agentCount ?? 0}
-                </span>
-              </button>
-              {canManage && (pod.agentCount ?? 0) === 0 && (pod.inboxCount ?? 0) === 0 && (
-                <button
-                  type="button"
-                  title="Delete empty pod"
-                  onClick={() => void handleDeletePod(pod)}
-                  className="pr-2 pl-0.5 py-1 text-muted-foreground hover:text-foreground"
-                >
-                  ×
-                </button>
-              )}
-            </div>
-          ))}
-          {canManage && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 px-2.5 text-xs"
-              onClick={() => setNewPodOpen(true)}
-            >
-              <Plus className="h-3.5 w-3.5 mr-1" />
-              New pod
-            </Button>
-          )}
-        </div>
       )}
 
       {/* Split Workspace */}
@@ -985,13 +1000,13 @@ function AgentInboxesContent({ orgId, domain }: { orgId: string; domain: string 
 
           <Tabs value={detailTab} onValueChange={(v) => setDetailTab(v as typeof detailTab)} className="w-full">
             <div className="px-4 sm:px-5 pt-2 border-b border-border/80">
-              <TabsList className="bg-transparent p-0 h-auto gap-5">
+              <TabsList className="bg-transparent p-0 h-auto gap-5 overflow-x-auto max-w-full">
                 {[
                   { id: "timeline", label: "Activity" },
                   { id: "inboxes", label: `Email addresses (${visibleInboxes.filter((i) => i.status === "active").length})` },
                   { id: "keys", label: `Access keys (${visibleKeys.filter((k) => k.revokedAt === null).length})` },
                   { id: "webhooks", label: `Webhooks (${visibleWebhooks.length})` },
-                  ...(selectedAgent ? [{ id: "policy", label: "Permissions & limits" }] : []),
+                  ...(selectedAgent ? [{ id: "policy", label: "Permissions" }] : []),
                 ].map((t) => (
                   <TabsTrigger
                     key={t.id}

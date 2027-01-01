@@ -433,10 +433,19 @@ export async function listAgentInboxMessagesAction(
   inboxId: string,
   folder: 'inbox' | 'drafts' | 'sent'
 ) {
-  assertOrgId(orgId);
-  const actor = await verifyUserOrgAccess(idToken, orgId, undefined, READ_ROLES);
-  await limitAdmin(actor.uid);
-  return listAgentInboxFolderMessages({ orgId, agentId, inboxId, folder, limit: 25 });
+  try {
+    assertOrgId(orgId);
+    const actor = await verifyUserOrgAccess(idToken, orgId, undefined, READ_ROLES);
+    await limitAdmin(actor.uid);
+    const data = await listAgentInboxFolderMessages({ orgId, agentId, inboxId, folder, limit: 25 });
+    return { ok: true as const, ...data };
+  } catch (err) {
+    const message =
+      err instanceof Error && err.name === 'AgentError'
+        ? err.message
+        : 'This inbox could not be loaded right now. It may have been retired or temporarily unavailable.';
+    return { ok: false as const, error: message, inboxEmail: '', folder, messages: [] };
+  }
 }
 
 export async function approveAgentDraftAction(

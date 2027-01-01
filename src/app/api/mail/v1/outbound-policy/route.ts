@@ -5,7 +5,7 @@ import { evaluateOutboundGovernance } from '@/lib/mail-dlp-evaluator';
 
 const addresses = z.array(z.string().email().max(320)).max(100);
 const payload = z.object({
-  channel: z.enum(['Webmail','Mobile','Scheduled','MCP','Mail API']).optional(),
+  channel: z.enum(['Webmail','Mobile','Scheduled','MCP','Agent','Mail API']).optional(),
   traceId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).optional(),
   orgId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/), actorUid: z.string().min(1).max(320),
   senderEmail: z.string().email(), recipients: addresses.min(1), to: addresses.optional(),

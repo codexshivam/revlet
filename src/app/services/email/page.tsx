@@ -3610,7 +3610,7 @@ export default function EmailServiceAdminPage() {
 
         {/* 2. Create user dialog */}
         <Dialog open={isCreateUserOpen} onOpenChange={setIsCreateUserOpen}>
-          <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-xl border border-border bg-card p-0">
+          <DialogContent className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-xl border border-border bg-card p-0">
             <DialogHeader className="p-6 border-b border-border">
               <DialogTitle className="font-headline font-semibold text-base text-foreground">
                 Add email account

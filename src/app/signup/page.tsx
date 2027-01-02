@@ -275,44 +275,46 @@ export default function SignupPage() {
 
   return (
     <AuthFrame>
-      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 sm:p-8 shadow-sm space-y-6">
-        <div className="space-y-1.5 text-center">
+      <div className="w-full max-w-2xl rounded-2xl border border-border bg-card p-6 sm:p-7 shadow-sm space-y-5">
+        <div className="space-y-1 text-center">
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            {hasExistingAuth ? "Create your workspace" : "Create your free account"}
+            {hasExistingAuth ? "Create your workspace" : "Create your account"}
           </h1>
           <p className="text-sm text-muted-foreground">
             {hasExistingAuth
               ? "Add your organization name and domain to start using Revlet."
-              : "Free plan included — 5 combined inboxes, 5 GB storage, custom domain, no card required."}
+              : "Set up your organization and domain to start using Revlet."}
           </p>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
         {!hasExistingAuth && (
           <>
-            <div className="space-y-1.5">
-              <Label htmlFor="signup-name">Full name</Label>
-              <Input
-                id="signup-name"
-                autoComplete="name"
-                placeholder="Alex Rivera"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
-            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1.5">
+                <Label htmlFor="signup-name">Full name</Label>
+                <Input
+                  id="signup-name"
+                  autoComplete="name"
+                  placeholder="Alex Rivera"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+              </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="signup-email">Email</Label>
-              <Input
-                id="signup-email"
-                type="email"
-                autoComplete="email"
-                placeholder="alex@acme.com"
-                value={email}
-                onChange={(e) => handleEmailChange(e.target.value)}
-                required
-              />
+              <div className="space-y-1.5">
+                <Label htmlFor="signup-email">Email</Label>
+                <Input
+                  id="signup-email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="alex@acme.com"
+                  value={email}
+                  onChange={(e) => handleEmailChange(e.target.value)}
+                  required
+                />
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -346,7 +348,7 @@ export default function SignupPage() {
           </>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div className="space-y-1.5">
             <Label htmlFor="signup-org">Organization name</Label>
             <Input
